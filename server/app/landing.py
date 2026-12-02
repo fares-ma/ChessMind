@@ -69,14 +69,14 @@ def render_landing_html(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="theme-color" content="#000000" />
+<meta name="theme-color" content="#050609" />
 <meta name="author" content="Fares Mohamed — فارس محمد" />
 <meta name="description" content="ChessMind — تطبيق تدريب الشطرنج الاحترافي للهاتف والتابلت من تصميم وتطوير م. فارس محمد (Fares Mohamed)." />
 <meta property="og:title" content="ChessMind — عقل الشطرنج | تصميم وتطوير م. فارس محمد" />
 <meta property="og:description" content="تطبيق شطرنج احترافي للهاتف والتابلت بنواة Rust، محرك Stockfish 17، ومدرب ذكاء اصطناعي مدمج. من تصميم وتطوير م. فارس محمد (Fares Mohamed)." />
 <meta property="og:image" content="https://chess.digitbox.tech/static/hero_chess.jpg" />
 <meta property="og:type" content="website" />
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%230A84FF'/%3E%3Cstop offset='1' stop-color='%2330D158'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M22 25H10v-2.2c0-1.6 1.2-2.9 2.8-2.9h.6c.4-1.6.1-3.5-.9-4.9l-2.2.9-1.1-2 2.7-3.2c.5-.6 1.1-1 1.8-1.2L15 8l1.5 1.6c3.2.5 5.6 3.2 5.7 6.5 0 1.6-.6 3.2-1.5 4.4h.5c.7 0 1.2.5 1.2 1.2V25z' fill='%23000'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23EED091'/%3E%3Cstop offset='1' stop-color='%23C6984E'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M22 25H10v-2.2c0-1.6 1.2-2.9 2.8-2.9h.6c.4-1.6.1-3.5-.9-4.9l-2.2.9-1.1-2 2.7-3.2c.5-.6 1.1-1 1.8-1.2L15 8l1.5 1.6c3.2.5 5.6 3.2 5.7 6.5 0 1.6-.6 3.2-1.5 4.4h.5c.7 0 1.2.5 1.2 1.2V25z' fill='%23090A0D'/%3E%3C/svg%3E" />
 <title>ChessMind — عقل الشطرنج | م. فارس محمد · Fares Mohamed</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -84,32 +84,38 @@ def render_landing_html(
 <style>
   :root {{
     color-scheme: dark;
-    --bg: #000000;
-    --surface: #111214;
-    --surface-2: #1C1C1E;
-    --border: rgba(255, 255, 255, 0.10);
-    --border-soft: rgba(255, 255, 255, 0.06);
-    --text: #F5F5F7;
-    --muted: #8E8E93;
-    --blue: #0A84FF;
-    --blue-hover: #2E96FF;
-    --green: #30D158;
-    --amber: #FF9F0A;
-    --gold: #E2C275;
-    --gold-border: rgba(226, 194, 117, 0.28);
+    --bg: #050609;
+    --surface: #0D0F14;
+    --surface-2: #151821;
+    --border: rgba(232, 198, 134, 0.14);
+    --border-soft: rgba(255, 245, 225, 0.07);
+    --text: #F7F3EA;
+    --muted: #9A958C;
+    --blue: #58A6FF;
+    --blue-hover: #79B8FF;
+    --green: #34D399;
+    --amber: #E5B96A;
+    --gold: #E5C17B;
+    --gold-bright: #F3D79B;
+    --gold-deep: #C4964B;
+    --gold-border: rgba(229, 193, 123, 0.30);
     --radius: 22px;
   }}
 
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html {{ scroll-behavior: smooth; background: var(--bg); }}
-  ::selection {{ background: rgba(10, 132, 255, 0.35); color: #fff; }}
+  ::selection {{ background: rgba(229, 193, 123, 0.32); color: #fff; }}
   ::-webkit-scrollbar {{ width: 8px; }}
-  ::-webkit-scrollbar-track {{ background: #000; }}
-  ::-webkit-scrollbar-thumb {{ background: #2C2C2E; border-radius: 99px; }}
+  ::-webkit-scrollbar-track {{ background: #050609; }}
+  ::-webkit-scrollbar-thumb {{ background: #262421; border-radius: 99px; }}
 
   body {{
     font-family: "Cairo", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-    background: var(--bg);
+    background:
+      radial-gradient(ellipse 75% 38% at 50% -6%, rgba(229, 178, 92, 0.14), transparent 72%),
+      radial-gradient(ellipse 46% 30% at 86% 18%, rgba(44, 72, 128, 0.10), transparent 70%),
+      radial-gradient(ellipse 44% 28% at 14% 78%, rgba(212, 158, 76, 0.08), transparent 70%),
+      var(--bg);
     color: var(--text);
     line-height: 1.65;
     -webkit-font-smoothing: antialiased;
@@ -121,7 +127,7 @@ def render_landing_html(
 
   a {{ color: inherit; text-decoration: none; }}
   button {{ font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }}
-  :focus-visible {{ outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 10px; }}
+  :focus-visible {{ outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 10px; }}
 
   .container {{
     width: 100%;
@@ -130,18 +136,18 @@ def render_landing_html(
     padding: 0 24px;
   }}
 
-  /* Sticky Frosted Apple Navbar */
+  /* Sticky Frosted Obsidian Navbar */
   .nav {{
     position: sticky;
     top: 0;
     z-index: 40;
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
-    background: rgba(0, 0, 0, 0.72);
+    backdrop-filter: saturate(160%) blur(22px);
+    -webkit-backdrop-filter: saturate(160%) blur(22px);
+    background: rgba(5, 6, 9, 0.78);
     border-bottom: 0.5px solid var(--border-soft);
   }}
   .nav-inner {{
-    height: 64px;
+    height: 66px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -159,7 +165,8 @@ def render_landing_html(
     width: 34px;
     height: 34px;
     border-radius: 10px;
-    background: linear-gradient(140deg, var(--blue), var(--green));
+    background: linear-gradient(135deg, var(--gold-bright) 0%, var(--gold-deep) 100%);
+    box-shadow: 0 6px 18px rgba(229, 193, 123, 0.24);
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -167,58 +174,60 @@ def render_landing_html(
   .nav-links {{
     display: flex;
     align-items: center;
-    gap: 24px;
+    gap: 26px;
     font-size: 14px;
     color: var(--muted);
   }}
   .nav-links a {{ transition: color 0.18s ease; }}
-  .nav-links a:hover {{ color: var(--text); }}
+  .nav-links a:hover {{ color: var(--gold-bright); }}
   .nav-actions {{
     display: flex;
     align-items: center;
     gap: 10px;
   }}
   .lang-btn {{
-    padding: 7px 12px;
+    padding: 7px 13px;
     border-radius: 999px;
     border: 0.5px solid var(--border);
-    background: rgba(255, 255, 255, 0.04);
+    background: rgba(255, 245, 225, 0.04);
     font-size: 12.5px;
     font-weight: 700;
     color: var(--text);
     transition: background 0.18s ease, border-color 0.18s ease;
   }}
-  .lang-btn:hover {{ background: rgba(255, 255, 255, 0.10); border-color: rgba(255,255,255,0.2); }}
+  .lang-btn:hover {{ background: rgba(229, 193, 123, 0.12); border-color: var(--gold-border); }}
   .nav-cta {{
-    padding: 8px 16px;
+    padding: 8px 17px;
     border-radius: 999px;
-    background: var(--blue);
-    color: #fff;
+    background: linear-gradient(135deg, var(--gold-bright) 0%, var(--gold-deep) 100%);
+    color: #090A0D;
     font-size: 13px;
-    font-weight: 700;
-    transition: background 0.18s ease, transform 0.18s ease;
+    font-weight: 800;
+    box-shadow: 0 6px 18px rgba(229, 193, 123, 0.22);
+    transition: filter 0.18s ease, transform 0.18s ease;
   }}
-  .nav-cta:hover {{ background: var(--blue-hover); transform: translateY(-1px); }}
+  .nav-cta:hover {{ filter: brightness(1.07); transform: translateY(-1px); }}
 
   /* Hero */
   .hero {{
-    padding: 68px 0 40px;
+    padding: 74px 0 42px;
     text-align: center;
   }}
   .hero h1 {{
     font-size: clamp(2.15rem, 5.2vw, 3.85rem);
     font-weight: 800;
-    line-height: 1.14;
+    line-height: 1.15;
     letter-spacing: -0.03em;
     max-width: 18ch;
     margin: 0 auto 18px;
     text-wrap: balance;
+    color: #FDFBF7;
   }}
   .hero-lead {{
-    font-size: clamp(1rem, 1.8vw, 1.2rem);
+    font-size: clamp(1rem, 1.8vw, 1.18rem);
     color: var(--muted);
     max-width: 58ch;
-    margin: 0 auto 28px;
+    margin: 0 auto 30px;
   }}
   .hero-cta-row {{
     display: flex;
@@ -226,36 +235,36 @@ def render_landing_html(
     justify-content: center;
     align-items: center;
     gap: 12px;
-    margin-bottom: 14px;
+    margin-bottom: 16px;
   }}
   .btn-primary {{
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    padding: 15px 28px;
+    padding: 15px 30px;
     border-radius: 999px;
-    background: var(--blue);
-    color: #fff;
-    font-weight: 700;
+    background: linear-gradient(135deg, var(--gold-bright) 0%, var(--gold-deep) 100%);
+    color: #090A0D;
+    font-weight: 800;
     font-size: 15.5px;
-    box-shadow: 0 12px 32px rgba(10, 132, 255, 0.28);
-    transition: transform 0.2s cubic-bezier(.16,1,.3,1), background 0.2s ease;
+    box-shadow: 0 14px 36px rgba(229, 185, 106, 0.26);
+    transition: transform 0.22s cubic-bezier(.16,1,.3,1), filter 0.2s ease, box-shadow 0.22s ease;
   }}
-  .btn-primary:hover {{ background: var(--blue-hover); transform: translateY(-2px); }}
+  .btn-primary:hover {{ filter: brightness(1.07); transform: translateY(-2px); box-shadow: 0 18px 42px rgba(229, 185, 106, 0.34); }}
   .btn-ghost {{
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 14px 22px;
+    padding: 14px 23px;
     border-radius: 999px;
     border: 0.5px solid var(--border);
-    background: rgba(255, 255, 255, 0.04);
+    background: rgba(255, 248, 232, 0.04);
     color: var(--text);
     font-weight: 600;
     font-size: 14.5px;
-    transition: background 0.18s ease;
+    transition: background 0.18s ease, border-color 0.18s ease;
   }}
-  .btn-ghost:hover {{ background: rgba(255, 255, 255, 0.09); }}
+  .btn-ghost:hover {{ background: rgba(229, 193, 123, 0.10); border-color: var(--gold-border); }}
   .hero-creator-pill {{
     display: inline-flex;
     align-items: center;
@@ -263,24 +272,25 @@ def render_landing_html(
     padding: 7px 18px 7px 9px;
     margin-top: 8px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.05);
+    background: rgba(15, 17, 22, 0.85);
     border: 0.5px solid var(--gold-border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     transition: background 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
   }}
   html[dir="rtl"] .hero-creator-pill {{
     padding: 7px 9px 7px 18px;
   }}
   .hero-creator-pill:hover {{
-    background: rgba(226, 194, 117, 0.10);
-    border-color: rgba(226, 194, 117, 0.52);
+    background: rgba(229, 193, 123, 0.11);
+    border-color: rgba(229, 193, 123, 0.56);
     transform: translateY(-1px);
   }}
   .hero-creator-thumb {{
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
     border-radius: 999px;
     object-fit: cover;
-    object-position: center 14%;
+    object-position: 64% 22%;
     border: 1.5px solid var(--gold);
     flex-shrink: 0;
   }}
@@ -457,12 +467,13 @@ def render_landing_html(
     font-size: 14.5px;
   }}
   .demo-badge {{
-    padding: 4px 10px;
+    padding: 4px 11px;
     border-radius: 999px;
     font-size: 11.5px;
     font-weight: 700;
-    background: rgba(10, 132, 255, 0.14);
-    color: var(--blue);
+    background: rgba(229, 193, 123, 0.14);
+    color: var(--gold-bright);
+    border: 0.5px solid rgba(229, 193, 123, 0.26);
   }}
   .demo-pills {{
     display: flex;
@@ -473,7 +484,7 @@ def render_landing_html(
   .demo-pill {{
     padding: 8px 13px;
     border-radius: 999px;
-    border: 0.5px solid var(--border);
+    border: 0.5px solid var(--border-soft);
     background: var(--surface-2);
     font-size: 12.5px;
     font-weight: 600;
@@ -481,12 +492,12 @@ def render_landing_html(
     transition: all 0.18s ease;
   }}
   .demo-pill.active, .demo-pill:hover {{
-    color: #fff;
-    border-color: var(--blue);
-    background: rgba(10, 132, 255, 0.16);
+    color: var(--gold-bright);
+    border-color: var(--gold-border);
+    background: rgba(229, 193, 123, 0.13);
   }}
   .demo-reply {{
-    background: #161618;
+    background: #101218;
     border: 0.5px solid var(--border-soft);
     border-radius: 16px;
     padding: 16px;
@@ -536,14 +547,15 @@ def render_landing_html(
     transition: all 0.2s ease;
   }}
   .device-toggle button.active {{
-    background: var(--blue);
-    color: #fff;
+    background: linear-gradient(135deg, var(--gold-bright) 0%, var(--gold-deep) 100%);
+    color: #090A0D;
   }}
   .device-frame {{
-    background: #0B0B0D;
-    border: 1px solid rgba(255,255,255,0.14);
+    background: #0A0C10;
+    border: 1px solid var(--border);
     border-radius: 26px;
     padding: 16px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
     transition: all 0.35s cubic-bezier(.16,1,.3,1);
     margin: 0 auto;
   }}
@@ -584,47 +596,54 @@ def render_landing_html(
   }}
   .mock-bar strong {{ font-variant-numeric: tabular-nums; color: var(--green); }}
 
-  /* Editorial Creator Spotlight Section */
+  /* Editorial Creator Spotlight Section — Warm Midnight Grandmaster Study */
   .creator-section {{
-    padding: 88px 0 12px;
+    padding: 92px 0 14px;
   }}
   .creator-card {{
+    position: relative;
+    overflow: hidden;
     display: grid;
-    grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+    grid-template-columns: minmax(320px, 1.15fr) minmax(0, 1fr);
     gap: 44px;
     align-items: center;
-    background: linear-gradient(155deg, #131316 0%, #0B0B0D 100%);
+    background:
+      radial-gradient(circle at 14% 28%, rgba(229, 178, 92, 0.14), transparent 52%),
+      linear-gradient(150deg, #101218 0%, #07080C 100%);
     border: 0.5px solid var(--gold-border);
     border-radius: 30px;
     padding: 36px;
-    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.72);
   }}
   .creator-portrait-wrap {{
     position: relative;
     border-radius: 22px;
     overflow: hidden;
-    aspect-ratio: 4 / 5;
-    background: #0D0D10;
-    border: 1px solid rgba(226, 194, 117, 0.28);
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+    aspect-ratio: 4 / 3;
+    background: #06070A;
+    border: 1px solid rgba(229, 193, 123, 0.30);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.78), 0 0 40px rgba(229, 178, 92, 0.08);
   }}
   .creator-portrait-wrap img {{
     width: 100%;
     height: 100%;
     object-fit: cover;
-    object-position: center 14%;
+    object-position: center 36%;
     display: block;
-    filter: contrast(1.04) saturate(0.96);
+    transition: transform 0.7s cubic-bezier(.16,1,.3,1);
   }}
-  /* Soft obsidian studio vignette: harmonizes bright left hallway edge cleanly without altering face or gold cap */
+  .creator-card:hover .creator-portrait-wrap img {{
+    transform: scale(1.025);
+  }}
+  /* Subtle cinema vignette that keeps the warm lamp & foreground chess pieces completely organic */
   .creator-portrait-wrap::after {{
     content: "";
     position: absolute;
     inset: 0;
     pointer-events: none;
     background:
-      linear-gradient(90deg, rgba(10, 10, 12, 0.62) 0%, rgba(10, 10, 12, 0.16) 24%, rgba(10, 10, 12, 0.0) 44%),
-      linear-gradient(180deg, rgba(10, 10, 12, 0.12) 0%, rgba(10, 10, 12, 0.0) 20%, rgba(10, 10, 12, 0.0) 68%, rgba(10, 10, 12, 0.78) 100%);
+      radial-gradient(ellipse at 54% 46%, rgba(6, 7, 10, 0) 56%, rgba(6, 7, 10, 0.54) 100%),
+      linear-gradient(180deg, rgba(6, 7, 10, 0) 76%, rgba(6, 7, 10, 0.52) 100%);
   }}
   .creator-role-label {{
     display: inline-block;
@@ -681,12 +700,15 @@ def render_landing_html(
     text-align: center;
   }}
   .download-box {{
-    background: var(--surface);
-    border: 0.5px solid var(--border);
+    background:
+      radial-gradient(ellipse 70% 50% at 50% 0%, rgba(229, 185, 106, 0.12), transparent 68%),
+      var(--surface);
+    border: 0.5px solid var(--gold-border);
     border-radius: 28px;
-    padding: 44px 28px;
-    max-width: 820px;
+    padding: 48px 30px;
+    max-width: 840px;
     margin: 0 auto;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
   }}
   .download-box h2 {{
     font-size: clamp(1.7rem, 3.4vw, 2.5rem);
@@ -742,11 +764,11 @@ def render_landing_html(
     gap: 12px;
   }}
   .dev-avatar {{
-    width: 46px;
-    height: 46px;
+    width: 48px;
+    height: 48px;
     border-radius: 14px;
     object-fit: cover;
-    object-position: center 14%;
+    object-position: 64% 22%;
     border: 1px solid var(--gold-border);
     flex-shrink: 0;
   }}
@@ -766,7 +788,7 @@ def render_landing_html(
     .split {{ grid-template-columns: 1fr; gap: 32px; }}
     .split.reverse .split-visual {{ order: 0; }}
     .creator-card {{ grid-template-columns: 1fr; gap: 28px; padding: 24px; text-align: center; }}
-    .creator-portrait-wrap {{ max-width: 300px; margin: 0 auto; }}
+    .creator-portrait-wrap {{ width: 100%; max-width: 460px; margin: 0 auto; }}
     .creator-bio {{ margin-left: auto; margin-right: auto; }}
     .creator-stack {{ justify-content: center; }}
     .steps-row {{ grid-template-columns: 1fr; }}
@@ -830,7 +852,7 @@ def render_landing_html(
         </div>
 
         <a class="hero-creator-pill" href="#creator">
-          <img class="hero-creator-thumb" src="/static/fares_mohamed.jpg" alt="م. فارس محمد — Fares Mohamed" width="72" height="72" />
+          <img class="hero-creator-thumb" src="/static/fares_mohamed.jpg?v=2" alt="م. فارس محمد — Fares Mohamed" width="72" height="72" />
           <span class="hero-creator-text">
             <span class="hero-creator-role">
               <span class="ar">تصميم وتطوير رسمي</span>
@@ -911,7 +933,7 @@ def render_landing_html(
           <div class="demo-panel">
             <div class="demo-header">
               <div class="demo-title">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0A84FF" stroke-width="2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#E5C17B" stroke-width="2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
                 <span class="ar">جرّب تفاعل المدرب</span>
                 <span class="en">Interactive Coach Preview</span>
               </div>
@@ -983,7 +1005,7 @@ def render_landing_html(
       <div class="container">
         <div class="creator-card reveal">
           <div class="creator-portrait-wrap">
-            <img src="/static/fares_mohamed.jpg" alt="المهندس فارس محمد — مطور ومصمم تطبيق ChessMind" width="680" height="850" loading="lazy" />
+            <img src="/static/fares_mohamed.jpg?v=2" alt="المهندس فارس محمد — مطور ومصمم تطبيق ChessMind" width="680" height="850" loading="lazy" />
           </div>
           <div>
             <span class="creator-role-label">
@@ -1057,7 +1079,7 @@ def render_landing_html(
   <footer class="footer">
     <div class="container footer-inner">
       <div class="dev-credit">
-        <img class="dev-avatar" src="/static/fares_mohamed.jpg" alt="م. فارس محمد" width="92" height="92" loading="lazy" />
+        <img class="dev-avatar" src="/static/fares_mohamed.jpg?v=2" alt="م. فارس محمد" width="92" height="92" loading="lazy" />
         <div>
           <div>
             <span class="ar">المصمّم والمطوّر الرسمي: </span>
