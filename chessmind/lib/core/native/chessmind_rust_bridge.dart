@@ -212,8 +212,10 @@ class ChessMindRustBridge {
     if (kIsWeb) return;
     try {
       final DynamicLibrary lib;
-      if (Platform.isAndroid || Platform.isLinux) {
+      if (Platform.isAndroid) {
         lib = DynamicLibrary.open('libchessmind_rs.so');
+      } else if (Platform.isLinux) {
+        lib = _openLinuxLibrary();
       } else if (Platform.isIOS || Platform.isMacOS) {
         lib = DynamicLibrary.process();
       } else if (Platform.isWindows) {
@@ -237,6 +239,18 @@ class ChessMindRustBridge {
     } catch (_) {
       _available = false;
     }
+  }
+
+  static DynamicLibrary _openLinuxLibrary() {
+    for (final candidate in const [
+      'libchessmind_rs.so',
+      'native/chessmind_rs/target/release/libchessmind_rs.so',
+    ]) {
+      try {
+        return DynamicLibrary.open(candidate);
+      } catch (_) {}
+    }
+    return DynamicLibrary.open('libchessmind_rs.so');
   }
 
   static DynamicLibrary _openWindowsLibrary() {

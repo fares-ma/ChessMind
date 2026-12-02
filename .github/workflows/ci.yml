@@ -22,6 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build native Rust FFI library for Linux tests
+        working-directory: chessmind/native/chessmind_rs
+        run: cargo build --release
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -54,4 +58,4 @@ jobs:
         working-directory: server
         env:
           STOCKFISH_PATH: /usr/games/stockfish
-        run: pytest -q
+        run: python -m pytest -q
