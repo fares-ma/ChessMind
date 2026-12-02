@@ -1,0 +1,1499 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
+
+import 'package:dartchess/dartchess.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:multistockfish/multistockfish.dart';
+
+import '../native/chessmind_rust_bridge.dart';
+import '../network/chessmind_api_client.dart';
+
+class EngineEvaluation {
+  const EngineEvaluation({
+    this.centipawns,
+    this.mateIn,
+    this.bestMoveUci,
+    this.pv = const [],
+    this.depth = 0,
+  });
+
+  /// Score from White's perspective (+ favors White, - favors Black).
+  final int? centipawns;
+
+  /// Mate distance from White's perspective (+ White mates, - Black mates).
+  final int? mateIn;
+  final String? bestMoveUci;
+  final List<String> pv;
+  final int depth;
+
+  /// Score converted to a clamped centipawn equivalent for win probability math.
+  int effectiveCentipawns() {
+    if (mateIn != null) {
+      return mateIn! > 0 ? 10000 - (mateIn!.abs() * 10) : -10000 + (mateIn!.abs() * 10);
+    }
+    return centipawns ?? 0;
+  }
+
+  double whiteWinProbability() {
+    final cp = effectiveCentipawns().clamp(-1500, 1500);
+    return 1.0 / (1.0 + math.exp(-0.00368208 * cp));
+  }
+}
+
+class EnginePvLine {
+  const EnginePvLine({
+    required this.rank,
+    this.centipawns,
+    this.mateIn,
+    required this.pv,
+    this.depth = 0,
+  });
+
+  final int rank;
+
+  /// Score from White's perspective (+ favors White, - favors Black).
+  final int? centipawns;
+
+  /// Mate distance from White's perspective (+ White mates, - Black mates).
+  final int? mateIn;
+  final List<String> pv;
+  final int depth;
+
+  /// Score converted to a clamped centipawn equivalent for comparison.
+  int effectiveCentipawns() {
+    if (mateIn != null) {
+      return mateIn! > 0
+          ? 10000 - (mateIn!.abs() * 10)
+          : -10000 + (mateIn!.abs() * 10);
+    }
+    return centipawns ?? 0;
+  }
+
+  /// Human-readable signed pawn or mate score from White's perspective.
+  String scoreLabel() {
+    if (mateIn != null) {
+      return mateIn! > 0 ? '+M$mateIn' : '-M${mateIn!.abs()}';
+    }
+    final pawns = (centipawns ?? 0) / 100.0;
+    final formatted = pawns.abs().toStringAsFixed(1);
+    if (formatted == '0.0') return '0.0';
+    return pawns > 0 ? '+$formatted' : '-$formatted';
+  }
+}
+
+class BotLevel {
+  const BotLevel({
+    required this.id,
+    required this.nameAr,
+    required this.nameEn,
+    required this.descAr,
+    required this.descEn,
+    required this.elo,
+    required this.stockfishSkill,
+    required this.depth,
+    required this.moveTimeMs,
+    this.limitStrength = false,
+  });
+
+  final String id;
+  final String nameAr;
+  final String nameEn;
+  final String descAr;
+  final String descEn;
+  final int elo;
+  final int stockfishSkill;
+  final int depth;
+  final int moveTimeMs;
+  final bool limitStrength;
+
+  String name(bool isArabic) => isArabic ? nameAr : nameEn;
+  String desc(bool isArabic) => isArabic ? descAr : descEn;
+}
+
+const kBotLevels = <BotLevel>[
+  BotLevel(
+    id: 'bot_600',
+    nameAr: 'نادر المبتدئ',
+    nameEn: 'Nader (Novice)',
+    descAr: 'يلعب نقلات بسيطة ويقع في أخطاء شائعة',
+    descEn: 'Friendly beginner who makes occasional tactical slips',
+    elo: 600,
+    stockfishSkill: 0,
+    depth: 2,
+    moveTimeMs: 120,
+  ),
+  BotLevel(
+    id: 'bot_850',
+    nameAr: 'سارة المتدربة',
+    nameEn: 'Sara (Casual)',
+    descAr: 'تلتقط القطع المعلقة لكنها تخطئ في التكتيك المركب',
+    descEn: 'Spots basic captures but misses deeper combinations',
+    elo: 850,
+    stockfishSkill: 2,
+    depth: 3,
+    moveTimeMs: 160,
+  ),
+  BotLevel(
+    id: 'bot_1100',
+    nameAr: 'كريم النادي',
+    nameEn: 'Karim (Club)',
+    descAr: 'لعب متوازن في الافتتاح وتكتيكات متوسطة',
+    descEn: 'Solid opening fundamentals and medium tactics',
+    elo: 1100,
+    stockfishSkill: 5,
+    depth: 5,
+    moveTimeMs: 220,
+  ),
+  BotLevel(
+    id: 'bot_1350',
+    nameAr: 'ليلى التكتيكية',
+    nameEn: 'Layla (Tactician)',
+    descAr: 'تبحث عن الشوكات والتثبيتات باستمرار',
+    descEn: 'Sharp tactical eye for forks, pins, and skewers',
+    elo: 1350,
+    stockfishSkill: 8,
+    depth: 7,
+    moveTimeMs: 300,
+    limitStrength: true,
+  ),
+  BotLevel(
+    id: 'bot_1600',
+    nameAr: 'طارق الاستراتيجي',
+    nameEn: 'Tarek (Strategist)',
+    descAr: 'تخطيط قوي في وسط الدور وضغط متواصل',
+    descEn: 'Strong middlegame planning and positional pressure',
+    elo: 1600,
+    stockfishSkill: 11,
+    depth: 9,
+    moveTimeMs: 420,
+    limitStrength: true,
+  ),
+  BotLevel(
+    id: 'bot_1900',
+    nameAr: 'ياسمين الأستاذة',
+    nameEn: 'Yasmin (Master)',
+    descAr: 'تحدٍ عالٍ مع دقة ممتازة في النهايات',
+    descEn: 'Tough master-level play and crisp endgame technique',
+    elo: 1900,
+    stockfishSkill: 14,
+    depth: 11,
+    moveTimeMs: 600,
+    limitStrength: true,
+  ),
+  BotLevel(
+    id: 'bot_2200',
+    nameAr: 'المهيب GM',
+    nameEn: 'Grandmaster',
+    descAr: 'حسابات عميقة ودفاع صلب جداً',
+    descEn: 'Deep calculation and formidable defensive resilience',
+    elo: 2200,
+    stockfishSkill: 17,
+    depth: 13,
+    moveTimeMs: 850,
+    limitStrength: true,
+  ),
+  BotLevel(
+    id: 'bot_max',
+    nameAr: 'Stockfish الكامل',
+    nameEn: 'Stockfish Max',
+    descAr: 'أقصى قوة تحليلية للمحرك',
+    descEn: 'Unrestricted Stockfish 19 NNUE strength',
+    elo: 2850,
+    stockfishSkill: 20,
+    depth: 15,
+    moveTimeMs: 1100,
+  ),
+];
+
+abstract class ChessEngineService {
+  String get engineDisplayName;
+  bool get isNativeStockfish;
+
+  void warmUp() {}
+
+  Future<void> initialize();
+
+  Future<EngineEvaluation> evaluate(
+    String fen, {
+    int depth = 10,
+    int? moveTimeMs,
+  });
+
+  Future<List<EnginePvLine>> evaluateMultiPv(
+    String fen, {
+    int multiPv = 3,
+    int depth = 10,
+    int? moveTimeMs,
+  });
+
+  Future<String?> chooseBotMove(String fen, BotLevel bot);
+
+  Future<void> dispose();
+}
+
+void _putLru<T>(
+  LinkedHashMap<String, T> cache,
+  String key,
+  T value, {
+  int maxEntries = 512,
+}) {
+  cache.remove(key);
+  cache[key] = value;
+  if (cache.length > maxEntries) {
+    cache.remove(cache.keys.first);
+  }
+}
+
+/// Samples a human-like move from top Multi-PV lines using Elo-calibrated Boltzmann Softmax.
+String? _selectHumanBoltzmannMove(
+  List<EnginePvLine> lines,
+  Side sideToMove,
+  BotLevel bot,
+) {
+  final candidates = <({String uci, int sideCp})>[];
+  for (final line in lines) {
+    if (line.pv.isEmpty) continue;
+    final whiteCp = line.effectiveCentipawns();
+    final sideCp = sideToMove == Side.white ? whiteCp : -whiteCp;
+    candidates.add((uci: line.pv.first, sideCp: sideCp));
+  }
+  if (candidates.isEmpty) return null;
+
+  var bestSideCp = candidates.first.sideCp;
+  for (final c in candidates) {
+    if (c.sideCp > bestSideCp) {
+      bestSideCp = c.sideCp;
+    }
+  }
+
+  final filtered = candidates.where((c) {
+    if (bot.elo >= 1100 && (bestSideCp - c.sideCp) > 350) {
+      return false;
+    }
+    return true;
+  }).toList(growable: false);
+
+  if (filtered.isEmpty) return candidates.first.uci;
+  if (filtered.length == 1) return filtered.first.uci;
+
+  final temperature = math.max(18.0, (2050 - bot.elo) * 0.11);
+  final weights = <double>[];
+  var totalWeight = 0.0;
+  for (final c in filtered) {
+    final delta = (bestSideCp - c.sideCp).toDouble();
+    final w = math.exp((-delta / temperature).clamp(-50.0, 0.0));
+    weights.add(w);
+    totalWeight += w;
+  }
+
+  if (totalWeight <= 0) {
+    return filtered.first.uci;
+  }
+
+  var r = math.Random().nextDouble() * totalWeight;
+  for (var i = 0; i < filtered.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      return filtered[i].uci;
+    }
+  }
+  return filtered.last.uci;
+}
+
+/// Pure Dart Alpha-Beta + MVV-LVA + Quiescence engine (Isolate-backed fallback & test engine).
+class LocalDartEngineService implements ChessEngineService {
+  static const int _maxCacheEntries = 512;
+  final LinkedHashMap<String, EngineEvaluation> _evalCache =
+      LinkedHashMap<String, EngineEvaluation>();
+  final LinkedHashMap<String, List<EnginePvLine>> _multiPvCache =
+      LinkedHashMap<String, List<EnginePvLine>>();
+
+  @visibleForTesting
+  int get cacheSize => _evalCache.length;
+
+  @visibleForTesting
+  int get multiPvCacheSize => _multiPvCache.length;
+
+  @override
+  String get engineDisplayName => 'Dart Engine';
+
+  @override
+  bool get isNativeStockfish => false;
+
+  @override
+  void warmUp() {}
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<EngineEvaluation> evaluate(
+    String fen, {
+    int depth = 3,
+    int? moveTimeMs,
+  }) async {
+    final key = '$fen|d$depth|t${moveTimeMs ?? 0}';
+    final cached = _evalCache.remove(key);
+    if (cached != null) {
+      _evalCache[key] = cached;
+      return cached;
+    }
+    final cappedDepth = depth.clamp(1, 4);
+    final result = await Isolate.run(
+      () => _searchBest(fen, cappedDepth, randomFactor: 0),
+    );
+    _putLru(_evalCache, key, result, maxEntries: _maxCacheEntries);
+    return result;
+  }
+
+  @override
+  Future<List<EnginePvLine>> evaluateMultiPv(
+    String fen, {
+    int multiPv = 3,
+    int depth = 3,
+    int? moveTimeMs,
+  }) async {
+    final clampedMultiPv = multiPv.clamp(1, 5);
+    final key = '$fen|mpv$clampedMultiPv|d$depth|t${moveTimeMs ?? 0}';
+    final cached = _multiPvCache.remove(key);
+    if (cached != null) {
+      _multiPvCache[key] = cached;
+      return cached;
+    }
+    final cappedDepth = depth.clamp(1, 4);
+    final result = await Isolate.run(
+      () => _searchMultiPv(fen, cappedDepth, clampedMultiPv),
+    );
+    _putLru(_multiPvCache, key, result, maxEntries: _maxCacheEntries);
+    return result;
+  }
+
+  @override
+  Future<String?> chooseBotMove(String fen, BotLevel bot) async {
+    final searchDepth = (bot.elo >= 1600) ? 3 : (bot.elo >= 1000 ? 2 : 1);
+    if (bot.elo < 2000) {
+      final lines = await evaluateMultiPv(
+        fen,
+        multiPv: 4,
+        depth: searchDepth,
+      );
+      if (lines.isEmpty) return null;
+      final Position pos = Chess.fromSetup(Setup.parseFen(fen));
+      return _selectHumanBoltzmannMove(lines, pos.turn, bot);
+    }
+    final eval = await evaluate(fen, depth: searchDepth);
+    return eval.bestMoveUci;
+  }
+
+  @override
+  Future<void> dispose() async {
+    _evalCache.clear();
+    _multiPvCache.clear();
+  }
+
+  static List<EnginePvLine> _searchMultiPv(
+    String fen,
+    int depth,
+    int multiPv,
+  ) {
+    final Position pos = Chess.fromSetup(Setup.parseFen(fen));
+    if (pos.isGameOver) {
+      return const [];
+    }
+
+    final moves = _orderedMoves(pos);
+    if (moves.isEmpty) {
+      return const [];
+    }
+
+    final whiteTurn = pos.turn == Side.white;
+    final scored = <({Move move, int sideScore})>[];
+    for (final move in moves) {
+      final Position next = pos.playUnchecked(move);
+      final sideScore = -_negamax(next, depth - 1, -100000, 100000, 1);
+      scored.add((move: move, sideScore: sideScore));
+    }
+
+    // Sort descending from side-to-move's perspective, then normalize to White.
+    scored.sort((a, b) => b.sideScore.compareTo(a.sideScore));
+    final count = math.min(multiPv, scored.length);
+    final lines = <EnginePvLine>[];
+    for (var i = 0; i < count; i++) {
+      final entry = scored[i];
+      final whiteScore = whiteTurn ? entry.sideScore : -entry.sideScore;
+      int? mateIn;
+      int? cp = whiteScore;
+      if (whiteScore.abs() > 25000) {
+        final plies = (30000 - whiteScore.abs()).clamp(1, 99);
+        final fullMoves = (plies + 1) ~/ 2;
+        mateIn = whiteScore > 0 ? fullMoves : -fullMoves;
+        cp = null;
+      }
+      final normMove = entry.move is NormalMove
+          ? pos.normalizeMove(entry.move as NormalMove)
+          : entry.move;
+      lines.add(
+        EnginePvLine(
+          rank: i + 1,
+          centipawns: cp,
+          mateIn: mateIn,
+          pv: [normMove.uci],
+          depth: depth,
+        ),
+      );
+    }
+    return List<EnginePvLine>.unmodifiable(lines);
+  }
+
+  static EngineEvaluation _searchBest(
+    String fen,
+    int depth, {
+    required int randomFactor,
+  }) {
+    final pos = Chess.fromSetup(Setup.parseFen(fen));
+    if (pos.isGameOver) {
+      if (pos.isCheckmate) {
+        return EngineEvaluation(
+          mateIn: pos.turn == Side.white ? -1 : 1,
+          depth: depth,
+        );
+      }
+      return EngineEvaluation(centipawns: 0, depth: depth);
+    }
+
+    final moves = _orderedMoves(pos);
+    if (moves.isEmpty) {
+      return EngineEvaluation(centipawns: 0, depth: depth);
+    }
+
+    final rng = math.Random();
+    final whiteTurn = pos.turn == Side.white;
+    var bestMove = moves.first;
+    var bestWhiteCp = whiteTurn ? -999999 : 999999;
+
+    // Score from side-to-move perspective via negamax, then normalize to White.
+    var alpha = -100000;
+    const beta = 100000;
+    var bestSideScore = -100000;
+
+    final scored = <({Move move, int score})>[];
+    for (final move in moves) {
+      final next = pos.playUnchecked(move);
+      final score = -_negamax(next, depth - 1, -beta, -alpha, 1);
+      final jitter = randomFactor > 0 ? rng.nextInt(randomFactor) - (randomFactor ~/ 2) : 0;
+      final adjusted = score + jitter;
+      scored.add((move: move, score: adjusted));
+      if (adjusted > bestSideScore) {
+        bestSideScore = adjusted;
+        bestMove = move;
+      }
+      if (score > alpha) {
+        alpha = score;
+      }
+    }
+
+    // Pure best score without jitter for evaluation output
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    bestMove = scored.first.move;
+    bestWhiteCp = whiteTurn ? bestSideScore : -bestSideScore;
+
+    int? mateIn;
+    int? cp = bestWhiteCp;
+    if (bestWhiteCp.abs() > 25000) {
+      final plies = (30000 - bestWhiteCp.abs()).clamp(1, 99);
+      final fullMoves = (plies + 1) ~/ 2;
+      mateIn = bestWhiteCp > 0 ? fullMoves : -fullMoves;
+      cp = null;
+    }
+
+    final normBest = bestMove is NormalMove
+        ? pos.normalizeMove(bestMove)
+        : bestMove;
+    return EngineEvaluation(
+      centipawns: cp,
+      mateIn: mateIn,
+      bestMoveUci: normBest.uci,
+      pv: [normBest.uci],
+      depth: depth,
+    );
+  }
+
+  static int _negamax(Position pos, int depth, int alpha, int beta, int ply) {
+    if (pos.isCheckmate) {
+      return -30000 + ply;
+    }
+    if (pos.isGameOver) {
+      return 0;
+    }
+    if (depth <= 0) {
+      return _quiescence(pos, alpha, beta, 0);
+    }
+
+    final moves = _orderedMoves(pos);
+    var best = -100000;
+    for (final move in moves) {
+      final next = pos.playUnchecked(move);
+      final score = -_negamax(next, depth - 1, -beta, -alpha, ply + 1);
+      if (score > best) best = score;
+      if (best > alpha) alpha = best;
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+
+  static int _quiescence(Position pos, int alpha, int beta, int qDepth) {
+    final standPat = _staticEvaluateSide(pos);
+    if (standPat >= beta) return standPat;
+    var best = standPat;
+    if (best > alpha) alpha = best;
+    if (qDepth >= 2) return best;
+
+    final captures = _orderedMoves(pos, capturesOnly: true);
+    for (final move in captures) {
+      final next = pos.playUnchecked(move);
+      final score = -_quiescence(next, -beta, -alpha, qDepth + 1);
+      if (score >= beta) return score;
+      if (score > best) best = score;
+      if (score > alpha) alpha = score;
+    }
+    return best;
+  }
+
+  static List<Move> _orderedMoves(Position pos, {bool capturesOnly = false}) {
+    final scored = <({Move move, int priority})>[];
+    for (final entry in pos.legalMoves.entries) {
+      final from = entry.key;
+      final attacker = pos.board.roleAt(from);
+      for (final to in entry.value.squares) {
+        final victim = pos.board.roleAt(to);
+        if (capturesOnly && victim == null) continue;
+        var priority = 0;
+        if (victim != null) {
+          priority += 1000 + _roleValue(victim) * 10 - _roleValue(attacker ?? Role.pawn);
+        }
+        final isPawnPromo =
+            attacker == Role.pawn && (to.rank == Rank.eighth || to.rank == Rank.first);
+        if (isPawnPromo) {
+          scored.add((
+            move: NormalMove(from: from, to: to, promotion: Role.queen),
+            priority: priority + 900,
+          ));
+          if (!capturesOnly) {
+            scored.add((
+              move: NormalMove(from: from, to: to, promotion: Role.knight),
+              priority: priority + 300,
+            ));
+          }
+        } else {
+          scored.add((move: NormalMove(from: from, to: to), priority: priority));
+        }
+      }
+    }
+    scored.sort((a, b) => b.priority.compareTo(a.priority));
+    return scored.map((e) => e.move).toList(growable: false);
+  }
+
+  static int _staticEvaluateSide(Position pos) {
+    var whiteScore = 0;
+    for (final entry in pos.board.pieces) {
+      final sq = entry.$1;
+      final piece = entry.$2;
+      final val = _roleValue(piece.role) + _pstBonus(piece, sq);
+      if (piece.color == Side.white) {
+        whiteScore += val;
+      } else {
+        whiteScore -= val;
+      }
+    }
+    return pos.turn == Side.white ? whiteScore : -whiteScore;
+  }
+
+  static int _roleValue(Role role) {
+    switch (role) {
+      case Role.pawn:
+        return 100;
+      case Role.knight:
+        return 320;
+      case Role.bishop:
+        return 330;
+      case Role.rook:
+        return 500;
+      case Role.queen:
+        return 900;
+      case Role.king:
+        return 20000;
+    }
+  }
+
+  static int _pstBonus(Piece piece, Square sq) {
+    final rankIdx = piece.color == Side.white ? sq.rank.value : 7 - sq.rank.value;
+    final fileIdx = sq.file.value;
+    final centerDist = (3.5 - fileIdx).abs() + (3.5 - rankIdx).abs();
+    switch (piece.role) {
+      case Role.pawn:
+        return rankIdx * 8 + ((fileIdx >= 2 && fileIdx <= 5) ? 10 : 0);
+      case Role.knight:
+        return ((7 - centerDist) * 7).round();
+      case Role.bishop:
+        return ((7 - centerDist) * 4).round();
+      case Role.rook:
+        return rankIdx == 6 ? 20 : (fileIdx == 3 || fileIdx == 4 ? 8 : 0);
+      case Role.queen:
+        return ((7 - centerDist) * 2).round();
+      case Role.king:
+        return rankIdx == 0 ? 15 : -10;
+    }
+  }
+}
+
+/// Native Stockfish 19 NNUE engine via `multistockfish` with automatic fallback to `LocalDartEngineService`.
+class StockfishEngineService implements ChessEngineService {
+  static const int _maxCacheEntries = 512;
+
+  Stockfish? _stockfish;
+  final LocalDartEngineService _fallback = LocalDartEngineService();
+  final LinkedHashMap<String, EngineEvaluation> _evalCache =
+      LinkedHashMap<String, EngineEvaluation>();
+  final LinkedHashMap<String, List<EnginePvLine>> _multiPvCache =
+      LinkedHashMap<String, List<EnginePvLine>>();
+  Future<void>? _initFuture;
+  bool _useFallback = false;
+  Future<void> _serialQueue = Future.value();
+
+  int? _lastSkillLevel;
+  bool? _lastLimitStrength;
+  int? _lastElo;
+  int? _lastMultiPv;
+
+  @visibleForTesting
+  int get cacheSize => _evalCache.length;
+
+  @visibleForTesting
+  int get multiPvCacheSize => _multiPvCache.length;
+
+  @override
+  String get engineDisplayName =>
+      _useFallback ? _fallback.engineDisplayName : 'Stockfish 19 NNUE';
+
+  @override
+  bool get isNativeStockfish => !_useFallback && _stockfish != null;
+
+  @override
+  void warmUp() {
+    initialize().ignore();
+  }
+
+  @override
+  Future<void> initialize() => _initFuture ??= _doInitialize();
+
+  Future<void> _markNativeFailedAndDispose() async {
+    _useFallback = true;
+    _lastSkillLevel = null;
+    _lastLimitStrength = null;
+    _lastElo = null;
+    _lastMultiPv = null;
+    final sf = _stockfish;
+    _stockfish = null;
+    if (sf != null) {
+      try {
+        await sf.dispose();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _doInitialize() async {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
+      _useFallback = true;
+      return;
+    }
+    try {
+      // Low-spec tablet power governor: strictly 1 CPU thread and 16 MB Hash
+      // so offline Stockfish Light never starves the 60fps UI thread or heats the tablet.
+      _stockfish = await Stockfish.create(flavor: StockfishFlavor.light);
+      _stockfish!.stdin = 'setoption name Threads value 1';
+      _stockfish!.stdin = 'setoption name Hash value 16';
+      _stockfish!.stdin = 'ucinewgame';
+      final ready = await _sendAndWait(
+        'isready',
+        'readyok',
+        timeout: const Duration(seconds: 4),
+      );
+      if (!ready) {
+        await _markNativeFailedAndDispose();
+      }
+    } catch (_) {
+      await _markNativeFailedAndDispose();
+    }
+  }
+
+  void _configureFullStrength(Stockfish sf) {
+    if (_lastSkillLevel != 20) {
+      sf.stdin = 'setoption name Skill Level value 20';
+      _lastSkillLevel = 20;
+    }
+    if (_lastLimitStrength != false) {
+      sf.stdin = 'setoption name UCI_LimitStrength value false';
+      _lastLimitStrength = false;
+    }
+  }
+
+  void _configureMultiPv(Stockfish sf, int multiPv) {
+    if (_lastMultiPv != multiPv) {
+      sf.stdin = 'setoption name MultiPV value $multiPv';
+      _lastMultiPv = multiPv;
+    }
+  }
+
+  Future<T> _enqueue<T>(Future<T> Function() task) {
+    final completer = Completer<T>();
+    _serialQueue = _serialQueue.then((_) async {
+      try {
+        completer.complete(await task());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<bool> _sendAndWait(
+    String command,
+    String prefix, {
+    required Duration timeout,
+    Stockfish? target,
+  }) async {
+    final sf = target ?? _stockfish;
+    if (sf == null) return false;
+    final completer = Completer<bool>();
+    late StreamSubscription<String> sub;
+    final timer = Timer(timeout, () {
+      if (!completer.isCompleted) {
+        sub.cancel();
+        completer.complete(false);
+      }
+    });
+    sub = sf.stdout.listen(
+      (line) {
+        if (line.startsWith(prefix) && !completer.isCompleted) {
+          timer.cancel();
+          sub.cancel();
+          completer.complete(true);
+        }
+      },
+      onError: (_) {
+        if (!completer.isCompleted) {
+          timer.cancel();
+          sub.cancel();
+          completer.complete(false);
+        }
+      },
+      onDone: () {
+        if (!completer.isCompleted) {
+          timer.cancel();
+          completer.complete(false);
+        }
+      },
+    );
+    try {
+      sf.stdin = command;
+    } catch (_) {
+      timer.cancel();
+      await sub.cancel();
+      if (!completer.isCompleted) completer.complete(false);
+    }
+    return completer.future;
+  }
+
+  /// Sends `stop` and synchronizes via `isready`/`readyok` so no stale
+  /// `bestmove` leaks into the next queued search. Falls back if wedged.
+  Future<void> _syncAfterStop(Stockfish sf) async {
+    try {
+      sf.stdin = 'stop';
+    } catch (_) {
+      await _markNativeFailedAndDispose();
+      return;
+    }
+    final synced = await _sendAndWait(
+      'isready',
+      'readyok',
+      timeout: const Duration(milliseconds: 1500),
+      target: sf,
+    );
+    if (!synced) {
+      await _markNativeFailedAndDispose();
+    }
+  }
+
+  @override
+  Future<EngineEvaluation> evaluate(
+    String fen, {
+    int depth = 11,
+    int? moveTimeMs,
+  }) async {
+    final key = '$fen|d$depth|t${moveTimeMs ?? 0}';
+    final cached = _evalCache.remove(key);
+    if (cached != null) {
+      _evalCache[key] = cached;
+      return cached;
+    }
+
+    await initialize();
+    if (_useFallback || _stockfish == null) {
+      final res = await _fallback.evaluate(
+        fen,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+      );
+      _putLru(_evalCache, key, res, maxEntries: _maxCacheEntries);
+      return res;
+    }
+    final res = await _enqueue(() async {
+      final cachedInner = _evalCache.remove(key);
+      if (cachedInner != null) {
+        _evalCache[key] = cachedInner;
+        return cachedInner;
+      }
+      final sf = _stockfish;
+      if (_useFallback || sf == null || sf.state.value != StockfishState.ready) {
+        return _fallback.evaluate(fen, depth: depth, moveTimeMs: moveTimeMs);
+      }
+      try {
+        final Position pos = Chess.fromSetup(Setup.parseFen(fen));
+        _configureFullStrength(sf);
+        _configureMultiPv(sf, 1);
+        sf.stdin = 'position fen $fen';
+        final goCmd =
+            moveTimeMs != null ? 'go movetime $moveTimeMs' : 'go depth $depth';
+        return await _runGo(
+          sf,
+          goCmd,
+          sideToMove: pos.turn,
+          timeoutMs: (moveTimeMs ?? 3500) + 3000,
+        );
+      } catch (_) {
+        await _markNativeFailedAndDispose();
+        return _fallback.evaluate(fen, depth: depth, moveTimeMs: moveTimeMs);
+      }
+    });
+    _putLru(_evalCache, key, res, maxEntries: _maxCacheEntries);
+    return res;
+  }
+
+  @override
+  Future<List<EnginePvLine>> evaluateMultiPv(
+    String fen, {
+    int multiPv = 3,
+    int depth = 10,
+    int? moveTimeMs,
+  }) async {
+    final clampedMultiPv = multiPv.clamp(1, 5);
+    final key = '$fen|mpv$clampedMultiPv|d$depth|t${moveTimeMs ?? 0}';
+    final cached = _multiPvCache.remove(key);
+    if (cached != null) {
+      _multiPvCache[key] = cached;
+      return cached;
+    }
+
+    await initialize();
+    if (_useFallback || _stockfish == null) {
+      final res = await _fallback.evaluateMultiPv(
+        fen,
+        multiPv: clampedMultiPv,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+      );
+      _putLru(_multiPvCache, key, res, maxEntries: _maxCacheEntries);
+      return res;
+    }
+    final res = await _enqueue(() async {
+      final cachedInner = _multiPvCache.remove(key);
+      if (cachedInner != null) {
+        _multiPvCache[key] = cachedInner;
+        return cachedInner;
+      }
+      final sf = _stockfish;
+      if (_useFallback || sf == null || sf.state.value != StockfishState.ready) {
+        return _fallback.evaluateMultiPv(
+          fen,
+          multiPv: clampedMultiPv,
+          depth: depth,
+          moveTimeMs: moveTimeMs,
+        );
+      }
+      try {
+        final Position pos = Chess.fromSetup(Setup.parseFen(fen));
+        _configureFullStrength(sf);
+        _configureMultiPv(sf, clampedMultiPv);
+        sf.stdin = 'position fen $fen';
+        final goCmd = moveTimeMs != null
+            ? 'go depth $depth movetime $moveTimeMs'
+            : 'go depth $depth';
+        return await _runGoMultiPv(
+          sf,
+          goCmd,
+          sideToMove: pos.turn,
+          multiPv: clampedMultiPv,
+          timeoutMs: (moveTimeMs ?? 3500) + 3000,
+        );
+      } catch (_) {
+        await _markNativeFailedAndDispose();
+        return _fallback.evaluateMultiPv(
+          fen,
+          multiPv: clampedMultiPv,
+          depth: depth,
+          moveTimeMs: moveTimeMs,
+        );
+      }
+    });
+    _putLru(_multiPvCache, key, res, maxEntries: _maxCacheEntries);
+    return res;
+  }
+
+  @override
+  Future<String?> chooseBotMove(String fen, BotLevel bot) async {
+    await initialize();
+    if (_useFallback || _stockfish == null) {
+      return _fallback.chooseBotMove(fen, bot);
+    }
+    if (bot.elo < 2000) {
+      final lines = await evaluateMultiPv(
+        fen,
+        multiPv: 4,
+        depth: bot.depth.clamp(4, 10),
+        moveTimeMs: bot.moveTimeMs,
+      );
+      if (lines.isEmpty) {
+        return _fallback.chooseBotMove(fen, bot);
+      }
+      final Position pos = Chess.fromSetup(Setup.parseFen(fen));
+      return _selectHumanBoltzmannMove(lines, pos.turn, bot);
+    }
+    return _enqueue(() async {
+      final sf = _stockfish;
+      if (_useFallback || sf == null || sf.state.value != StockfishState.ready) {
+        return _fallback.chooseBotMove(fen, bot);
+      }
+      try {
+        final Position pos = Chess.fromSetup(Setup.parseFen(fen));
+        if (_lastSkillLevel != bot.stockfishSkill) {
+          sf.stdin = 'setoption name Skill Level value ${bot.stockfishSkill}';
+          _lastSkillLevel = bot.stockfishSkill;
+        }
+        if (_lastLimitStrength != bot.limitStrength) {
+          sf.stdin =
+              'setoption name UCI_LimitStrength value ${bot.limitStrength}';
+          _lastLimitStrength = bot.limitStrength;
+        }
+        if (bot.limitStrength) {
+          final targetElo = bot.elo.clamp(1320, 3190);
+          if (_lastElo != targetElo) {
+            sf.stdin = 'setoption name UCI_Elo value $targetElo';
+            _lastElo = targetElo;
+          }
+        }
+        _configureMultiPv(sf, 1);
+        sf.stdin = 'position fen $fen';
+        final goCmd = 'go depth ${bot.depth} movetime ${bot.moveTimeMs}';
+        final res = await _runGo(
+          sf,
+          goCmd,
+          sideToMove: pos.turn,
+          timeoutMs: bot.moveTimeMs + 3000,
+        );
+        return res.bestMoveUci;
+      } catch (_) {
+        await _markNativeFailedAndDispose();
+        return _fallback.chooseBotMove(fen, bot);
+      }
+    });
+  }
+
+  Future<List<EnginePvLine>> _runGoMultiPv(
+    Stockfish sf,
+    String goCmd, {
+    required Side sideToMove,
+    required int multiPv,
+    required int timeoutMs,
+  }) async {
+    final completer = Completer<List<EnginePvLine>>();
+    final byDepth = <int, Map<int, EnginePvLine>>{};
+    final exactFlags = <int, Set<int>>{};
+
+    List<EnginePvLine> buildResult({String? bestMoveFallback}) {
+      if (byDepth.isEmpty) {
+        if (bestMoveFallback != null) {
+          return List<EnginePvLine>.unmodifiable([
+            EnginePvLine(
+              rank: 1,
+              centipawns: 0,
+              pv: [bestMoveFallback],
+              depth: 0,
+            ),
+          ]);
+        }
+        return const [];
+      }
+
+      final depthsDesc = byDepth.keys.toList()..sort((a, b) => b.compareTo(a));
+      var chosenDepth = depthsDesc.first;
+      for (final d in depthsDesc) {
+        if (byDepth[d]!.length >= multiPv) {
+          chosenDepth = d;
+          break;
+        }
+      }
+      if (byDepth[chosenDepth]!.length < multiPv) {
+        for (final d in depthsDesc) {
+          if (byDepth[d]!.length > byDepth[chosenDepth]!.length) {
+            chosenDepth = d;
+          }
+        }
+      }
+
+      final entries = byDepth[chosenDepth]!.entries.toList()
+        ..sort((a, b) => a.key.compareTo(b.key));
+      final result = <EnginePvLine>[];
+      final limit = math.min(multiPv, entries.length);
+      for (var i = 0; i < limit; i++) {
+        final line = entries[i].value;
+        result.add(
+          EnginePvLine(
+            rank: i + 1,
+            centipawns: line.centipawns,
+            mateIn: line.mateIn,
+            pv: line.pv,
+            depth: line.depth,
+          ),
+        );
+      }
+      return List<EnginePvLine>.unmodifiable(result);
+    }
+
+    late StreamSubscription<String> sub;
+    var timedOut = false;
+    var streamFailed = false;
+    final timer = Timer(Duration(milliseconds: timeoutMs), () {
+      if (!completer.isCompleted) {
+        timedOut = true;
+        sub.cancel();
+        completer.complete(buildResult());
+      }
+    });
+
+    sub = sf.stdout.listen(
+      (line) {
+        if (line.startsWith('info ') && line.contains(' score ')) {
+          final parsed = _parseMultiPvInfoLine(line, sideToMove);
+          if (parsed != null) {
+            final d = parsed.depth;
+            final alreadyExact = exactFlags[d]?.contains(parsed.rank) ?? false;
+            if (!parsed.isBound || !alreadyExact) {
+              (byDepth[d] ??= <int, EnginePvLine>{})[parsed.rank] = parsed.line;
+              if (!parsed.isBound) {
+                (exactFlags[d] ??= <int>{}).add(parsed.rank);
+              }
+            }
+          }
+        } else if (line.startsWith('bestmove ')) {
+          timer.cancel();
+          sub.cancel();
+          final parts = line.split(RegExp(r'\s+'));
+          final moveToken = parts.length >= 2 ? parts[1] : null;
+          final best =
+              (moveToken != null && moveToken != '(none)') ? moveToken : null;
+          if (!completer.isCompleted) {
+            completer.complete(buildResult(bestMoveFallback: best));
+          }
+        }
+      },
+      onError: (_) {
+        streamFailed = true;
+        if (!completer.isCompleted) {
+          timer.cancel();
+          sub.cancel();
+          completer.completeError(StateError('Stockfish stdout stream error'));
+        }
+      },
+      onDone: () {
+        streamFailed = true;
+        if (!completer.isCompleted) {
+          timer.cancel();
+          completer.completeError(StateError('Stockfish stdout closed'));
+        }
+      },
+    );
+
+    try {
+      sf.stdin = goCmd;
+    } catch (e, st) {
+      timer.cancel();
+      await sub.cancel();
+      if (!completer.isCompleted) completer.completeError(e, st);
+    }
+
+    final result = await completer.future;
+    if (timedOut && !streamFailed) {
+      await _syncAfterStop(sf);
+    }
+    return result;
+  }
+
+  ({int depth, int rank, EnginePvLine line, bool isBound})? _parseMultiPvInfoLine(
+    String line,
+    Side sideToMove,
+  ) {
+    final tokens = line.split(RegExp(r'\s+'));
+    var depth = 0;
+    var rank = 1;
+    int? cp;
+    int? mate;
+    var isBound = false;
+    var pv = const <String>[];
+
+    for (var i = 0; i < tokens.length; i++) {
+      final t = tokens[i];
+      if (t == 'depth' && i + 1 < tokens.length) {
+        depth = int.tryParse(tokens[i + 1]) ?? depth;
+      } else if (t == 'multipv' && i + 1 < tokens.length) {
+        rank = int.tryParse(tokens[i + 1]) ?? rank;
+      } else if (t == 'score' && i + 2 < tokens.length) {
+        final kind = tokens[i + 1];
+        final rawVal = int.tryParse(tokens[i + 2]);
+        if (rawVal != null) {
+          final signed = sideToMove == Side.white ? rawVal : -rawVal;
+          if (kind == 'cp') {
+            cp = signed;
+            mate = null;
+          } else if (kind == 'mate') {
+            mate = signed;
+            cp = null;
+          }
+        }
+        if (i + 3 < tokens.length &&
+            (tokens[i + 3] == 'lowerbound' || tokens[i + 3] == 'upperbound')) {
+          isBound = true;
+        }
+      } else if (t == 'pv' && i + 1 < tokens.length) {
+        pv = tokens.sublist(i + 1);
+        break;
+      }
+    }
+
+    if ((cp == null && mate == null) || pv.isEmpty) {
+      return null;
+    }
+
+    return (
+      depth: depth,
+      rank: rank,
+      isBound: isBound,
+      line: EnginePvLine(
+        rank: rank,
+        centipawns: cp,
+        mateIn: mate,
+        pv: pv,
+        depth: depth,
+      ),
+    );
+  }
+
+  Future<EngineEvaluation> _runGo(
+    Stockfish sf,
+    String goCmd, {
+    required Side sideToMove,
+    required int timeoutMs,
+  }) async {
+    final completer = Completer<EngineEvaluation>();
+    int? latestCp;
+    int? latestMate;
+    int latestDepth = 0;
+    List<String> latestPv = const [];
+
+    late StreamSubscription<String> sub;
+    var timedOut = false;
+    var streamFailed = false;
+    final timer = Timer(Duration(milliseconds: timeoutMs), () {
+      if (!completer.isCompleted) {
+        timedOut = true;
+        sub.cancel();
+        completer.complete(
+          EngineEvaluation(
+            centipawns: latestCp,
+            mateIn: latestMate,
+            bestMoveUci: latestPv.isNotEmpty ? latestPv.first : null,
+            pv: latestPv,
+            depth: latestDepth,
+          ),
+        );
+      }
+    });
+
+    sub = sf.stdout.listen(
+      (line) {
+        if (line.startsWith('info ') && line.contains(' score ')) {
+          final parsed = _parseInfoLine(line, sideToMove);
+          if (parsed.depth >= latestDepth) {
+            latestDepth = parsed.depth;
+            latestCp = parsed.centipawns;
+            latestMate = parsed.mateIn;
+            if (parsed.pv.isNotEmpty) latestPv = parsed.pv;
+          }
+        } else if (line.startsWith('bestmove ')) {
+          timer.cancel();
+          sub.cancel();
+          final parts = line.split(RegExp(r'\s+'));
+          final moveToken = parts.length >= 2 ? parts[1] : null;
+          final best =
+              (moveToken != null && moveToken != '(none)') ? moveToken : null;
+          if (!completer.isCompleted) {
+            completer.complete(
+              EngineEvaluation(
+                centipawns: latestCp,
+                mateIn: latestMate,
+                bestMoveUci:
+                    best ?? (latestPv.isNotEmpty ? latestPv.first : null),
+                pv: latestPv,
+                depth: latestDepth,
+              ),
+            );
+          }
+        }
+      },
+      onError: (_) {
+        streamFailed = true;
+        if (!completer.isCompleted) {
+          timer.cancel();
+          sub.cancel();
+          completer.completeError(StateError('Stockfish stdout stream error'));
+        }
+      },
+      onDone: () {
+        streamFailed = true;
+        if (!completer.isCompleted) {
+          timer.cancel();
+          completer.completeError(StateError('Stockfish stdout closed'));
+        }
+      },
+    );
+
+    try {
+      sf.stdin = goCmd;
+    } catch (e, st) {
+      timer.cancel();
+      await sub.cancel();
+      if (!completer.isCompleted) completer.completeError(e, st);
+    }
+
+    final result = await completer.future;
+    if (timedOut && !streamFailed) {
+      await _syncAfterStop(sf);
+    }
+    return result;
+  }
+
+  EngineEvaluation _parseInfoLine(String line, Side sideToMove) {
+    final tokens = line.split(RegExp(r'\s+'));
+    var depth = 0;
+    int? cp;
+    int? mate;
+    var pv = const <String>[];
+
+    for (var i = 0; i < tokens.length; i++) {
+      final t = tokens[i];
+      if (t == 'depth' && i + 1 < tokens.length) {
+        depth = int.tryParse(tokens[i + 1]) ?? depth;
+      } else if (t == 'score' && i + 2 < tokens.length) {
+        final kind = tokens[i + 1];
+        final rawVal = int.tryParse(tokens[i + 2]);
+        if (rawVal != null) {
+          // UCI reports score from side-to-move's perspective -> normalize to White.
+          final signed = sideToMove == Side.white ? rawVal : -rawVal;
+          if (kind == 'cp') {
+            cp = signed;
+            mate = null;
+          } else if (kind == 'mate') {
+            mate = signed;
+            cp = null;
+          }
+        }
+      } else if (t == 'pv' && i + 1 < tokens.length) {
+        pv = tokens.sublist(i + 1);
+        break;
+      }
+    }
+
+    return EngineEvaluation(
+      centipawns: cp,
+      mateIn: mate,
+      bestMoveUci: pv.isNotEmpty ? pv.first : null,
+      pv: pv,
+      depth: depth,
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    _evalCache.clear();
+    _multiPvCache.clear();
+    _lastSkillLevel = null;
+    _lastLimitStrength = null;
+    _lastElo = null;
+    _lastMultiPv = null;
+    await _stockfish?.dispose();
+    _stockfish = null;
+    await _fallback.dispose();
+  }
+}
+
+/// Hybrid Offline-First engine: prefers remote Stockfish 17 server (`/v1/engine/*`)
+/// when configured & reachable, and falls back immediately to local
+/// `StockfishEngineService` (`libmultistockfish_light.so` / `LocalDartEngineService`).
+class HybridChessEngineService implements ChessEngineService {
+  HybridChessEngineService(this._local, this._apiClient);
+
+  final StockfishEngineService _local;
+  final ChessMindApiClient _apiClient;
+
+  @override
+  String get engineDisplayName => _apiClient.isConfigured && _apiClient.lastServerReachable
+      ? 'Stockfish 17 Cloud'
+      : _local.engineDisplayName;
+
+  @override
+  bool get isNativeStockfish => _local.isNativeStockfish;
+
+  @override
+  void warmUp() => _local.warmUp();
+
+  @override
+  Future<void> initialize() => _local.initialize();
+
+  @override
+  Future<EngineEvaluation> evaluate(
+    String fen, {
+    int depth = 11,
+    int? moveTimeMs,
+  }) async {
+    // 1) Native Rust O(1) persistent position cache (<0.02ms, zero Dart GC!)
+    final rustHit = ChessMindRustBridge.instance.getCachedEval(fen);
+    if (rustHit != null && rustHit.depth >= depth.clamp(1, 12)) {
+      return EngineEvaluation(
+        centipawns: rustHit.evalCp,
+        mateIn: rustHit.mateIn,
+        bestMoveUci: rustHit.bestMove.isEmpty ? null : rustHit.bestMove,
+        pv: rustHit.pv,
+        depth: rustHit.depth,
+      );
+    }
+    // 2) Cloud-First Stockfish 17 on chess.digitbox.tech (0% tablet CPU, 0ms skip if offline!)
+    if (_apiClient.isConfigured && !_apiClient.isInOfflineCooldown) {
+      final res = await _apiClient.analyzePosition(
+        fen,
+        depth: depth.clamp(1, 18),
+        movetimeMs: (moveTimeMs ?? 900).clamp(50, 5000),
+        multiPv: 1,
+      );
+      if (res.success && res.data != null && res.data!.bestMoveUci != null) {
+        final d = res.data!;
+        ChessMindRustBridge.instance.putCachedEval(
+          fen,
+          evalCp: d.evalCp,
+          mateIn: d.mateIn,
+          bestMove: d.bestMoveUci!,
+          pv: d.pv,
+          depth: d.depth,
+        );
+        return EngineEvaluation(
+          centipawns: d.evalCp,
+          mateIn: d.mateIn,
+          bestMoveUci: d.bestMoveUci,
+          pv: d.pv,
+          depth: d.depth,
+        );
+      }
+    }
+    // 3) Offline throttled 1-thread Stockfish Light fallback + cache write
+    final localRes = await _local.evaluate(
+      fen,
+      depth: depth.clamp(1, 10),
+      moveTimeMs: (moveTimeMs ?? 380).clamp(60, 750),
+    );
+    if (localRes.bestMoveUci != null) {
+      ChessMindRustBridge.instance.putCachedEval(
+        fen,
+        evalCp: localRes.centipawns,
+        mateIn: localRes.mateIn,
+        bestMove: localRes.bestMoveUci!,
+        pv: localRes.pv,
+        depth: localRes.depth,
+      );
+    }
+    return localRes;
+  }
+
+  @override
+  Future<List<EnginePvLine>> evaluateMultiPv(
+    String fen, {
+    int multiPv = 3,
+    int depth = 11,
+    int? moveTimeMs,
+  }) async {
+    if (_apiClient.isConfigured && !_apiClient.isInOfflineCooldown) {
+      final res = await _apiClient.analyzePosition(
+        fen,
+        depth: depth.clamp(1, 18),
+        movetimeMs: (moveTimeMs ?? 1200).clamp(50, 5000),
+        multiPv: multiPv.clamp(1, 5),
+      );
+      if (res.success && res.data != null && res.data!.lines.isNotEmpty) {
+        return res.data!.lines
+            .map(
+              (l) => EnginePvLine(
+                rank: l.rank,
+                centipawns: l.evalCp,
+                mateIn: l.mateIn,
+                pv: l.pv,
+                depth: l.depth,
+              ),
+            )
+            .toList(growable: false);
+      }
+    }
+    return _local.evaluateMultiPv(
+      fen,
+      multiPv: multiPv,
+      depth: depth,
+      moveTimeMs: moveTimeMs,
+    );
+  }
+
+  @override
+  Future<String?> chooseBotMove(String fen, BotLevel bot) async {
+    if (_apiClient.isConfigured && !_apiClient.isInOfflineCooldown) {
+      final res = await _apiClient.chooseBotMove(
+        fen,
+        elo: bot.elo,
+        movetimeMs: bot.moveTimeMs.clamp(50, 3000),
+      );
+      if (res.success && res.data != null && res.data!.moveUci.isNotEmpty) {
+        return res.data!.moveUci;
+      }
+    }
+    return _local.chooseBotMove(fen, bot);
+  }
+
+  @override
+  Future<void> dispose() => _local.dispose();
+}
+
+final chessEngineProvider = Provider<ChessEngineService>((ref) {
+  final local = StockfishEngineService();
+  final apiClient = ref.watch(chessMindApiClientProvider);
+  final engine = HybridChessEngineService(local, apiClient);
+  ref.onDispose(engine.dispose);
+  return engine;
+});

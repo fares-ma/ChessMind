@@ -1,0 +1,81 @@
+﻿<?xml version="1.0" encoding="UTF-8" ?>
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+
+    <!-- Sovereign Grandmaster Atelier Identity (Fares Chess V10) -->
+    <Color x:Key="RoyalGold">#E5C07B</Color>
+    <Color x:Key="ChampagneGold">#E5C07B</Color>
+    <Color x:Key="RoyalGoldBright">#F5DFAF</Color>
+    <Color x:Key="RoyalGoldDeep">#C9A052</Color>
+    <Color x:Key="RoyalEmerald">#30D158</Color>
+    <Color x:Key="ImperialCrimson">#C94A5A</Color>
+    <Color x:Key="RoyalCrimson">#C94A5A</Color>
+
+    <Color x:Key="LotusOrange">#E5C07B</Color>
+    <Color x:Key="LotusOrangeDark">#C9A052</Color>
+    <Color x:Key="LotusOrangeLight">#9B7228</Color>
+    <Color x:Key="LotusAmber">#FFD60A</Color>
+
+    <!-- Sovereign Obsidian Dark Palette (#08090C) -->
+    <Color x:Key="ObsidianBg">#08090C</Color>
+    <Color x:Key="ObsidianSurface">#111319</Color>
+    <Color x:Key="ObsidianSurfaceElevated">#181C24</Color>
+    <Color x:Key="ObsidianBorder">#252B37</Color>
+    <Color x:Key="ObsidianText">#F5F7FA</Color>
+    <Color x:Key="ObsidianTextMuted">#929AA8</Color>
+
+    <!-- Museum Parchment Grouped Light Palette (#F7F4EC) -->
+    <Color x:Key="AlabasterBg">#F7F4EC</Color>
+    <Color x:Key="MuseumPaperBg">#F7F4EC</Color>
+    <Color x:Key="AlabasterSurface">#FFFDF8</Color>
+    <Color x:Key="AlabasterSurfaceElevated">#EDE7D9</Color>
+    <Color x:Key="AlabasterBorder">#DCD3C1</Color>
+    <Color x:Key="AlabasterText">#1C1C1E</Color>
+    <Color x:Key="AlabasterTextMuted">#635D53</Color>
+
+    <!-- Atelier Semantic Accents -->
+    <Color x:Key="BrilliantCyan">#38BDF8</Color>
+    <Color x:Key="BestGreen">#30D158</Color>
+    <Color x:Key="BookViolet">#BF5AF2</Color>
+    <Color x:Key="GoodLime">#32D74B</Color>
+    <Color x:Key="InaccuracyAmber">#FFD60A</Color>
+    <Color x:Key="MistakeOrange">#FF9F0A</Color>
+    <Color x:Key="BlunderRed">#C94A5A</Color>
+
+    <!-- MAUI defaults -->
+    <Color x:Key="Primary">#E5C07B</Color>
+    <Color x:Key="PrimaryDark">#F5DFAF</Color>
+    <Color x:Key="PrimaryDarkText">#08090C</Color>
+    <Color x:Key="Secondary">#30D158</Color>
+    <Color x:Key="SecondaryDarkText">#07160D</Color>
+    <Color x:Key="Tertiary">#38BDF8</Color>
+    <Color x:Key="White">#FFFFFF</Color>
+    <Color x:Key="Black">#000000</Color>
+    <Color x:Key="Magenta">#D600AA</Color>
+    <Color x:Key="MidnightBlue">#190649</Color>
+    <Color x:Key="OffBlack">#1C1C1E</Color>
+
+    <Color x:Key="Gray100">#F7F4EC</Color>
+    <Color x:Key="Gray200">#EDE7D9</Color>
+    <Color x:Key="Gray300">#DCD3C1</Color>
+    <Color x:Key="Gray400">#AEAEB2</Color>
+    <Color x:Key="Gray500">#8E8E93</Color>
+    <Color x:Key="Gray600">#48484A</Color>
+    <Color x:Key="Gray900">#1C1C1E</Color>
+    <Color x:Key="Gray950">#08090C</Color>
+
+    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource Primary}"/>
+    <SolidColorBrush x:Key="SecondaryBrush" Color="{StaticResource Secondary}"/>
+    <SolidColorBrush x:Key="TertiaryBrush" Color="{StaticResource Tertiary}"/>
+    <SolidColorBrush x:Key="WhiteBrush" Color="{StaticResource White}"/>
+    <SolidColorBrush x:Key="BlackBrush" Color="{StaticResource Black}"/>
+    <SolidColorBrush x:Key="Gray100Brush" Color="{StaticResource Gray100}"/>
+    <SolidColorBrush x:Key="Gray200Brush" Color="{StaticResource Gray200}"/>
+    <SolidColorBrush x:Key="Gray300Brush" Color="{StaticResource Gray300}"/>
+    <SolidColorBrush x:Key="Gray400Brush" Color="{StaticResource Gray400}"/>
+    <SolidColorBrush x:Key="Gray500Brush" Color="{StaticResource Gray500}"/>
+    <SolidColorBrush x:Key="Gray600Brush" Color="{StaticResource Gray600}"/>
+    <SolidColorBrush x:Key="Gray900Brush" Color="{StaticResource Gray900}"/>
+    <SolidColorBrush x:Key="Gray950Brush" Color="{StaticResource Gray950}"/>
+</ResourceDictionary>

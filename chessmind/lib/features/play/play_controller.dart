@@ -1,0 +1,881 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:chessground/chessground.dart';
+import 'package:dartchess/dartchess.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
+import '../../core/native/chessmind_rust_bridge.dart';
+import '../../core/storage/app_storage.dart';
+import '../../data/opening_stats_loader.dart';
+
+/// Isolated clock state so 1-second timer ticks ONLY rebuild the clock pill
+/// and NEVER rebuild the chessboard or move list on low-spec tablets.
+class PlayClockState {
+  const PlayClockState({
+    required this.whiteRemainingMs,
+    required this.blackRemainingMs,
+    required this.isUnlimited,
+  });
+
+  final int whiteRemainingMs;
+  final int blackRemainingMs;
+  final bool isUnlimited;
+}
+
+class PlayClockNotifier extends Notifier<PlayClockState> {
+  @override
+  PlayClockState build() => const PlayClockState(
+        whiteRemainingMs: 0,
+        blackRemainingMs: 0,
+        isUnlimited: true,
+      );
+
+  void reset({required int initialMs, required bool isUnlimited}) {
+    state = PlayClockState(
+      whiteRemainingMs: initialMs,
+      blackRemainingMs: initialMs,
+      isUnlimited: isUnlimited,
+    );
+  }
+
+  void setTimes({required int whiteMs, required int blackMs}) {
+    state = PlayClockState(
+      whiteRemainingMs: whiteMs,
+      blackRemainingMs: blackMs,
+      isUnlimited: state.isUnlimited,
+    );
+  }
+}
+
+final playClockProvider = NotifierProvider<PlayClockNotifier, PlayClockState>(
+  PlayClockNotifier.new,
+);
+
+/// Real-time Lotus-style Move Coach feedback computed via Rust FFI (`cm_analyze_move`).
+class LiveCoachFeedback {
+  const LiveCoachFeedback({
+    required this.ply,
+    required this.playedSan,
+    required this.classification,
+    required this.motif,
+    required this.messageAr,
+    required this.messageEn,
+    required this.voiceClip,
+    required this.centipawnLoss,
+    this.bestMoveUci,
+    this.showWhyArrow = false,
+  });
+
+  final int ply;
+  final String playedSan;
+  final String classification;
+  final String motif;
+  final String messageAr;
+  final String messageEn;
+  final String voiceClip;
+  final int centipawnLoss;
+  final String? bestMoveUci;
+  final bool showWhyArrow;
+
+  String message(bool isArabic) => isArabic ? messageAr : messageEn;
+
+  LiveCoachFeedback copyWith({bool? showWhyArrow}) => LiveCoachFeedback(
+        ply: ply,
+        playedSan: playedSan,
+        classification: classification,
+        motif: motif,
+        messageAr: messageAr,
+        messageEn: messageEn,
+        voiceClip: voiceClip,
+        centipawnLoss: centipawnLoss,
+        bestMoveUci: bestMoveUci,
+        showWhyArrow: showWhyArrow ?? this.showWhyArrow,
+      );
+}
+
+class PlayedMoveRecord {
+  const PlayedMoveRecord({
+    required this.san,
+    required this.uci,
+    required this.fenAfter,
+    required this.move,
+    required this.ply,
+  });
+
+  final String san;
+  final String uci;
+  final String fenAfter;
+  final Move move;
+  final int ply;
+}
+
+enum TimeControlOption {
+  unlimited(0, 0, '∞', '∞'),
+  blitz3plus2(180, 2, '3+2', '3+2'),
+  blitz5(300, 0, '5+0', '5+0'),
+  rapid10(600, 0, '10+0', '10+0');
+
+  const TimeControlOption(
+    this.initialSeconds,
+    this.incrementSeconds,
+    this.labelAr,
+    this.labelEn,
+  );
+
+  final int initialSeconds;
+  final int incrementSeconds;
+  final String labelAr;
+  final String labelEn;
+}
+
+class PlayState {
+  const PlayState({
+    required this.position,
+    required this.history,
+    required this.viewPly,
+    required this.playerSide,
+    required this.orientation,
+    required this.botLevel,
+    required this.isLocalTwoPlayer,
+    required this.timeControl,
+    required this.whiteRemainingMs,
+    required this.blackRemainingMs,
+    this.displayedValidMoves = const {},
+    this.isEngineThinking = false,
+    this.hintMove,
+    this.evaluation,
+    this.resignedSide,
+    this.timeoutWinner,
+    this.gameSaved = false,
+    this.gameId = '',
+    this.coachFeedback,
+  });
+
+  final Position position;
+  final List<PlayedMoveRecord> history;
+  final int viewPly;
+  final Side playerSide;
+  final Side orientation;
+  final BotLevel botLevel;
+  final bool isLocalTwoPlayer;
+  final TimeControlOption timeControl;
+  final int whiteRemainingMs;
+  final int blackRemainingMs;
+  final ValidMoves displayedValidMoves;
+  final bool isEngineThinking;
+  final Move? hintMove;
+  final EngineEvaluation? evaluation;
+  final Side? resignedSide;
+  final Side? timeoutWinner;
+  final bool gameSaved;
+  final String gameId;
+  final LiveCoachFeedback? coachFeedback;
+
+  bool get isViewingLive => viewPly == history.length;
+
+  Position get displayedPosition {
+    if (viewPly <= 0) return Chess.initial;
+    if (viewPly >= history.length) return position;
+    return Chess.fromSetup(Setup.parseFen(history[viewPly - 1].fenAfter));
+  }
+
+  Move? get displayedLastMove {
+    if (viewPly <= 0 || viewPly > history.length) return null;
+    return history[viewPly - 1].move;
+  }
+
+  bool get isGameOver =>
+      position.isGameOver || resignedSide != null || timeoutWinner != null;
+
+  String pgnString() {
+    final result = _pgnResult();
+    final buf = StringBuffer();
+    buf.writeln('[Event "ChessMind Game"]');
+    buf.writeln('[Site "ChessMind App"]');
+    buf.writeln('[White "${isLocalTwoPlayer || playerSide == Side.white ? "Player" : botLevel.nameEn}"]');
+    buf.writeln('[Black "${isLocalTwoPlayer || playerSide == Side.black ? "Player" : botLevel.nameEn}"]');
+    buf.writeln('[Result "$result"]');
+    buf.writeln();
+    for (var i = 0; i < history.length; i++) {
+      if (i.isEven) {
+        buf.write('${(i ~/ 2) + 1}. ');
+      }
+      buf.write('${history[i].san} ');
+    }
+    buf.write(result);
+    return buf.toString().trim();
+  }
+
+  String _pgnResult() {
+    if (resignedSide != null) {
+      return resignedSide == Side.white ? '0-1' : '1-0';
+    }
+    if (timeoutWinner != null) {
+      return timeoutWinner == Side.white ? '1-0' : '0-1';
+    }
+    final out = position.outcome;
+    if (out == null) return '*';
+    if (out.winner == Side.white) return '1-0';
+    if (out.winner == Side.black) return '0-1';
+    return '1/2-1/2';
+  }
+
+  PlayState copyWith({
+    Position? position,
+    List<PlayedMoveRecord>? history,
+    int? viewPly,
+    Side? playerSide,
+    Side? orientation,
+    BotLevel? botLevel,
+    bool? isLocalTwoPlayer,
+    TimeControlOption? timeControl,
+    int? whiteRemainingMs,
+    int? blackRemainingMs,
+    ValidMoves? displayedValidMoves,
+    bool? isEngineThinking,
+    Move? hintMove,
+    bool clearHint = false,
+    EngineEvaluation? evaluation,
+    Side? resignedSide,
+    bool clearResigned = false,
+    Side? timeoutWinner,
+    bool clearTimeout = false,
+    bool? gameSaved,
+    String? gameId,
+    LiveCoachFeedback? coachFeedback,
+    bool clearCoach = false,
+  }) => PlayState(
+    position: position ?? this.position,
+    history: history ?? this.history,
+    viewPly: viewPly ?? this.viewPly,
+    playerSide: playerSide ?? this.playerSide,
+    orientation: orientation ?? this.orientation,
+    botLevel: botLevel ?? this.botLevel,
+    isLocalTwoPlayer: isLocalTwoPlayer ?? this.isLocalTwoPlayer,
+    timeControl: timeControl ?? this.timeControl,
+    whiteRemainingMs: whiteRemainingMs ?? this.whiteRemainingMs,
+    blackRemainingMs: blackRemainingMs ?? this.blackRemainingMs,
+    displayedValidMoves: displayedValidMoves ?? this.displayedValidMoves,
+    isEngineThinking: isEngineThinking ?? this.isEngineThinking,
+    hintMove: clearHint ? null : (hintMove ?? this.hintMove),
+    evaluation: evaluation ?? this.evaluation,
+    resignedSide: clearResigned ? null : (resignedSide ?? this.resignedSide),
+    timeoutWinner: clearTimeout ? null : (timeoutWinner ?? this.timeoutWinner),
+    gameSaved: gameSaved ?? this.gameSaved,
+    gameId: gameId ?? this.gameId,
+    coachFeedback: clearCoach ? null : (coachFeedback ?? this.coachFeedback),
+  );
+}
+
+class PlayController extends Notifier<PlayState> {
+  Timer? _clockTimer;
+  int _sessionToken = 0;
+
+  @override
+  PlayState build() {
+    ref.onDispose(() {
+      _clockTimer?.cancel();
+    });
+    return _createFreshState(
+      playerSide: Side.white,
+      botLevel: kBotLevels[2],
+      isLocalTwoPlayer: false,
+      timeControl: TimeControlOption.unlimited,
+    );
+  }
+
+  PlayState _createFreshState({
+    required Side playerSide,
+    required BotLevel botLevel,
+    required bool isLocalTwoPlayer,
+    required TimeControlOption timeControl,
+  }) {
+    final initMs = timeControl.initialSeconds * 1000;
+    return PlayState(
+      position: Chess.initial,
+      history: const [],
+      viewPly: 0,
+      playerSide: playerSide,
+      orientation: isLocalTwoPlayer ? Side.white : playerSide,
+      botLevel: botLevel,
+      isLocalTwoPlayer: isLocalTwoPlayer,
+      timeControl: timeControl,
+      whiteRemainingMs: initMs,
+      blackRemainingMs: initMs,
+      displayedValidMoves: makeLegalMoves(Chess.initial),
+      evaluation: const EngineEvaluation(centipawns: 20, depth: 0),
+      gameId: 'game_${DateTime.now().millisecondsSinceEpoch}',
+    );
+  }
+
+  void startNewGame({
+    Side? playerSide,
+    bool randomSide = false,
+    BotLevel? botLevel,
+    bool? isLocalTwoPlayer,
+    TimeControlOption? timeControl,
+  }) {
+    _sessionToken++;
+    _clockTimer?.cancel();
+    final chosenSide = randomSide
+        ? (math.Random().nextBool() ? Side.white : Side.black)
+        : (playerSide ?? state.playerSide);
+    final chosenBot = botLevel ?? state.botLevel;
+    final twoPlayer = isLocalTwoPlayer ?? state.isLocalTwoPlayer;
+    final tc = timeControl ?? state.timeControl;
+
+    state = _createFreshState(
+      playerSide: chosenSide,
+      botLevel: chosenBot,
+      isLocalTwoPlayer: twoPlayer,
+      timeControl: tc,
+    );
+    ref.read(playClockProvider.notifier).reset(
+          initialMs: tc.initialSeconds * 1000,
+          isUnlimited: tc == TimeControlOption.unlimited,
+        );
+    final settings = ref.read(settingsProvider);
+    ref.read(soundServiceProvider).play(
+          ChessSoundType.gameStart,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
+
+    _startClockIfNeeded();
+
+    if (!twoPlayer && state.position.turn != chosenSide) {
+      _requestEngineMove();
+    }
+  }
+
+  void _startClockIfNeeded() {
+    _clockTimer?.cancel();
+    if (state.timeControl == TimeControlOption.unlimited || state.isGameOver) {
+      return;
+    }
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) => _tickClock());
+  }
+
+  void _tickClock() {
+    if (state.isGameOver || state.history.isEmpty) return;
+    final clock = ref.read(playClockProvider);
+    if (state.position.turn == Side.white) {
+      final next = (clock.whiteRemainingMs - 1000).clamp(0, 86400000);
+      ref.read(playClockProvider.notifier).setTimes(
+            whiteMs: next,
+            blackMs: clock.blackRemainingMs,
+          );
+      if (next == 15000) {
+        final settings = ref.read(settingsProvider);
+        ref.read(soundServiceProvider).play(
+              ChessSoundType.lowTime,
+              soundEnabled: settings.soundEnabled,
+              hapticsEnabled: settings.hapticsEnabled,
+            );
+      }
+      if (next == 0) {
+        _clockTimer?.cancel();
+        state = state.copyWith(whiteRemainingMs: 0, timeoutWinner: Side.black);
+        _onGameCompleted();
+      }
+    } else {
+      final next = (clock.blackRemainingMs - 1000).clamp(0, 86400000);
+      ref.read(playClockProvider.notifier).setTimes(
+            whiteMs: clock.whiteRemainingMs,
+            blackMs: next,
+          );
+      if (next == 15000) {
+        final settings = ref.read(settingsProvider);
+        ref.read(soundServiceProvider).play(
+              ChessSoundType.lowTime,
+              soundEnabled: settings.soundEnabled,
+              hapticsEnabled: settings.hapticsEnabled,
+            );
+      }
+      if (next == 0) {
+        _clockTimer?.cancel();
+        state = state.copyWith(blackRemainingMs: 0, timeoutWinner: Side.white);
+        _onGameCompleted();
+      }
+    }
+  }
+
+  void toggleShowWhyArrow() {
+    final fb = state.coachFeedback;
+    if (fb == null) return;
+    state = state.copyWith(
+      coachFeedback: fb.copyWith(showWhyArrow: !fb.showWhyArrow),
+    );
+  }
+
+  Future<void> onUserMove(Move move) async {
+    if (state.isGameOver || state.isEngineThinking || !state.isViewingLive) {
+      return;
+    }
+    if (!state.isLocalTwoPlayer && state.position.turn != state.playerSide) {
+      return;
+    }
+    if (!state.position.isLegal(move)) return;
+
+    final fenBefore = state.position.fen;
+    final evalBefore = state.evaluation;
+    final moverSide = state.position.turn;
+
+    await _applyMove(move);
+
+    // Fire-and-forget live Rust Move Coach analysis in Coaching Mode
+    final playedRecord = state.history.isNotEmpty ? state.history.last : null;
+    if (playedRecord != null && ref.read(settingsProvider).isCoachingMode) {
+      unawaited(
+        _evaluateUserMoveForCoach(
+          fenBefore: fenBefore,
+          fenAfter: playedRecord.fenAfter,
+          playedUci: playedRecord.uci,
+          playedSan: playedRecord.san,
+          ply: playedRecord.ply,
+          moverSide: moverSide,
+          evalBefore: evalBefore,
+        ),
+      );
+    }
+
+    if (!state.isGameOver &&
+        !state.isLocalTwoPlayer &&
+        state.position.turn != state.playerSide) {
+      await _requestEngineMove();
+    } else if (!state.isGameOver) {
+      _refreshLiveEvaluation();
+    }
+  }
+
+  Future<void> _evaluateUserMoveForCoach({
+    required String fenBefore,
+    required String fenAfter,
+    required String playedUci,
+    required String playedSan,
+    required int ply,
+    required Side moverSide,
+    required EngineEvaluation? evalBefore,
+  }) async {
+    final token = _sessionToken;
+    try {
+      final engine = ref.read(chessEngineProvider);
+      final before = evalBefore ??
+          await engine.evaluate(fenBefore, depth: 8, moveTimeMs: 220);
+      final after = await engine.evaluate(fenAfter, depth: 8, moveTimeMs: 240);
+      if (token != _sessionToken) return;
+
+      final beforeCp = before.effectiveCentipawns();
+      final afterCp = after.effectiveCentipawns();
+      final cpLoss = moverSide == Side.white
+          ? math.max(0, beforeCp - afterCp)
+          : math.max(0, afterCp - beforeCp);
+
+      final rust = ChessMindRustBridge.instance.analyzeMove(
+        fenBefore: fenBefore,
+        moveUci: playedUci,
+        bestMoveUci: before.bestMoveUci ?? '',
+        evalBeforeCp: before.centipawns,
+        mateBefore: before.mateIn,
+        evalAfterCp: after.centipawns,
+        mateAfter: after.mateIn,
+        isBook: ply <= 6 && cpLoss <= 25,
+      );
+
+      final classification = rust?.classification ??
+          (ply <= 6 && cpLoss <= 25
+              ? 'book'
+              : (cpLoss <= 15
+                  ? 'best'
+                  : (cpLoss <= 45
+                      ? 'good'
+                      : (cpLoss <= 110
+                          ? 'inaccuracy'
+                          : (cpLoss <= 240 ? 'mistake' : 'blunder')))));
+      final motif = rust?.primaryMotif ?? 'positional';
+      final msgAr = rust != null && rust.reasonAr.isNotEmpty
+          ? '${rust.headlineAr} — ${rust.reasonAr}'
+          : (cpLoss <= 20
+              ? 'نقلة دقيقة ($playedSan) تحافظ على أفضلية الموقف.'
+              : 'نقلة ($playedSan) فقدت بعض الأفضلية — اضغط «أرِني السبب» لمشاهدة البديل الأقوى.');
+      final msgEn = rust != null && rust.reasonEn.isNotEmpty
+          ? '${rust.headlineEn} — ${rust.reasonEn}'
+          : (cpLoss <= 20
+              ? 'Accurate move ($playedSan) keeping strong control.'
+              : 'Move ($playedSan) dropped accuracy — tap "Show Why" to see the best reply.');
+      final voiceClip = rust?.voiceClipKey ?? classification;
+
+      if (token != _sessionToken) return;
+      state = state.copyWith(
+        evaluation: after,
+        coachFeedback: LiveCoachFeedback(
+          ply: ply,
+          playedSan: playedSan,
+          classification: classification,
+          motif: motif,
+          messageAr: msgAr,
+          messageEn: msgEn,
+          voiceClip: voiceClip,
+          centipawnLoss: cpLoss,
+          bestMoveUci: before.bestMoveUci != playedUci ? before.bestMoveUci : null,
+          showWhyArrow: classification == 'blunder' || classification == 'mistake',
+        ),
+      );
+
+      // Play crisp human-like neural Voice Coach clip for notable moves
+      final settings = ref.read(settingsProvider);
+      if (settings.voiceCoachEnabled &&
+          settings.voiceAutoRead &&
+          const {
+            'brilliant',
+            'great',
+            'inaccuracy',
+            'mistake',
+            'blunder',
+            'fork',
+            'pin',
+            'skewer',
+            'back_rank',
+            'sacrifice',
+            'checkmate',
+          }.contains(voiceClip)) {
+        unawaited(
+          ref.read(soundServiceProvider).playVoiceClip(
+                voiceClip,
+                isArabic: settings.isArabic,
+                voiceEnabled: settings.voiceCoachEnabled,
+              ),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _applyMove(Move move) async {
+    final prevPos = state.position;
+    final normalized = move is NormalMove
+        ? prevPos.normalizeMove(move)
+        : move;
+    final isCapture =
+        normalized is NormalMove && prevPos.board.pieceAt(normalized.to) != null;
+    final isCastle = normalized is NormalMove &&
+        prevPos.board.roleAt(normalized.from) == Role.king &&
+        (normalized.from.file.value - normalized.to.file.value).abs() > 1;
+
+    final (nextPos, san) = prevPos.makeSan(normalized);
+
+    // Apply time increment to the side that just moved.
+    final clock = ref.read(playClockProvider);
+    var wMs = clock.isUnlimited ? state.whiteRemainingMs : clock.whiteRemainingMs;
+    var bMs = clock.isUnlimited ? state.blackRemainingMs : clock.blackRemainingMs;
+    final incMs = state.timeControl.incrementSeconds * 1000;
+    if (state.timeControl != TimeControlOption.unlimited &&
+        state.history.isNotEmpty) {
+      if (prevPos.turn == Side.white) {
+        wMs += incMs;
+      } else {
+        bMs += incMs;
+      }
+      ref.read(playClockProvider.notifier).setTimes(whiteMs: wMs, blackMs: bMs);
+    }
+
+    final record = PlayedMoveRecord(
+      san: san,
+      uci: normalized.uci,
+      fenAfter: nextPos.fen,
+      move: normalized,
+      ply: state.history.length + 1,
+    );
+
+    final nextHistory = [...state.history, record];
+    state = state.copyWith(
+      position: nextPos,
+      history: nextHistory,
+      viewPly: nextHistory.length,
+      displayedValidMoves: makeLegalMoves(nextPos),
+      whiteRemainingMs: wMs,
+      blackRemainingMs: bMs,
+      clearHint: true,
+    );
+
+    _playSoundForMove(nextPos: nextPos, isCapture: isCapture, isCastle: isCastle);
+
+    if (nextPos.isGameOver) {
+      _clockTimer?.cancel();
+      _onGameCompleted();
+    }
+  }
+
+  void _playSoundForMove({
+    required Position nextPos,
+    required bool isCapture,
+    required bool isCastle,
+  }) {
+    final settings = ref.read(settingsProvider);
+    final sound = ref.read(soundServiceProvider);
+    if (nextPos.isGameOver) {
+      sound.play(
+        ChessSoundType.gameEnd,
+        soundEnabled: settings.soundEnabled,
+        hapticsEnabled: settings.hapticsEnabled,
+      );
+    } else if (nextPos.isCheck) {
+      sound.play(
+        ChessSoundType.check,
+        soundEnabled: settings.soundEnabled,
+        hapticsEnabled: settings.hapticsEnabled,
+      );
+    } else if (isCastle) {
+      sound.play(
+        ChessSoundType.castle,
+        soundEnabled: settings.soundEnabled,
+        hapticsEnabled: settings.hapticsEnabled,
+      );
+    } else if (isCapture) {
+      sound.play(
+        ChessSoundType.capture,
+        soundEnabled: settings.soundEnabled,
+        hapticsEnabled: settings.hapticsEnabled,
+      );
+    } else {
+      sound.play(
+        ChessSoundType.move,
+        soundEnabled: settings.soundEnabled,
+        hapticsEnabled: settings.hapticsEnabled,
+      );
+    }
+  }
+
+  Future<void> _requestEngineMove() async {
+    final token = _sessionToken;
+    state = state.copyWith(isEngineThinking: true);
+
+    try {
+      if (state.history.length < 10) {
+        final bookMove = _pickHumanBookMove(
+          state.position,
+          state.history,
+          state.botLevel,
+        );
+        if (bookMove != null) {
+          await Future<void>.delayed(const Duration(milliseconds: 260));
+          if (token != _sessionToken || state.isGameOver) {
+            if (token == _sessionToken) {
+              state = state.copyWith(isEngineThinking: false);
+            }
+            return;
+          }
+          await _applyMove(bookMove);
+          return;
+        }
+      }
+
+      final engine = ref.read(chessEngineProvider);
+      final bestUci = await engine.chooseBotMove(state.position.fen, state.botLevel);
+      if (token != _sessionToken || state.isGameOver) {
+        if (token == _sessionToken) {
+          state = state.copyWith(isEngineThinking: false);
+        }
+        return;
+      }
+      if (bestUci != null) {
+        final move = Move.parse(bestUci);
+        if (move != null && state.position.isLegal(move)) {
+          await _applyMove(move);
+        }
+      }
+    } finally {
+      if (token == _sessionToken) {
+        state = state.copyWith(isEngineThinking: false);
+        if (!state.isGameOver) {
+          _refreshLiveEvaluation();
+        }
+      }
+    }
+  }
+
+  Move? _pickHumanBookMove(
+    Position pos,
+    List<PlayedMoveRecord> history,
+    BotLevel bot,
+  ) {
+    final db =
+        ref.read(openingStatsDatabaseProvider).value ??
+        OpeningStatsDatabase.starterFallback;
+    final rawStats = db.statsForPrefix(history.map((m) => m.uci).toList());
+    if (rawStats == null || rawStats.moves.isEmpty) return null;
+    final band = bot.elo < 1400
+        ? OpeningRatingBand.under1400
+        : (bot.elo < 1900
+            ? OpeningRatingBand.elo1400to1900
+            : OpeningRatingBand.plus1900);
+    final stats = rawStats.forBand(band);
+
+    final exponent = bot.elo >= 1350 ? 1.4 : 0.65;
+    final candidates = <({Move move, double weight})>[];
+    var totalLegalGames = 0;
+    var totalWeight = 0.0;
+
+    for (final stat in stats.moves) {
+      if (stat.totalGames <= 0) continue;
+      final move = Move.parse(stat.uci);
+      if (move != null && pos.isLegal(move)) {
+        totalLegalGames += stat.totalGames;
+        final w = math.pow(stat.totalGames.toDouble(), exponent).toDouble();
+        totalWeight += w;
+        candidates.add((move: move, weight: w));
+      }
+    }
+
+    if (candidates.isEmpty || totalLegalGames < 5 || totalWeight <= 0) {
+      return null;
+    }
+
+    var r = math.Random().nextDouble() * totalWeight;
+    for (final candidate in candidates) {
+      r -= candidate.weight;
+      if (r <= 0) {
+        return candidate.move;
+      }
+    }
+    return candidates.last.move;
+  }
+
+  Future<void> _refreshLiveEvaluation() async {
+    final showEval = ref.read(settingsProvider).showEvalBarInPlay;
+    if (!showEval || state.isGameOver) return;
+    final token = _sessionToken;
+    final fen = state.position.fen;
+    try {
+      final engine = ref.read(chessEngineProvider);
+      final eval = await engine.evaluate(fen, depth: 8, moveTimeMs: 280);
+      if (token == _sessionToken && state.position.fen == fen) {
+        state = state.copyWith(evaluation: eval);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> requestHint() async {
+    if (state.isGameOver || state.isEngineThinking) return;
+    final token = _sessionToken;
+    final fen = state.displayedPosition.fen;
+    try {
+      final engine = ref.read(chessEngineProvider);
+      final eval = await engine.evaluate(fen, depth: 10, moveTimeMs: 450);
+      if (token == _sessionToken && eval.bestMoveUci != null) {
+        final m = Move.parse(eval.bestMoveUci!);
+        if (m != null) {
+          state = state.copyWith(hintMove: m, evaluation: eval);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void undoMove() {
+    if (state.history.isEmpty || state.isEngineThinking) return;
+    _sessionToken++;
+    var popCount = 1;
+    if (!state.isLocalTwoPlayer &&
+        state.history.length >= 2 &&
+        state.position.turn == state.playerSide) {
+      popCount = 2;
+    } else if (!state.isLocalTwoPlayer &&
+        state.history.length == 1 &&
+        state.playerSide == Side.black) {
+      return;
+    }
+
+    final remaining = state.history.sublist(
+      0,
+      math.max(0, state.history.length - popCount),
+    );
+    final newPos = remaining.isEmpty
+        ? Chess.initial
+        : Chess.fromSetup(Setup.parseFen(remaining.last.fenAfter));
+
+    state = state.copyWith(
+      position: newPos,
+      history: remaining,
+      viewPly: remaining.length,
+      displayedValidMoves: makeLegalMoves(newPos),
+      clearHint: true,
+      clearResigned: true,
+      clearTimeout: true,
+    );
+    _startClockIfNeeded();
+    _refreshLiveEvaluation();
+  }
+
+  void flipBoard() {
+    state = state.copyWith(orientation: state.orientation.opposite);
+  }
+
+  void jumpToPly(int ply) {
+    final clamped = ply.clamp(0, state.history.length);
+    if (clamped == state.viewPly) {
+      if (state.hintMove != null) {
+        state = state.copyWith(clearHint: true);
+      }
+      return;
+    }
+    final displayedPos = clamped <= 0
+        ? Chess.initial
+        : (clamped >= state.history.length
+            ? state.position
+            : Chess.fromSetup(Setup.parseFen(state.history[clamped - 1].fenAfter)));
+    state = state.copyWith(
+      viewPly: clamped,
+      displayedValidMoves: makeLegalMoves(displayedPos),
+      clearHint: true,
+    );
+  }
+
+  void resign() {
+    if (state.isGameOver) return;
+    _clockTimer?.cancel();
+    final loser = state.isLocalTwoPlayer ? state.position.turn : state.playerSide;
+    state = state.copyWith(resignedSide: loser, isEngineThinking: false);
+    final settings = ref.read(settingsProvider);
+    ref.read(soundServiceProvider).play(
+      ChessSoundType.gameEnd,
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    );
+    _onGameCompleted();
+  }
+
+  void _onGameCompleted() {
+    if (state.gameSaved || state.history.isEmpty) return;
+    final isAr = ref.read(settingsProvider).isArabic;
+    final opponent = state.isLocalTwoPlayer
+        ? (isAr ? 'مباراة محلية' : 'Local 2P')
+        : state.botLevel.name(isAr);
+    final title = state.isLocalTwoPlayer
+        ? (isAr ? 'مباراة محلية (لاعبان)' : 'Local 2-Player Game')
+        : (isAr ? 'ضد $opponent' : 'vs $opponent');
+
+    final saved = SavedGame(
+      id: state.gameId,
+      title: title,
+      white: state.isLocalTwoPlayer || state.playerSide == Side.white
+          ? (isAr ? 'أنت' : 'You')
+          : opponent,
+      black: state.isLocalTwoPlayer || state.playerSide == Side.black
+          ? (isAr ? 'أنت' : 'You')
+          : opponent,
+      result: state._pgnResult(),
+      pgn: state.pgnString(),
+      playedAtIso: DateTime.now().toUtc().toIso8601String(),
+      mode: state.isLocalTwoPlayer ? 'local' : 'ai',
+      moveCount: state.history.length,
+    );
+    ref.read(userStatsProvider.notifier).saveGame(saved);
+    state = state.copyWith(gameSaved: true);
+  }
+}
+
+final playControllerProvider = NotifierProvider<PlayController, PlayState>(
+  PlayController.new,
+);

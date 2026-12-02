@@ -1,0 +1,1687 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ChessMind Unified Backend API",
+    "version": "1.0.0",
+    "summary": "Unified backend contract for ChessMindMaui (V10), chessmind (Flutter v6.0), and the shared Stockfish 17 NNUE + SQLite/FTS5 + Syzygy + Cloud Sync server.",
+    "description": "Shared REST/JSON API served under /v1. All wire payloads use snake_case field names and lowercase string enums. All endpoints except GET /v1/health require the X-ChessMind-Key header mapped via constant-time SHA-256 to isolated user partitions (u1, u2, u3)."
+  },
+  "servers": [
+    {
+      "url": "https://chess.digitbox.tech",
+      "description": "Production server exposed via cloudflared tunnel"
+    },
+    {
+      "url": "http://127.0.0.1:8090",
+      "description": "Local Docker loopback bind on ssh fares"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Health",
+      "description": "Unauthenticated liveness, database counts, and engine pool telemetry"
+    },
+    {
+      "name": "Engine",
+      "description": "Bounded Stockfish 17 NNUE analysis, game review, playout coaching, and Elo-calibrated bots"
+    },
+    {
+      "name": "Puzzles",
+      "description": "SQLite/FTS5 puzzle bank (>=150,000 Lotus + Lichess CC0 puzzles) and cached daily puzzle"
+    },
+    {
+      "name": "Openings",
+      "description": "SQLite/FTS5 Elo-banded opening explorer and bilingual EN/AR ECO catalog"
+    },
+    {
+      "name": "Syzygy",
+      "description": "7-piece Syzygy tablebase probe with persistent SQLite cache"
+    },
+    {
+      "name": "Sync",
+      "description": "Cross-app (MAUI V10 <-> Flutter v6.0) and cross-device deterministic cloud state merge"
+    }
+  ],
+  "security": [
+    {
+      "ChessMindKey": []
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "tags": ["Health"],
+        "operationId": "getHealth",
+        "summary": "Service health, DB counts, and Stockfish pool readiness",
+        "security": [],
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Service is reachable (status is 'ok' when Stockfish and DB are ready, or 'degraded' if Stockfish is restarting while DB is healthy)",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthResponse" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/engine/analyze": {
+      "post": {
+        "tags": ["Engine"],
+        "operationId": "analyzePosition",
+        "summary": "Analyze a single FEN position with Stockfish 17 NNUE (White-perspective scores)",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EngineAnalyzeRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Position evaluation and MultiPV principal variations from White's perspective",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EngineAnalyzeResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" },
+          "504": { "$ref": "#/components/responses/GatewayTimeout" }
+        }
+      }
+    },
+    "/v1/engine/game": {
+      "post": {
+        "tags": ["Engine"],
+        "operationId": "reviewGame",
+        "summary": "Analyze a full chess game (moves_uci XOR pgn) with move classifications and accuracy metrics",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EngineGameRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-ply evaluations, MoveClassification labels, overall and optional phase accuracies, and first theory deviation",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EngineGameResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" },
+          "504": { "$ref": "#/components/responses/GatewayTimeout" }
+        }
+      }
+    },
+    "/v1/engine/playout": {
+      "post": {
+        "tags": ["Engine"],
+        "operationId": "playoutMove",
+        "summary": "Generate a playout response move with optional localized explanation key and parameters",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EnginePlayoutRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Chosen playout move, White-perspective eval, PV, and optional canonical explanation_key",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EnginePlayoutResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" },
+          "504": { "$ref": "#/components/responses/GatewayTimeout" }
+        }
+      }
+    },
+    "/v1/engine/bot": {
+      "post": {
+        "tags": ["Engine"],
+        "operationId": "playBotMove",
+        "summary": "Select an Elo-calibrated bot move (Skill Level + MultiPV=4 Boltzmann softmax below 1320; UCI_LimitStrength at >=1320)",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EngineBotRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bot move, White-perspective evaluation, and applied Elo",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EngineBotResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" },
+          "504": { "$ref": "#/components/responses/GatewayTimeout" }
+        }
+      }
+    },
+    "/v1/puzzles/query": {
+      "get": {
+        "tags": ["Puzzles"],
+        "operationId": "queryPuzzles",
+        "summary": "Filter and search tactical puzzles from SQLite/FTS5 (fen is BEFORE moves_uci[0] setup move)",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" },
+          {
+            "name": "theme",
+            "in": "query",
+            "required": false,
+            "description": "Single theme or comma-separated themes across the 36-theme taxonomy combined via OR (union: matches puzzles whose themes[] intersect any expanded canonical slug). Accepts both camelCase (e.g. discoveredAttack, backRankMate) and snake_case (e.g. discovered_attack, back_rank) aliases and expands hierarchical/equivalent tags server-side.",
+            "schema": { "type": "string", "maxLength": 256 }
+          },
+          {
+            "name": "min_elo",
+            "in": "query",
+            "required": false,
+            "description": "Minimum puzzle rating (must be <= max_elo)",
+            "schema": { "type": "integer", "minimum": 200, "maximum": 3200, "default": 200 }
+          },
+          {
+            "name": "max_elo",
+            "in": "query",
+            "required": false,
+            "description": "Maximum puzzle rating (must be >= min_elo)",
+            "schema": { "type": "integer", "minimum": 200, "maximum": 3200, "default": 3200 }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "FTS5 text query over puzzle ID, themes, or tags",
+            "schema": { "type": "string", "maxLength": 100 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 0, "maximum": 250000, "default": 0 }
+          },
+          {
+            "name": "seed",
+            "in": "query",
+            "required": false,
+            "description": "Optional deterministic shuffle seed for session variety",
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated puzzle results",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PuzzleQueryResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/puzzles/daily": {
+      "get": {
+        "tags": ["Puzzles"],
+        "operationId": "getDailyPuzzle",
+        "summary": "Retrieve the UTC daily puzzle (Lichess cached per UTC day with local SQLite fallback)",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daily puzzle using canonical moves_uci[0] setup-move convention",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DailyPuzzleResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/openings/search": {
+      "get": {
+        "tags": ["Openings"],
+        "operationId": "searchOpenings",
+        "summary": "Search openings and Elo-banded master/community statistics by text, FEN, or UCI move prefix",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "FTS5 search over ECO code, English name, and Arabic name",
+            "schema": { "type": "string", "maxLength": 120 }
+          },
+          {
+            "name": "fen",
+            "in": "query",
+            "required": false,
+            "description": "FEN position normalized server-side to 4-field key (board turn castling ep)",
+            "schema": { "type": "string", "minLength": 15, "maxLength": 128 }
+          },
+          {
+            "name": "moves_uci",
+            "in": "query",
+            "required": false,
+            "description": "Space-separated UCI move sequence from standard startpos",
+            "schema": { "type": "string", "maxLength": 512 }
+          },
+          {
+            "name": "elo_band",
+            "in": "query",
+            "required": false,
+            "schema": { "$ref": "#/components/schemas/EloBand", "default": "all" }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 0, "maximum": 1000000, "default": 0 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching opening entries with EN/AR names and top continuation statistics",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OpeningSearchResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/syzygy/probe": {
+      "get": {
+        "tags": ["Syzygy"],
+        "operationId": "probeSyzygy",
+        "summary": "Probe 7-piece Syzygy endgame tablebase (SQLite cache + Lichess tablebase upstream)",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" },
+          {
+            "name": "fen",
+            "in": "query",
+            "required": true,
+            "description": "Valid chess FEN with <= 7 total pieces (positions with >7 pieces return 422 TOO_MANY_PIECES)",
+            "schema": { "type": "string", "minLength": 15, "maxLength": 128 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Syzygy WDL category, DTZ/DTM, best move, and ranked candidate moves",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SyzygyProbeResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/BadGateway" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" },
+          "504": { "$ref": "#/components/responses/GatewayTimeout" }
+        }
+      }
+    },
+    "/v1/sync": {
+      "post": {
+        "tags": ["Sync"],
+        "operationId": "postSync",
+        "summary": "Push local state and execute deterministic server-side merge for the authenticated user partition",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SyncPushRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deterministically merged user state and conflict_resolutions audit trail",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SyncPushResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "get": {
+        "tags": ["Sync"],
+        "operationId": "getSync",
+        "summary": "Fetch the latest merged user state for the authenticated X-ChessMind-Key partition",
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestIdHeader" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Latest persisted sync state (or canonical defaults with initialized=false for a new key)",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SyncGetResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ChessMindKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-ChessMind-Key",
+        "description": "Pre-shared opaque API key mapped via constant-time SHA-256 lookup to isolated user partitions (u1, u2, u3)."
+      }
+    },
+    "parameters": {
+      "RequestIdHeader": {
+        "name": "X-Request-Id",
+        "in": "header",
+        "required": false,
+        "description": "Optional client correlation identifier echoed in response headers and error.request_id.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "headers": {
+      "RequestId": {
+        "description": "Echoed X-Request-Id or server-generated request identifier",
+        "schema": { "type": "string" }
+      },
+      "RetryAfter": {
+        "description": "Recommended wait duration in integer seconds before retrying (required on 429, 503, 504)",
+        "schema": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed JSON or syntactically invalid request",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing or empty X-ChessMind-Key header (code: AUTH_MISSING)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Invalid or revoked X-ChessMind-Key header (code: AUTH_INVALID)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Requested resource or tablebase position not found (code: NOT_FOUND)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "UnprocessableEntity": {
+        "description": "Schema bounds, FEN, PGN, or chess domain validation error (VALIDATION_ERROR, INVALID_FEN, INVALID_PGN, TOO_MANY_PIECES)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Per-key rate limit exceeded (code: RATE_LIMITED; populates retry_after_ms and Retry-After)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" },
+          "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "BadGateway": {
+        "description": "Upstream service returned an invalid response (code: UPSTREAM_ERROR)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "Engine queue full, Stockfish restarting, or upstream unavailable (code: ENGINE_BUSY or UPSTREAM_ERROR; populates retry_after_ms and Retry-After)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" },
+          "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "GatewayTimeout": {
+        "description": "Engine analysis or upstream Syzygy lookup exceeded processing deadline (code: ENGINE_TIMEOUT; populates retry_after_ms and Retry-After)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" },
+          "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected internal server error (code: INTERNAL_ERROR)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "AUTH_MISSING",
+          "AUTH_INVALID",
+          "VALIDATION_ERROR",
+          "INVALID_FEN",
+          "INVALID_PGN",
+          "TOO_MANY_PIECES",
+          "NOT_FOUND",
+          "RATE_LIMITED",
+          "ENGINE_BUSY",
+          "ENGINE_TIMEOUT",
+          "UPSTREAM_ERROR",
+          "INTERNAL_ERROR"
+        ]
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": ["error"],
+        "additionalProperties": false,
+        "properties": {
+          "error": { "$ref": "#/components/schemas/ErrorDetail" }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": ["code", "message", "details", "request_id", "retry_after_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "code": { "$ref": "#/components/schemas/ErrorCode" },
+          "message": { "type": "string", "minLength": 1 },
+          "details": { "type": ["object", "array", "null"] },
+          "request_id": { "type": "string", "minLength": 1 },
+          "retry_after_ms": { "type": ["integer", "null"], "minimum": 0 }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "version",
+          "stockfish_ready",
+          "stockfish_version",
+          "puzzles_count",
+          "openings_count",
+          "syzygy_cached_count",
+          "active_analyses",
+          "max_concurrent_analyses",
+          "server_time_utc"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "status": { "type": "string", "enum": ["ok", "degraded"] },
+          "version": { "type": "string" },
+          "stockfish_ready": { "type": "boolean" },
+          "stockfish_version": { "type": "string" },
+          "puzzles_count": { "type": "integer", "minimum": 0 },
+          "openings_count": { "type": "integer", "minimum": 0 },
+          "syzygy_cached_count": { "type": "integer", "minimum": 0 },
+          "active_analyses": { "type": "integer", "minimum": 0 },
+          "max_concurrent_analyses": { "type": "integer", "minimum": 1 },
+          "server_time_utc": { "type": "string", "format": "date-time" }
+        }
+      },
+      "EngineAnalyzeRequest": {
+        "type": "object",
+        "required": ["fen"],
+        "additionalProperties": false,
+        "properties": {
+          "fen": { "type": "string", "minLength": 15, "maxLength": 128 },
+          "depth": { "type": ["integer", "null"], "minimum": 1, "maximum": 18, "default": 12 },
+          "movetime_ms": { "type": ["integer", "null"], "minimum": 50, "maximum": 5000, "default": 1200 },
+          "multipv": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "default": 1 }
+        }
+      },
+      "EnginePvLine": {
+        "type": "object",
+        "required": ["rank", "eval_cp", "mate_in", "pv", "depth"],
+        "additionalProperties": false,
+        "properties": {
+          "rank": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "eval_cp": { "type": ["integer", "null"], "description": "White-perspective centipawns (+ favors White, - favors Black)" },
+          "mate_in": { "type": ["integer", "null"], "description": "White-perspective forced mate (+N White mates, -N Black mates)" },
+          "pv": { "type": "array", "items": { "type": "string" } },
+          "depth": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "EngineAnalyzeResponse": {
+        "type": "object",
+        "required": ["fen", "depth", "eval_cp", "mate_in", "best_move_uci", "pv", "lines", "cached", "elapsed_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "fen": { "type": "string" },
+          "depth": { "type": "integer", "minimum": 1 },
+          "eval_cp": { "type": ["integer", "null"], "description": "White-perspective centipawns (+ favors White, - favors Black)" },
+          "mate_in": { "type": ["integer", "null"], "description": "White-perspective forced mate (+N White mates, -N Black mates)" },
+          "best_move_uci": { "type": ["string", "null"] },
+          "pv": { "type": "array", "items": { "type": "string" } },
+          "lines": { "type": "array", "items": { "$ref": "#/components/schemas/EnginePvLine" } },
+          "cached": { "type": "boolean" },
+          "elapsed_ms": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "EngineGameRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "moves_uci": {
+            "type": ["array", "null"],
+            "minItems": 1,
+            "maxItems": 300,
+            "items": { "type": "string", "minLength": 4, "maxLength": 5 }
+          },
+          "pgn": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "initial_fen": {
+            "type": ["string", "null"],
+            "minLength": 15,
+            "maxLength": 128
+          },
+          "depth": { "type": ["integer", "null"], "minimum": 1, "maximum": 14, "default": 10 },
+          "movetime_ms": { "type": ["integer", "null"], "minimum": 50, "maximum": 500, "default": 120 },
+          "sample_rate": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "default": 1 }
+        },
+        "oneOf": [
+          {
+            "required": ["moves_uci"],
+            "properties": {
+              "moves_uci": { "type": "array" },
+              "pgn": { "type": "null" }
+            }
+          },
+          {
+            "required": ["pgn"],
+            "properties": {
+              "pgn": { "type": "string" },
+              "moves_uci": { "type": "null" }
+            }
+          }
+        ]
+      },
+      "MoveClassification": {
+        "type": "string",
+        "enum": ["brilliant", "best", "book", "good", "inaccuracy", "mistake", "blunder"]
+      },
+      "InitialEvalSummary": {
+        "type": "object",
+        "required": ["eval_cp", "mate_in", "best_move_uci", "depth"],
+        "additionalProperties": false,
+        "properties": {
+          "eval_cp": { "type": ["integer", "null"] },
+          "mate_in": { "type": ["integer", "null"] },
+          "best_move_uci": { "type": ["string", "null"] },
+          "depth": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "AnalyzedPly": {
+        "type": "object",
+        "required": [
+          "ply",
+          "san",
+          "uci",
+          "fen_before",
+          "fen_after",
+          "mover_side",
+          "eval_before_cp",
+          "mate_before",
+          "eval_after_cp",
+          "mate_after",
+          "best_move_uci",
+          "centipawn_loss",
+          "classification",
+          "sampled"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ply": { "type": "integer", "minimum": 1 },
+          "san": { "type": "string" },
+          "uci": { "type": "string" },
+          "fen_before": { "type": "string" },
+          "fen_after": { "type": "string" },
+          "mover_side": { "type": "string", "enum": ["w", "b"] },
+          "eval_before_cp": { "type": ["integer", "null"] },
+          "mate_before": { "type": ["integer", "null"] },
+          "eval_after_cp": { "type": ["integer", "null"] },
+          "mate_after": { "type": ["integer", "null"] },
+          "best_move_uci": { "type": ["string", "null"] },
+          "centipawn_loss": { "type": "integer", "minimum": 0 },
+          "classification": { "$ref": "#/components/schemas/MoveClassification" },
+          "sampled": { "type": "boolean" }
+        }
+      },
+      "TheoryDeviation": {
+        "type": "object",
+        "required": ["ply", "expected_uci", "played_uci", "line_name"],
+        "additionalProperties": false,
+        "properties": {
+          "ply": { "type": "integer", "minimum": 1 },
+          "expected_uci": { "type": "string" },
+          "played_uci": { "type": "string" },
+          "line_name": { "type": "string" }
+        }
+      },
+      "EngineGameResponse": {
+        "type": "object",
+        "required": [
+          "white_name",
+          "black_name",
+          "result",
+          "initial_fen",
+          "initial_eval",
+          "plies",
+          "accuracy_white",
+          "accuracy_black",
+          "elapsed_ms"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "white_name": { "type": "string" },
+          "black_name": { "type": "string" },
+          "result": { "type": "string", "enum": ["1-0", "0-1", "1/2-1/2", "*"] },
+          "initial_fen": { "type": "string" },
+          "initial_eval": { "$ref": "#/components/schemas/InitialEvalSummary" },
+          "plies": { "type": "array", "items": { "$ref": "#/components/schemas/AnalyzedPly" } },
+          "accuracy_white": { "type": "number", "minimum": 0, "maximum": 100 },
+          "accuracy_black": { "type": "number", "minimum": 0, "maximum": 100 },
+          "white_opening_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "white_middlegame_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "white_endgame_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "black_opening_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "black_middlegame_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "black_endgame_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "first_theory_deviation": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/TheoryDeviation" },
+              { "type": "null" }
+            ]
+          },
+          "elapsed_ms": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ExplanationKey": {
+        "type": "string",
+        "enum": [
+          "checkmate",
+          "missed_forced_mate",
+          "allowed_forced_mate",
+          "hanging_piece",
+          "fork_attack",
+          "win_material",
+          "forcing_check",
+          "king_safety_castle",
+          "best_central_control",
+          "development",
+          "endgame_opposition",
+          "passed_pawn_push",
+          "positional_control",
+          "solid_capture",
+          "opening_book"
+        ]
+      },
+      "ExplanationParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "best_san": { "type": ["string", "null"] },
+          "best_uci": { "type": ["string", "null"] },
+          "target_square": { "type": ["string", "null"] },
+          "piece_role": { "type": ["string", "null"] },
+          "cp_loss": { "type": ["integer", "null"] },
+          "mate_in": { "type": ["integer", "null"] }
+        }
+      },
+      "EnginePlayoutRequest": {
+        "type": "object",
+        "required": ["fen"],
+        "additionalProperties": false,
+        "properties": {
+          "fen": { "type": "string", "minLength": 15, "maxLength": 128 },
+          "skill_level": { "type": ["integer", "null"], "minimum": 0, "maximum": 20, "default": 20 },
+          "movetime_ms": { "type": ["integer", "null"], "minimum": 50, "maximum": 3000, "default": 400 },
+          "explain": { "type": ["boolean", "null"], "default": false },
+          "mode": {
+            "type": ["string", "null"],
+            "enum": ["free", "advantage", "equal", "survive_25", null],
+            "default": "free"
+          }
+        }
+      },
+      "EnginePlayoutResponse": {
+        "type": "object",
+        "required": ["move_uci", "move_san", "eval_cp", "mate_in", "pv", "explanation_key", "explanation_params", "elapsed_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "move_uci": { "type": "string" },
+          "move_san": { "type": "string" },
+          "eval_cp": { "type": ["integer", "null"] },
+          "mate_in": { "type": ["integer", "null"] },
+          "pv": { "type": "array", "items": { "type": "string" } },
+          "explanation_key": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/ExplanationKey" },
+              { "type": "null" }
+            ]
+          },
+          "explanation_params": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/ExplanationParams" },
+              { "type": "null" }
+            ]
+          },
+          "elapsed_ms": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "EngineBotRequest": {
+        "type": "object",
+        "required": ["fen", "elo"],
+        "additionalProperties": false,
+        "properties": {
+          "fen": { "type": "string", "minLength": 15, "maxLength": 128 },
+          "elo": { "type": "integer", "minimum": 400, "maximum": 2850 },
+          "movetime_ms": { "type": ["integer", "null"], "minimum": 50, "maximum": 3000 }
+        }
+      },
+      "EngineBotResponse": {
+        "type": "object",
+        "required": ["move_uci", "move_san", "eval_cp", "mate_in", "applied_elo", "elapsed_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "move_uci": { "type": "string" },
+          "move_san": { "type": "string" },
+          "eval_cp": { "type": ["integer", "null"] },
+          "mate_in": { "type": ["integer", "null"] },
+          "applied_elo": { "type": "integer", "minimum": 400, "maximum": 2850 },
+          "elapsed_ms": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "PuzzleItem": {
+        "type": "object",
+        "required": ["id", "fen", "rating", "moves_uci", "themes", "source"],
+        "additionalProperties": false,
+        "description": "Canonical puzzle representation: fen is the board position BEFORE moves_uci[0] (opponent setup move). moves_uci[1..] is the alternating solution.",
+        "properties": {
+          "id": { "type": "string" },
+          "fen": { "type": "string" },
+          "rating": { "type": "integer", "minimum": 200, "maximum": 3200 },
+          "moves_uci": {
+            "type": "array",
+            "minItems": 2,
+            "items": { "type": "string" }
+          },
+          "themes": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Normalized canonical lowercase snake_case slugs from the 36-theme taxonomy (non-taxonomy Lichess phase tags are stripped during ETL/ingestion)."
+          },
+          "source": { "type": "string", "enum": ["lotus", "lichess", "curated"] }
+        }
+      },
+      "PuzzleQueryResponse": {
+        "type": "object",
+        "required": ["total", "limit", "offset", "items"],
+        "additionalProperties": false,
+        "properties": {
+          "total": { "type": "integer", "minimum": 0 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "offset": { "type": "integer", "minimum": 0 },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/PuzzleItem" } }
+        }
+      },
+      "DailyPuzzleResponse": {
+        "type": "object",
+        "required": ["date_utc", "puzzle", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "date_utc": { "type": "string", "format": "date" },
+          "puzzle": { "$ref": "#/components/schemas/PuzzleItem" },
+          "source": { "type": "string", "enum": ["lichess", "local_fallback"] }
+        }
+      },
+      "EloBand": {
+        "type": "string",
+        "enum": ["all", "under1400", "1400_1900", "1900_plus"]
+      },
+      "OpeningTopMove": {
+        "type": "object",
+        "required": ["uci", "san", "white_wins", "draws", "black_wins", "total_games", "avg_elo"],
+        "additionalProperties": false,
+        "properties": {
+          "uci": { "type": "string" },
+          "san": { "type": "string" },
+          "white_wins": { "type": "integer", "minimum": 0 },
+          "draws": { "type": "integer", "minimum": 0 },
+          "black_wins": { "type": "integer", "minimum": 0 },
+          "total_games": { "type": "integer", "minimum": 0 },
+          "avg_elo": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "OpeningSearchItem": {
+        "type": "object",
+        "required": [
+          "fen",
+          "eco",
+          "name_en",
+          "name_ar",
+          "elo_band",
+          "white_wins",
+          "draws",
+          "black_wins",
+          "total_games",
+          "avg_elo",
+          "moves_uci",
+          "top_moves"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "fen": { "type": "string" },
+          "eco": { "type": "string" },
+          "name_en": { "type": "string" },
+          "name_ar": { "type": "string" },
+          "elo_band": { "$ref": "#/components/schemas/EloBand" },
+          "white_wins": { "type": "integer", "minimum": 0 },
+          "draws": { "type": "integer", "minimum": 0 },
+          "black_wins": { "type": "integer", "minimum": 0 },
+          "total_games": { "type": "integer", "minimum": 0 },
+          "avg_elo": { "type": "integer", "minimum": 0 },
+          "moves_uci": { "type": "array", "items": { "type": "string" } },
+          "top_moves": { "type": "array", "items": { "$ref": "#/components/schemas/OpeningTopMove" } }
+        }
+      },
+      "OpeningSearchResponse": {
+        "type": "object",
+        "required": ["total", "limit", "offset", "items"],
+        "additionalProperties": false,
+        "properties": {
+          "total": { "type": "integer", "minimum": 0 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "offset": { "type": "integer", "minimum": 0 },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/OpeningSearchItem" } }
+        }
+      },
+      "SyzygyCategory": {
+        "type": "string",
+        "enum": [
+          "win",
+          "maybe-win",
+          "cursed-win",
+          "draw",
+          "blessed-loss",
+          "maybe-loss",
+          "loss",
+          "unknown"
+        ]
+      },
+      "SyzygyMove": {
+        "type": "object",
+        "required": ["uci", "san", "category", "dtz", "dtm"],
+        "additionalProperties": false,
+        "properties": {
+          "uci": { "type": "string" },
+          "san": { "type": "string" },
+          "category": { "$ref": "#/components/schemas/SyzygyCategory" },
+          "dtz": { "type": ["integer", "null"] },
+          "dtm": { "type": ["integer", "null"] }
+        }
+      },
+      "SyzygyProbeResponse": {
+        "type": "object",
+        "required": ["fen", "category", "dtz", "dtm", "best_move_uci", "moves", "cached"],
+        "additionalProperties": false,
+        "properties": {
+          "fen": { "type": "string" },
+          "category": { "$ref": "#/components/schemas/SyzygyCategory" },
+          "dtz": { "type": ["integer", "null"] },
+          "dtm": { "type": ["integer", "null"] },
+          "best_move_uci": { "type": ["string", "null"] },
+          "moves": { "type": "array", "items": { "$ref": "#/components/schemas/SyzygyMove" } },
+          "cached": { "type": "boolean" }
+        }
+      },
+      "SyncPushRequest": {
+        "type": "object",
+        "required": ["client_app", "device_id", "platform", "client_updated_at", "state"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": { "type": "integer", "enum": [1], "default": 1 },
+          "client_app": { "type": "string", "enum": ["maui", "flutter"] },
+          "device_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "platform": { "type": "string", "enum": ["android", "ios", "windows", "macos", "linux"] },
+          "client_updated_at": { "type": "string", "format": "date-time" },
+          "state": { "$ref": "#/components/schemas/SyncState" }
+        }
+      },
+      "SyncPushResponse": {
+        "type": "object",
+        "required": ["schema_version", "server_updated_at", "state", "conflict_resolutions"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": { "type": "integer", "enum": [1] },
+          "server_updated_at": { "type": "string", "format": "date-time" },
+          "state": { "$ref": "#/components/schemas/SyncState" },
+          "conflict_resolutions": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ConflictResolution" }
+          }
+        }
+      },
+      "SyncGetResponse": {
+        "type": "object",
+        "required": ["schema_version", "initialized", "server_updated_at", "state"],
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": { "type": "integer", "enum": [1] },
+          "initialized": { "type": "boolean" },
+          "server_updated_at": { "type": ["string", "null"], "format": "date-time" },
+          "state": { "$ref": "#/components/schemas/SyncState" }
+        }
+      },
+      "ConflictResolution": {
+        "type": "object",
+        "required": ["field", "winner", "reason", "server_value", "client_value"],
+        "additionalProperties": false,
+        "properties": {
+          "field": { "type": "string" },
+          "winner": { "type": "string", "enum": ["server", "client", "merged"] },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "monotonic_max",
+              "set_union",
+              "per_date_max",
+              "lww_newer_timestamp",
+              "lww_tie_breaker",
+              "streak_newer_date",
+              "clock_skew_clamped",
+              "tombstone_applied",
+              "cap_evicted",
+              "rule_precedence"
+            ]
+          },
+          "server_value": {},
+          "client_value": {}
+        }
+      },
+      "DailyChecklist": {
+        "type": "object",
+        "required": ["date", "opening_done", "puzzle_done", "play_done"],
+        "additionalProperties": false,
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "opening_done": { "type": "boolean" },
+          "puzzle_done": { "type": "boolean" },
+          "play_done": { "type": "boolean" }
+        }
+      },
+      "LearnedLineProgress": {
+        "type": "object",
+        "required": ["line_id", "mastery_points", "streak", "next_due_utc", "mistake_count", "bucket", "updated_at"],
+        "additionalProperties": false,
+        "description": "Cross-app opening SRS state carrying both Lotus 0-10 mastery and Flutter SM-2 fields. Server merges counters via monotonic max and preserves peer SRS subsystem fields using lotus_updated_at/sm2_updated_at.",
+        "properties": {
+          "line_id": { "type": "string" },
+          "mastery_points": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "streak": { "type": "integer", "minimum": 0 },
+          "next_due_utc": { "type": "integer", "minimum": 0 },
+          "mistake_count": { "type": "integer", "minimum": 0 },
+          "bucket": { "type": "integer", "minimum": 0, "maximum": 2 },
+          "mastered": { "type": "boolean", "default": false },
+          "repetitions": { "type": "integer", "minimum": 0, "default": 0 },
+          "interval_days": { "type": "integer", "minimum": 0, "default": 0 },
+          "ease_factor": { "type": "number", "minimum": 1.3, "default": 2.5 },
+          "total_reviews": { "type": "integer", "minimum": 0, "default": 0 },
+          "correct_reviews": { "type": "integer", "minimum": 0, "default": 0 },
+          "note": { "type": ["string", "null"], "default": null },
+          "lotus_updated_at": { "type": ["string", "null"], "format": "date-time", "default": null },
+          "sm2_updated_at": { "type": ["string", "null"], "format": "date-time", "default": null },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean", "default": false }
+        }
+      },
+      "LineNoteEntry": {
+        "type": "object",
+        "required": ["text", "updated_at"],
+        "additionalProperties": false,
+        "description": "Decoupled per-line user note entry with independent LWW timestamp and tombstone, mirrored cleanly to learned_lines[line_id].note.",
+        "properties": {
+          "text": { "type": "string" },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean", "default": false }
+        }
+      },
+      "CustomOpeningLine": {
+        "type": "object",
+        "required": ["id", "eco", "name_ar", "name_en", "player_side", "category", "moves_uci", "moves_san", "updated_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "eco": { "type": "string" },
+          "name_ar": { "type": "string" },
+          "name_en": { "type": "string" },
+          "player_side": { "type": "string", "enum": ["w", "b"] },
+          "category": { "type": "string", "enum": ["open", "semi_open", "closed", "indian", "flank", "custom"] },
+          "moves_uci": { "type": "array", "items": { "type": "string" } },
+          "moves_san": { "type": "array", "items": { "type": "string" } },
+          "idea_ar": { "type": "string", "default": "" },
+          "idea_en": { "type": "string", "default": "" },
+          "key_trap_ar": { "type": "string", "default": "" },
+          "key_trap_en": { "type": "string", "default": "" },
+          "difficulty": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
+          "is_custom": { "type": "boolean", "default": true },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean", "default": false }
+        }
+      },
+      "CustomMoveChoice": {
+        "type": "object",
+        "required": ["fen_key", "chosen_uci", "chosen_san", "original_uci", "course_id", "saved_at"],
+        "additionalProperties": false,
+        "properties": {
+          "fen_key": { "type": "string", "description": "2-field normalized FEN: '{board} {side}'" },
+          "chosen_uci": { "type": "string" },
+          "chosen_san": { "type": "string" },
+          "original_uci": { "type": "string" },
+          "course_id": { "type": "string" },
+          "saved_at": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean", "default": false }
+        }
+      },
+      "MistakeBucket": {
+        "type": "string",
+        "enum": ["mistake", "unsure", "mastered"]
+      },
+      "MistakeCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "source_title",
+          "fen",
+          "best_move_uci",
+          "played_uci",
+          "played_san",
+          "best_san",
+          "explanation_ar",
+          "explanation_en",
+          "centipawn_loss",
+          "bucket",
+          "repetitions",
+          "added_at",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "description": "Keyed and normalized server-side using exact canonical key '{4field_fen}|{best_move_uci.lower()}' (board turn castling ep; never SHA-256, never 6-field FEN, never random client GUID).",
+        "properties": {
+          "id": { "type": "string" },
+          "source_title": { "type": "string" },
+          "fen": { "type": "string" },
+          "best_move_uci": { "type": "string" },
+          "played_uci": { "type": "string" },
+          "played_san": { "type": "string" },
+          "best_san": { "type": "string" },
+          "explanation_ar": { "type": "string" },
+          "explanation_en": { "type": "string" },
+          "centipawn_loss": { "type": "integer", "minimum": 0 },
+          "bucket": { "$ref": "#/components/schemas/MistakeBucket" },
+          "repetitions": { "type": "integer", "minimum": 0 },
+          "added_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean", "default": false }
+        }
+      },
+      "CourseProgress": {
+        "type": "object",
+        "required": [
+          "completed_lessons",
+          "completed_checkpoints",
+          "completed_foundations",
+          "completed_cups",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "completed_lessons": { "type": "array", "items": { "type": "string" } },
+          "completed_checkpoints": { "type": "array", "items": { "type": "string" } },
+          "completed_foundations": { "type": "array", "items": { "type": "string" } },
+          "completed_cups": { "type": "array", "items": { "type": "string" } },
+          "lesson_steps": {
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "EndgameProgressItem": {
+        "type": "object",
+        "required": ["mastered", "updated_at"],
+        "additionalProperties": false,
+        "properties": {
+          "mastered": { "type": "boolean" },
+          "attempts": { "type": "integer", "minimum": 0, "default": 1 },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ThemeStatRecord": {
+        "type": "object",
+        "required": ["attempts", "solved"],
+        "additionalProperties": false,
+        "properties": {
+          "attempts": { "type": "integer", "minimum": 0 },
+          "solved": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "OnlinePlayerProfile": {
+        "type": "object",
+        "required": ["platform", "username", "total_wins", "total_draws", "total_losses", "synced_at"],
+        "additionalProperties": false,
+        "properties": {
+          "platform": { "type": "string", "enum": ["lichess", "chesscom"] },
+          "username": { "type": "string" },
+          "display_name": { "type": ["string", "null"] },
+          "title": { "type": ["string", "null"] },
+          "country_code": { "type": ["string", "null"] },
+          "rapid_rating": { "type": ["integer", "null"] },
+          "blitz_rating": { "type": ["integer", "null"] },
+          "bullet_rating": { "type": ["integer", "null"] },
+          "best_rating": { "type": ["integer", "null"] },
+          "total_wins": { "type": "integer", "minimum": 0 },
+          "total_draws": { "type": "integer", "minimum": 0 },
+          "total_losses": { "type": "integer", "minimum": 0 },
+          "synced_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "SavedGame": {
+        "type": "object",
+        "required": ["id", "title", "white", "black", "result", "pgn", "played_at", "mode", "move_count", "updated_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "white": { "type": "string" },
+          "black": { "type": "string" },
+          "result": { "type": "string", "enum": ["1-0", "0-1", "1/2-1/2", "*"] },
+          "pgn": { "type": "string" },
+          "played_at": { "type": "string", "format": "date-time" },
+          "mode": { "type": "string", "enum": ["local", "ai", "lichess", "chesscom"] },
+          "move_count": { "type": "integer", "minimum": 0 },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "deleted": { "type": "boolean", "default": false }
+        }
+      },
+      "ProfileStats": {
+        "type": "object",
+        "required": [
+          "puzzle_elo",
+          "puzzle_elo_updated_at",
+          "puzzle_streak",
+          "best_streak",
+          "puzzle_rush_best",
+          "best_vision_score",
+          "games_reviewed_count",
+          "flash_reviews_completed",
+          "opening_xp",
+          "theme_stats",
+          "online_profile",
+          "saved_games"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "puzzle_elo": { "type": "integer", "minimum": 400, "maximum": 2800 },
+          "puzzle_elo_updated_at": { "type": ["string", "null"], "format": "date-time" },
+          "puzzle_streak": { "type": "integer", "minimum": 0 },
+          "best_streak": { "type": "integer", "minimum": 0 },
+          "puzzle_rush_best": { "type": "integer", "minimum": 0 },
+          "best_vision_score": { "type": "integer", "minimum": 0 },
+          "games_reviewed_count": { "type": "integer", "minimum": 0 },
+          "flash_reviews_completed": { "type": "integer", "minimum": 0 },
+          "opening_xp": { "type": "integer", "minimum": 0 },
+          "theme_stats": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/ThemeStatRecord" }
+          },
+          "online_profile": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/OnlinePlayerProfile" },
+              { "type": "null" }
+            ]
+          },
+          "saved_games": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SavedGame" }
+          }
+        }
+      },
+      "UserFocus": {
+        "type": "string",
+        "enum": ["openings", "endgames", "foundations"]
+      },
+      "UserSettings": {
+        "type": "object",
+        "required": [
+          "updated_at",
+          "locale",
+          "theme_preference",
+          "board_theme",
+          "piece_style",
+          "text_size",
+          "sound_enabled",
+          "haptics_enabled",
+          "show_coordinates",
+          "show_eval_bar",
+          "puzzle_retry_after_mistake",
+          "voice_coach_enabled",
+          "voice_auto_read",
+          "reduce_motion",
+          "blindfold_training",
+          "adaptive_puzzles",
+          "cloud_eval_enabled",
+          "daily_reminder_enabled",
+          "daily_reminder_hour",
+          "has_completed_onboarding",
+          "preferred_focus",
+          "active_online_platform",
+          "lichess_username",
+          "chesscom_username",
+          "ai_provider",
+          "ai_model",
+          "ai_custom_endpoint"
+        ],
+        "additionalProperties": false,
+        "description": "Portable user preferences only. Local secrets (lichess_api_token, ai_api_key, has_ai_key, external_uci_*) MUST NEVER be included.",
+        "properties": {
+          "updated_at": { "type": "string", "format": "date-time" },
+          "locale": { "type": "string", "enum": ["ar", "en"] },
+          "theme_preference": { "type": "string", "enum": ["dark", "light", "system"] },
+          "board_theme": {
+            "type": "string",
+            "enum": [
+              "walnut_ivory",
+              "royal_obsidian",
+              "lotus_warm",
+              "classic_green",
+              "lotus_slate",
+              "classic_wood",
+              "ocean_blue",
+              "royal_amethyst",
+              "olive",
+              "wood2",
+              "marble"
+            ]
+          },
+          "piece_style": {
+            "type": "string",
+            "enum": [
+              "classic_staunton",
+              "chessnut",
+              "lotus_amber",
+              "neo_modern",
+              "cburnett",
+              "staunty",
+              "merida",
+              "california",
+              "maestro"
+            ]
+          },
+          "text_size": { "type": "string", "enum": ["normal", "large", "extra_large"] },
+          "sound_enabled": { "type": "boolean" },
+          "haptics_enabled": { "type": "boolean" },
+          "show_coordinates": { "type": "boolean" },
+          "show_eval_bar": { "type": "boolean" },
+          "puzzle_retry_after_mistake": { "type": "boolean" },
+          "voice_coach_enabled": { "type": "boolean" },
+          "voice_auto_read": { "type": "boolean" },
+          "reduce_motion": { "type": "boolean" },
+          "blindfold_training": { "type": "boolean" },
+          "adaptive_puzzles": { "type": "boolean" },
+          "cloud_eval_enabled": { "type": "boolean" },
+          "daily_reminder_enabled": { "type": "boolean" },
+          "daily_reminder_hour": { "type": "integer", "minimum": 0, "maximum": 23 },
+          "has_completed_onboarding": { "type": "boolean" },
+          "preferred_focus": { "$ref": "#/components/schemas/UserFocus" },
+          "active_online_platform": { "type": "string", "enum": ["", "lichess", "chesscom"] },
+          "lichess_username": { "type": "string", "maxLength": 64 },
+          "chesscom_username": { "type": "string", "maxLength": 64 },
+          "ai_provider": { "type": "string", "enum": ["none", "gemini", "openai", "claude", "custom_openai_compatible"] },
+          "ai_model": { "type": "string", "maxLength": 128 },
+          "ai_custom_endpoint": { "type": "string", "maxLength": 256 }
+        }
+      },
+      "LotusRankKey": {
+        "type": "string",
+        "enum": [
+          "beginner",
+          "novice",
+          "apprentice",
+          "adept",
+          "graduate",
+          "expert",
+          "master",
+          "grandmaster",
+          "legend"
+        ]
+      },
+      "RankProgress": {
+        "type": "object",
+        "required": ["current_rank", "rank_index", "passed_rank_tests", "completed_cups", "updated_at"],
+        "additionalProperties": false,
+        "properties": {
+          "current_rank": { "$ref": "#/components/schemas/LotusRankKey" },
+          "rank_index": { "type": "integer", "minimum": 0, "maximum": 8 },
+          "passed_rank_tests": { "type": "integer", "minimum": 0 },
+          "completed_cups": { "type": "array", "items": { "type": "string" } },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PlayerRarityTier": {
+        "type": "string",
+        "enum": ["base", "bronze", "silver", "gold", "blooming", "prismatic"]
+      },
+      "PlayerCardRarity": {
+        "type": "object",
+        "required": ["tier_key", "tier_index", "updated_at"],
+        "additionalProperties": false,
+        "properties": {
+          "tier_key": { "$ref": "#/components/schemas/PlayerRarityTier" },
+          "tier_index": { "type": "integer", "minimum": 0, "maximum": 5 },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "TrainingPlan": {
+        "type": "object",
+        "required": [
+          "preferred_focus",
+          "effective_elo",
+          "skill_tier",
+          "focus_domain",
+          "daily_puzzle_goal",
+          "target_daily_minutes",
+          "target_daily_lessons",
+          "projected_elo_90d",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "preferred_focus": { "$ref": "#/components/schemas/UserFocus" },
+          "effective_elo": { "type": "integer", "minimum": 400, "maximum": 2800 },
+          "skill_tier": { "type": "string", "enum": ["beginner", "improver", "intermediate", "club", "advanced", "master"] },
+          "focus_domain": { "type": "string", "enum": ["opening", "tactics", "endgame", "conversion", "balanced"] },
+          "daily_puzzle_goal": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "target_daily_minutes": { "type": "integer", "minimum": 5, "maximum": 240 },
+          "target_daily_lessons": { "type": "integer", "minimum": 1, "maximum": 20 },
+          "projected_elo_90d": { "type": "integer", "minimum": 400, "maximum": 3000 },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PlacementResult": {
+        "type": "object",
+        "required": ["completed", "score", "max_score", "estimated_elo", "starting_section", "completed_at"],
+        "additionalProperties": false,
+        "properties": {
+          "completed": { "type": "boolean" },
+          "score": { "type": ["integer", "null"], "minimum": 0, "maximum": 5 },
+          "max_score": { "type": "integer", "enum": [5] },
+          "estimated_elo": { "type": ["integer", "null"], "minimum": 400, "maximum": 2800 },
+          "starting_section": { "type": ["string", "null"] },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "SyncState": {
+        "type": "object",
+        "required": [
+          "xp",
+          "streak_score",
+          "last_trained_date",
+          "trained_dates",
+          "daily_activity",
+          "daily_checklist",
+          "learned_lines",
+          "repertoire_ids",
+          "custom_lines",
+          "custom_repertoire_moves",
+          "line_notes",
+          "mistake_cards",
+          "course_progress",
+          "endgame_progress",
+          "solved_puzzles",
+          "profile_stats",
+          "settings",
+          "rank_progress",
+          "player_card_rarity",
+          "training_plan",
+          "placement_result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "xp": { "type": "integer", "minimum": 0 },
+          "streak_score": { "type": "integer", "minimum": 0 },
+          "last_trained_date": { "type": ["string", "null"], "format": "date" },
+          "trained_dates": { "type": "array", "items": { "type": "string", "format": "date" } },
+          "daily_activity": {
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "daily_checklist": { "$ref": "#/components/schemas/DailyChecklist" },
+          "learned_lines": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/LearnedLineProgress" }
+          },
+          "repertoire_ids": { "type": "array", "items": { "type": "string" } },
+          "custom_lines": { "type": "array", "items": { "$ref": "#/components/schemas/CustomOpeningLine" } },
+          "custom_repertoire_moves": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/CustomMoveChoice" }
+          },
+          "line_notes": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/LineNoteEntry" }
+          },
+          "mistake_cards": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/MistakeCard" }
+          },
+          "course_progress": { "$ref": "#/components/schemas/CourseProgress" },
+          "endgame_progress": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/EndgameProgressItem" }
+          },
+          "solved_puzzles": { "type": "array", "items": { "type": "string" } },
+          "profile_stats": { "$ref": "#/components/schemas/ProfileStats" },
+          "settings": { "$ref": "#/components/schemas/UserSettings" },
+          "rank_progress": { "$ref": "#/components/schemas/RankProgress" },
+          "player_card_rarity": { "$ref": "#/components/schemas/PlayerCardRarity" },
+          "training_plan": { "$ref": "#/components/schemas/TrainingPlan" },
+          "placement_result": { "$ref": "#/components/schemas/PlacementResult" }
+        }
+      }
+    }
+  }
+}

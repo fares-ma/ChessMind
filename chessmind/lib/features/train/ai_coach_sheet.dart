@@ -1,0 +1,353 @@
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/l10n/app_strings.dart';
+import '../../core/network/chessmind_api_client.dart';
+import '../../core/services/external_ai_coach_service.dart';
+import '../../core/storage/app_storage.dart';
+import '../../core/theme/app_theme.dart';
+
+/// Managed SovereignEG (`SovereignEG/Qwen3.8-27B-FP8` via `/v1/ai/coach`) + Direct BYOK AI Chess Coach sheet.
+/// Works out-of-the-box with zero configuration; if the default managed model is out of
+/// service, displays a clear warning with a 1-tap button to switch model/provider/key in Settings.
+class AiCoachSheet extends ConsumerStatefulWidget {
+  const AiCoachSheet({
+    super.key,
+    required this.positionContext,
+  });
+
+  final AiCoachPositionContext positionContext;
+
+  static Future<void> show(
+    BuildContext context, {
+    required AiCoachPositionContext positionContext,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => AiCoachSheet(positionContext: positionContext),
+    );
+  }
+
+  @override
+  ConsumerState<AiCoachSheet> createState() => _AiCoachSheetState();
+}
+
+class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
+  final TextEditingController _questionCtrl = TextEditingController();
+  bool _loading = false;
+  String? _replyText;
+  String? _providerTag;
+  String? _errorText;
+  bool _serviceUnavailableWarning = false;
+
+  @override
+  void dispose() {
+    _questionCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _ask(String question) async {
+    final settings = ref.read(settingsProvider);
+    final isAr = settings.isArabic;
+    final hasPersonalByok = settings.aiProvider != ExternalAiProvider.none &&
+        settings.aiApiKey.trim().isNotEmpty;
+
+    setState(() {
+      _loading = true;
+      _errorText = null;
+      _serviceUnavailableWarning = false;
+    });
+
+    if (hasPersonalByok) {
+      final reply = await ref.read(externalAiCoachProvider).askCoach(
+            provider: settings.aiProvider,
+            apiKey: settings.aiApiKey,
+            model: settings.aiModel,
+            customEndpoint: settings.aiCustomEndpoint,
+            context: widget.positionContext,
+            question: question,
+          );
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        if (reply.success) {
+          _replyText = reply.text;
+          _providerTag = settings.aiProvider.label(isAr);
+        } else {
+          _errorText = reply.errorMessage;
+          _serviceUnavailableWarning = true;
+        }
+      });
+      return;
+    }
+
+    // Default zero-config Managed SovereignEG (`SovereignEG/Qwen3.8-27B-FP8`) proxy on chess.digitbox.tech
+    final api = ref.read(chessMindApiClientProvider);
+    final res = await api.askAiCoach(
+      fen: widget.positionContext.fen,
+      question: question,
+      lastMove: widget.positionContext.playedSan,
+      bestMove: widget.positionContext.bestMoveSan,
+      evalText: widget.positionContext.evaluationText,
+      isArabic: isAr,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (res.success && res.data != null) {
+        _replyText = res.data!.answer;
+        final shortModel = res.data!.model.split('/').last;
+        _providerTag = shortModel.isEmpty ? 'Qwen3.8' : shortModel;
+      } else {
+        _serviceUnavailableWarning = true;
+        _errorText = res.error?.message ??
+            (isAr
+                ? 'المدرب الذكي الافتراضي خارج الخدمة حالياً. يمكنك تبديل الموديل أو إضافة مفتاح AI خاص بك من الإعدادات.'
+                : 'Default AI Coach is currently out of service. You can switch the model or add your own AI API key in Settings.');
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(settingsProvider);
+    final isAr = settings.isArabic;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasPersonalByok = settings.aiProvider != ExternalAiProvider.none &&
+        settings.aiApiKey.trim().isNotEmpty;
+
+    final badgeText = _providerTag ??
+        (hasPersonalByok
+            ? settings.aiProvider.label(isAr)
+            : (isAr ? 'المدرب الذكي • Qwen3.8' : 'AI Coach • Qwen3.8'));
+
+    final content = Container(
+      decoration: BoxDecoration(
+        color: (isDark ? AppColors.darkSurface : AppColors.lightSurface)
+            .withValues(alpha: settings.reduceVisualEffects ? 0.98 : 0.88),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border(
+          top: BorderSide(
+            color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.12),
+            width: 0.6,
+          ),
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          18,
+          12,
+          18,
+          18 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).hintColor.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  const Icon(Icons.auto_awesome_rounded, color: AppColors.iosBlue),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isAr ? 'المدرب الذكي للشطرنج' : 'AI Chess Coach',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17,
+                      ),
+                    ),
+                  ),
+                  Chip(
+                    label: Text(badgeText, style: const TextStyle(fontSize: 11)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ActionChip(
+                    label: Text(
+                      isAr ? 'ما الخطة الأفضل هنا؟' : 'Best plan here?',
+                    ),
+                    onPressed: !_loading
+                        ? () => _ask(
+                              isAr
+                                  ? 'ما هي الخطة الاستراتيجية الأفضل في هذا الموقف؟'
+                                  : 'What is the best strategic plan in this position?',
+                            )
+                        : null,
+                  ),
+                  ActionChip(
+                    label: Text(
+                      isAr ? 'لماذا هذه النقلة؟' : 'Why this move?',
+                    ),
+                    onPressed: !_loading
+                        ? () => _ask(
+                              isAr
+                                  ? 'اشرح لي سبب أفضلية نقلة المحرك في هذا الموقف.'
+                                  : 'Explain why the engine top move works best here.',
+                            )
+                        : null,
+                  ),
+                  ActionChip(
+                    label: Text(
+                      isAr ? 'ما التهديد القادم؟' : 'Main threat?',
+                    ),
+                    onPressed: !_loading
+                        ? () => _ask(
+                              isAr
+                                  ? 'ما أخطر تهديد للخصم وكيف أدافع ضده؟'
+                                  : 'What is the opponent’s biggest threat and how should I defend?',
+                            )
+                        : null,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _questionCtrl,
+                      decoration: InputDecoration(
+                        hintText: isAr
+                            ? 'اسأل المدرب عن هذا الموقف...'
+                            : 'Ask the coach about this position...',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: !_loading
+                        ? () {
+                            final q = _questionCtrl.text.trim();
+                            if (q.isNotEmpty) _ask(q);
+                          }
+                        : null,
+                    child: Text(isAr ? 'اسأل' : 'Ask'),
+                  ),
+                ],
+              ),
+              if (_loading) ...[
+                const SizedBox(height: 12),
+                const LinearProgressIndicator(),
+              ],
+              if (_serviceUnavailableWarning && _errorText != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.amber.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.warning_amber_rounded,
+                            color: AppColors.amber,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isAr
+                                  ? 'الخدمة الافتراضية غير متاحة حالياً'
+                                  : 'Default AI Service Out of Service',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.amber,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(_errorText!, style: const TextStyle(fontSize: 12.5)),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          context.push('/settings');
+                        },
+                        icon: const Icon(Icons.settings_outlined, size: 17),
+                        label: Text(
+                          isAr
+                              ? 'تبديل الموديل أو مفتاح AI من الإعدادات'
+                              : 'Switch Model or AI Key in Settings',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (_errorText != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _errorText!,
+                  style: const TextStyle(color: AppColors.coral),
+                ),
+              ],
+              if (_replyText != null) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(
+                      _replyText!,
+                      style: const TextStyle(height: 1.55, fontSize: 13.5),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(AppStrings.of(isAr).confirm),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (settings.reduceVisualEffects) {
+      return ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        child: content,
+      );
+    }
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: content,
+      ),
+    );
+  }
+}

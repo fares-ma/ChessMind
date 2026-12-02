@@ -1,0 +1,962 @@
+"""Pytest suite for ChessMind backend server."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+
+
+def _seed_test_db(db_path: str) -> None:
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE puzzles (
+            id TEXT PRIMARY KEY,
+            fen TEXT NOT NULL,
+            rating INTEGER NOT NULL,
+            moves_uci TEXT NOT NULL,
+            themes TEXT NOT NULL,
+            source TEXT NOT NULL
+        );
+        CREATE VIRTUAL TABLE puzzles_fts USING fts5(id, themes, source, content='puzzles', content_rowid='rowid');
+
+        CREATE TABLE openings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fen TEXT NOT NULL,
+            fen_key TEXT NOT NULL,
+            eco TEXT NOT NULL,
+            name_en TEXT NOT NULL,
+            name_ar TEXT NOT NULL,
+            elo_band TEXT NOT NULL,
+            white_wins INTEGER NOT NULL,
+            draws INTEGER NOT NULL,
+            black_wins INTEGER NOT NULL,
+            total_games INTEGER NOT NULL,
+            avg_elo INTEGER NOT NULL,
+            moves_uci TEXT NOT NULL,
+            top_moves_json TEXT NOT NULL,
+            search_aliases TEXT NOT NULL
+        );
+        CREATE VIRTUAL TABLE openings_fts USING fts5(eco, name_en, name_ar, search_aliases, content='openings', content_rowid='id');
+
+        CREATE TABLE syzygy_cache (
+            fen_key TEXT PRIMARY KEY,
+            response_json TEXT NOT NULL,
+            cached_at TEXT NOT NULL
+        );
+        CREATE TABLE daily_puzzles (
+            date_utc TEXT PRIMARY KEY,
+            puzzle_json TEXT NOT NULL,
+            source TEXT NOT NULL,
+            fetched_at TEXT NOT NULL
+        );
+        CREATE TABLE sync_states (
+            user_id TEXT PRIMARY KEY,
+            schema_version INTEGER NOT NULL,
+            server_updated_at TEXT NOT NULL,
+            state_json TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO puzzles VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            "puz_fork_1",
+            "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3",
+            1220,
+            "f1b5 a7a6 b5a4",
+            "fork opening",
+            "lotus",
+        ),
+    )
+    conn.execute(
+        "INSERT INTO puzzles VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            "puz_rook_eg_1",
+            "8/8/4k3/8/4P3/4K3/8/4R3 w - - 0 1",
+            1450,
+            "e1e2 e6d6 e2d2",
+            "rookEndgame rook_endgame crushing",
+            "lotus",
+        ),
+    )
+    conn.execute(
+        "INSERT INTO puzzles VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            "puz_adv_pawn_1",
+            "8/4P1k1/8/8/8/8/6K1/8 w - - 0 1",
+            1350,
+            "g2f3 g7f7 e7e8q",
+            "advancedPawn advanced_pawn",
+            "lotus",
+        ),
+    )
+    conn.execute(
+        "INSERT INTO puzzles VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            "puz_backrank_1",
+            "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
+            1100,
+            "g1f1 g8f8 d1d8",
+            "backRankMate back_rank_mate",
+            "lichess",
+        ),
+    )
+    conn.execute("INSERT INTO puzzles_fts(puzzles_fts) VALUES ('rebuild')")
+
+    top_moves = json.dumps([{"uci": "g1f3", "san": "Nf3", "white_wins": 500, "draws": 200, "black_wins": 300, "total_games": 1000, "avg_elo": 1650}])
+    conn.execute(
+        """
+        INSERT INTO openings (
+            fen, fen_key, eco, name_en, name_ar, elo_band,
+            white_wins, draws, black_wins, total_games, avg_elo,
+            moves_uci, top_moves_json, search_aliases
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+            "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+            "B20",
+            "Sicilian Defense",
+            "الدفاع الصقلي",
+            "1400_1900",
+            450,
+            200,
+            350,
+            1000,
+            1650,
+            "e2e4 c7c5",
+            top_moves,
+            "الدفاع الصقلي صقلي صقلية",
+        ),
+    )
+    conn.execute("INSERT INTO openings_fts(openings_fts) VALUES ('rebuild')")
+
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    conn.execute(
+        "INSERT INTO daily_puzzles VALUES (?, ?, ?, ?)",
+        (
+            today,
+            json.dumps(
+                {
+                    "id": "puz_daily_test",
+                    "fen": "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3",
+                    "rating": 1400,
+                    "moves_uci": ["f1b5", "a7a6", "b5a4"],
+                    "themes": ["exposedKing", "middlegame", "long", "mateIn3", "fork"],
+                    "source": "lichess",
+                }
+            ),
+            "lichess",
+            f"{today}T00:00:00Z",
+        ),
+    )
+    conn.execute(
+        "INSERT INTO syzygy_cache VALUES (?, ?, ?)",
+        (
+            "8/8/8/8/8/4k3/4P3/4K3 w - -",
+            json.dumps(
+                {
+                    "fen": "8/8/8/8/8/4k3/4P3/4K3 w - - 0 1",
+                    "category": "win",
+                    "dtz": 15,
+                    "dtm": 27,
+                    "best_move_uci": "e1d1",
+                    "moves": [{"uci": "e1d1", "san": "Kd1", "category": "loss", "dtz": -14, "dtm": -26}],
+                    "cached": False,
+                }
+            ),
+            f"{today}T00:00:00Z",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _make_client() -> tuple[TestClient, str]:
+    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    tmp.close()
+    _seed_test_db(tmp.name)
+    sf_path = os.environ.get("STOCKFISH_PATH", "/usr/local/bin/stockfish")
+    settings = Settings(
+        db_path=tmp.name,
+        key_u1="test-u1-Key",
+        key_u2="test-u2-Key",
+        key_u3="test-u3-Key",
+        stockfish_path=sf_path,
+        max_concurrent_analyses=2,
+        max_engine_queue=8,
+        stockfish_hash_mb=32,
+        rate_limit_rpm=200,
+        syzygy_upstream_url="https://tablebase.lichess.ovh/standard",
+        lichess_daily_url="https://lichess.org/api/puzzle/daily",
+        max_body_bytes=2 * 1024 * 1024,
+    )
+    app = create_app(settings)
+    return TestClient(app), tmp.name
+
+
+def test_auth_health_puzzles_openings_syzygy_and_sync():
+    client, db_file = _make_client()
+    try:
+        with client:
+            h = client.get("/v1/health")
+            assert h.status_code == 200
+            hj = h.json()
+            assert hj["status"] == "ok"
+            assert hj["stockfish_ready"] is True
+            assert hj["puzzles_count"] == 4
+            assert hj["openings_count"] == 1
+
+            # Missing / invalid auth
+            assert client.get("/v1/sync").status_code == 401
+            assert client.get("/v1/sync", headers={"X-ChessMind-Key": "wrong"}).status_code == 403
+            assert client.get("/v1/sync", headers={"X-ChessMind-Key": "test-u1-key"}).status_code == 403
+
+            # Puzzles query + FTS5 special chars
+            pq = client.get("/v1/puzzles/query?theme=fork&min_elo=1000&max_elo=1500", headers={"X-ChessMind-Key": "test-u1-Key"})
+            assert pq.status_code == 200
+            assert pq.json()["total"] == 1
+            pq_bad = client.get('/v1/puzzles/query?q="***"--', headers={"X-ChessMind-Key": "test-u1-Key"})
+            assert pq_bad.status_code == 200
+
+            # Arabic opening search
+            op = client.get("/v1/openings/search?q=صقلية&elo_band=1400_1900", headers={"X-ChessMind-Key": "test-u1-Key"})
+            assert op.status_code == 200
+            assert op.json()["total"] == 1
+            assert op.json()["items"][0]["eco"] == "B20"
+
+            # Syzygy >7 pieces rejected & cached hit works
+            syz_8 = client.get(
+                "/v1/syzygy/probe?fen=rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR%20w%20KQkq%20-%200%201",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+            )
+            assert syz_8.status_code == 422
+            syz_ok = client.get(
+                "/v1/syzygy/probe?fen=8/8/8/8/8/4k3/4P3/4K3%20w%20-%20-%200%201",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+            )
+            assert syz_ok.status_code == 200
+            assert syz_ok.json()["cached"] is True
+
+            # Sync cross-client merge & clock skew clamp & user isolation
+            future_ts = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            r1 = client.post(
+                "/v1/sync",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+                json={
+                    "schema_version": 1,
+                    "client_app": "maui",
+                    "device_id": "d1",
+                    "platform": "android",
+                    "client_updated_at": future_ts,
+                    "state": {
+                        "xp": 300,
+                        "solved_puzzles": ["p1"],
+                        "mistake_cards": {
+                            "mc_1": {
+                                "id": "mc_1",
+                                "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                                "best_move_uci": "c7c5",
+                                "bucket": "unsure",
+                                "repetitions": 1,
+                                "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            }
+                        },
+                    },
+                },
+            )
+            assert r1.status_code == 200
+            rj1 = r1.json()
+            assert any(c["reason"] == "clock_skew_clamped" for c in rj1["conflict_resolutions"])
+
+            r2 = client.post(
+                "/v1/sync",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+                json={
+                    "schema_version": 1,
+                    "client_app": "flutter",
+                    "device_id": "d2",
+                    "platform": "android",
+                    "client_updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "state": {"xp": 100, "solved_puzzles": ["p2"]},
+                },
+            )
+            assert r2.status_code == 200
+            st = r2.json()["state"]
+            assert st["xp"] == 300
+            assert set(st["solved_puzzles"]) == {"p1", "p2"}
+            canon_mc_key = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -|c7c5"
+            assert canon_mc_key in st["mistake_cards"]
+            assert any(c["reason"] == "rule_precedence" for c in rj1["conflict_resolutions"])
+
+            # User 2 isolated
+            u2 = client.get("/v1/sync", headers={"X-ChessMind-Key": "test-u2-Key"}).json()
+            assert u2["initialized"] is False
+            assert u2["state"]["xp"] == 0
+
+            # Stockfish endpoints
+            an = client.post(
+                "/v1/engine/analyze",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+                json={"fen": "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "depth": 6, "multipv": 1},
+            )
+            assert an.status_code == 200
+            assert an.json()["mate_in"] == 1
+            assert an.json()["best_move_uci"] == "a1a8"
+
+            gm = client.post(
+                "/v1/engine/game",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+                json={"moves_uci": ["e2e4", "e7e5", "g1f3", "b8c6"], "depth": 4, "movetime_ms": 60},
+            )
+            assert gm.status_code == 200
+            assert len(gm.json()["plies"]) == 4
+
+            pl = client.post(
+                "/v1/engine/playout",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+                json={"fen": "4k3/8/4K3/4P3/8/8/8/8 w - - 0 1", "skill_level": 10, "movetime_ms": 120, "explain": True},
+            )
+            assert pl.status_code == 200
+            assert pl.json()["explanation_key"] is not None
+
+            bt = client.post(
+                "/v1/engine/bot",
+                headers={"X-ChessMind-Key": "test-u1-Key"},
+                json={"fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "elo": 1200, "movetime_ms": 120},
+            )
+            assert bt.status_code == 200
+            assert bt.json()["applied_elo"] == 1200
+    finally:
+        Path(db_file).unlink(missing_ok=True)
+
+
+def test_http_404_405_error_envelope():
+    client, db_file = _make_client()
+    try:
+        with client:
+            r404 = client.get("/v1/does_not_exist", headers={"X-Request-Id": "req_custom_404"})
+            assert r404.status_code == 404
+            assert r404.headers.get("X-Request-Id") == "req_custom_404"
+            body = r404.json()
+            assert body["error"]["code"] == "NOT_FOUND"
+            assert body["error"]["request_id"] == "req_custom_404"
+
+            r405 = client.delete("/v1/health", headers={"X-Request-Id": "req_custom_405"})
+            assert r405.status_code == 405
+            assert r405.headers.get("X-Request-Id") == "req_custom_405"
+            body405 = r405.json()
+            assert body405["error"]["code"] == "VALIDATION_ERROR"
+            assert body405["error"]["request_id"] == "req_custom_405"
+    finally:
+        Path(db_file).unlink(missing_ok=True)
+
+
+def test_themes_or_expansion_daily_sanitization_and_bounds():
+    client, db_file = _make_client()
+    headers = {"X-ChessMind-Key": "test-u1-Key"}
+    try:
+        with client:
+            # Parent expansion: endgame -> rook_endgame; returns canonical snake_case only (strips crushing)
+            r_eg = client.get("/v1/puzzles/query?theme=endgame", headers=headers)
+            assert r_eg.status_code == 200
+            items_eg = r_eg.json()["items"]
+            assert any(i["id"] == "puz_rook_eg_1" for i in items_eg)
+            eg_item = next(i for i in items_eg if i["id"] == "puz_rook_eg_1")
+            assert eg_item["themes"] == ["rook_endgame"]
+
+            # promotion <-> advanced_pawn expansion
+            r_pr = client.get("/v1/puzzles/query?theme=promotion", headers=headers)
+            assert r_pr.status_code == 200
+            assert any(i["id"] == "puz_adv_pawn_1" for i in r_pr.json()["items"])
+
+            # mate -> back_rank_mate expansion & backRank camelCase alias
+            r_mt = client.get("/v1/puzzles/query?theme=mate", headers=headers)
+            assert r_mt.status_code == 200
+            assert any(i["id"] == "puz_backrank_1" for i in r_mt.json()["items"])
+            r_br = client.get("/v1/puzzles/query?theme=backRank", headers=headers)
+            assert r_br.status_code == 200
+            assert any(i["id"] == "puz_backrank_1" for i in r_br.json()["items"])
+
+            # Query bounds aligned to contract: theme len>64 (<=256), puzzles offset=100001, openings offset=50001
+            long_theme = "fork,pin,skewer,deflection,attraction,clearance,interference,intermezzo,sacrifice"
+            assert len(long_theme) > 64
+            assert client.get(f"/v1/puzzles/query?theme={long_theme}", headers=headers).status_code == 200
+            assert client.get("/v1/puzzles/query?offset=100001&limit=1", headers=headers).status_code == 200
+            assert client.get("/v1/openings/search?offset=50001&limit=1", headers=headers).status_code == 200
+
+            # Daily puzzle themes sanitized to canonical snake_case slugs
+            r_daily = client.get("/v1/puzzles/daily", headers=headers)
+            assert r_daily.status_code == 200
+            assert r_daily.json()["puzzle"]["themes"] == ["exposed_king", "mate_in3", "fork"]
+    finally:
+        Path(db_file).unlink(missing_ok=True)
+
+
+def test_settings_additional_properties_rejected_and_defaults_aligned():
+    from app.models import ALLOWED_SETTINGS_KEYS
+
+    client, db_file = _make_client()
+    headers = {"X-ChessMind-Key": "test-u1-Key"}
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        with client:
+            # Default sync state has exact 27 OpenAPI UserSettings keys
+            g = client.get("/v1/sync", headers=headers)
+            assert g.status_code == 200
+            default_settings = g.json()["state"]["settings"]
+            assert set(default_settings.keys()) == ALLOWED_SETTINGS_KEYS
+            assert "active_online_platform" in default_settings
+            assert "blindfold_training" in default_settings
+
+            # Reject secrets & extra properties with 422 VALIDATION_ERROR
+            for bad_key in ("ai_api_key", "lichess_api_token", "has_ai_key", "external_uci_path", "unknown_extra"):
+                resp = client.post(
+                    "/v1/sync",
+                    headers=headers,
+                    json={
+                        "schema_version": 1,
+                        "client_app": "flutter",
+                        "device_id": "d1",
+                        "platform": "android",
+                        "client_updated_at": now_iso,
+                        "state": {"settings": {"locale": "ar", bad_key: "secret_val"}},
+                    },
+                )
+                assert resp.status_code == 422
+                assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
+    finally:
+        Path(db_file).unlink(missing_ok=True)
+
+
+def test_sync_merge_8_rules_cross_app_preservation():
+    from app.sync_merge import merge_sync_state
+
+    base_dt = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+    t1 = base_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    t2 = (base_dt + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    t3 = (base_dt + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # 1) MAUI Lotus + Flutter SM-2 cross-app preservation in learned_lines + independent line_notes mirroring
+    maui_state = {
+        "learned_lines": {
+            "sicilian_najdorf": {
+                "line_id": "sicilian_najdorf",
+                "mastery_points": 8,
+                "streak": 4,
+                "next_due_utc": 1796120000,
+                "mistake_count": 1,
+                "bucket": 2,
+                "mastered": True,
+                "repetitions": 0,
+                "interval_days": 0,
+                "ease_factor": 2.5,
+                "total_reviews": 0,
+                "correct_reviews": 0,
+                "lotus_updated_at": t2,
+                "sm2_updated_at": None,
+                "updated_at": t2,
+                "deleted": False,
+            }
+        },
+        "line_notes": {
+            "sicilian_najdorf": {"text": "Watch Bg5!", "updated_at": t2, "deleted": False}
+        },
+        "rank_progress": {
+            "current_rank": "expert",
+            "rank_index": 5,
+            "passed_rank_tests": 5,
+            "completed_cups": ["cup_1"],
+            "updated_at": t1,
+        },
+        "player_card_rarity": {
+            "tier_key": "gold",
+            "tier_index": 3,
+            "updated_at": t1,
+        },
+    }
+    ts_s, s1, _ = merge_sync_state(None, None, t2, maui_state)
+
+    # Pure-Flutter SM-2 payload with newer timestamp + lower rank/rarity + note tombstone
+    flutter_state = {
+        "learned_lines": {
+            "sicilian_najdorf": {
+                "line_id": "sicilian_najdorf",
+                "mastery_points": 0,
+                "streak": 0,
+                "next_due_utc": 1796199999,
+                "mistake_count": 2,
+                "bucket": 0,
+                "mastered": False,
+                "repetitions": 3,
+                "interval_days": 14,
+                "ease_factor": 2.6,
+                "total_reviews": 5,
+                "correct_reviews": 4,
+                "lotus_updated_at": None,
+                "sm2_updated_at": t3,
+                "updated_at": t3,
+                "deleted": False,
+            }
+        },
+        "line_notes": {
+            "sicilian_najdorf": {"text": "", "updated_at": t3, "deleted": True}
+        },
+        "rank_progress": {
+            "current_rank": "novice",
+            "rank_index": 1,
+            "passed_rank_tests": 1,
+            "completed_cups": ["cup_2"],
+            "updated_at": t3,
+        },
+        "player_card_rarity": {
+            "tier_key": "bronze",
+            "tier_index": 1,
+            "updated_at": t3,
+        },
+    }
+    _, s2, conflicts2 = merge_sync_state(ts_s, s1, t3, flutter_state)
+    ll = s2["learned_lines"]["sicilian_najdorf"]
+    # Both Lotus and SM-2 preserved!
+    assert ll["mastery_points"] == 8
+    assert ll["mastered"] is True
+    assert ll["repetitions"] == 3
+    assert ll["interval_days"] == 14
+    assert ll["total_reviews"] == 5
+    assert ll["mistake_count"] == 2
+    # Line note tombstone mirrored cleanly to learned_lines[id].note == None
+    assert s2["line_notes"]["sicilian_najdorf"]["deleted"] is True
+    assert ll["note"] is None
+    assert any(c["reason"] == "tombstone_applied" for c in conflicts2)
+    # Monotonic rank & rarity never regress even with newer client timestamp
+    assert s2["rank_progress"]["rank_index"] == 5
+    assert s2["rank_progress"]["current_rank"] == "expert"
+    assert s2["rank_progress"]["completed_cups"] == ["cup_1", "cup_2"]
+    assert s2["player_card_rarity"]["tier_index"] == 3
+    assert s2["player_card_rarity"]["tier_key"] == "gold"
+
+    # 2) Streak recompute_forgiving + project_side over >90-day unclamped union before 90-day cap
+    d0 = datetime(2026, 8, 1, tzinfo=timezone.utc).date()
+    dates_95 = [(d0 + timedelta(days=i)).isoformat() for i in range(95)]
+    _, s3, conflicts3 = merge_sync_state(
+        None,
+        None,
+        t2,
+        {
+            "trained_dates": dates_95,
+            "last_trained_date": dates_95[-1],
+            "streak_score": 10,
+        },
+    )
+    assert len(s3["trained_dates"]) == 90
+    assert s3["streak_score"] == 95
+    assert any(c["field"] == "trained_dates" and c["reason"] == "cap_evicted" for c in conflicts3)
+
+
+def test_stockfish_pool_reuses_workers_and_handles_crash_safely():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from app.engine_pool import StockfishPool
+
+    async def _run():
+        cfg = Settings(
+            db_path=":memory:",
+            key_u1="k1",
+            key_u2="k2",
+            key_u3="k3",
+            stockfish_path=os.environ.get("STOCKFISH_PATH", "/usr/local/bin/stockfish"),
+            max_concurrent_analyses=2,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="https://tablebase.lichess.ovh/standard",
+            lichess_daily_url="https://lichess.org/api/puzzle/daily",
+            max_body_bytes=1024 * 1024,
+        )
+        # 1) Live worker reuse check: returncode Future (not done) must NOT trigger respawn
+        dummy_db = MagicMock()
+        pool = StockfishPool(cfg, dummy_db)
+        loop = asyncio.get_running_loop()
+
+        def _fake_worker():
+            w = MagicMock()
+            w.returncode = loop.create_future()
+            w.transport = MagicMock()
+            w.transport.is_closing.return_value = False
+            w.quit = AsyncMock()
+            return w
+
+        w1, w2 = _fake_worker(), _fake_worker()
+        pool._workers.put_nowait(w1)
+        pool._workers.put_nowait(w2)
+        pool._ready = True
+        spawn_mock = AsyncMock(side_effect=_fake_worker)
+        pool._spawn_engine = spawn_mock  # type: ignore[method-assign]
+
+        for _ in range(6):
+            w = await pool._acquire_worker()
+            assert w in (w1, w2)
+            await pool._release_worker(w, crashed=False)
+        assert spawn_mock.await_count == 0
+
+        # 2) Crash recovery kills transport on quit failure & never depletes queue when respawn fails
+        w_bad = await pool._acquire_worker()
+        w_bad.quit = AsyncMock(side_effect=RuntimeError("stuck"))
+        pool._spawn_engine = AsyncMock(side_effect=OSError("temporary spawn error"))  # type: ignore[method-assign]
+        await pool._release_worker(w_bad, crashed=True)
+        w_bad.transport.kill.assert_called_once()
+        assert pool._workers.qsize() == 2  # sentinel None preserved slot -> no deadlock
+
+        # Next acquire retries spawning on None sentinel cleanly
+        w_new = _fake_worker()
+        pool._spawn_engine = AsyncMock(return_value=w_new)  # type: ignore[method-assign]
+        got_a = await pool._acquire_worker()
+        got_b = await pool._acquire_worker()
+        assert w_new in (got_a, got_b)
+        await pool._release_worker(got_a, crashed=False)
+        await pool._release_worker(got_b, crashed=False)
+
+    asyncio.run(_run())
+
+
+def test_guest_provisioning_account_register_login_merge_recover_and_logout():
+    client, db_file = _make_client()
+    try:
+        with client:
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            # 1) Auto-provision Guest on Phone
+            g1 = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "phone_dev_001", "client_app": "flutter", "platform": "android"},
+            )
+            assert g1.status_code == 200
+            g1_data = g1.json()
+            assert g1_data["account_type"] == "guest"
+            guest_token = g1_data["session_token"]
+            assert guest_token.startswith("cm_gst_")
+
+            # Idempotent same device_id keeps same guest user_id
+            g1_again = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "phone_dev_001", "client_app": "flutter", "platform": "android"},
+            )
+            assert g1_again.status_code == 200
+            assert g1_again.json()["user_id"] == g1_data["user_id"]
+
+            # Bearer token works for /v1/auth/me, /v1/puzzles/query, and /v1/sync without X-ChessMind-Key
+            me_guest = client.get("/v1/auth/me", headers={"Authorization": f"Bearer {guest_token}"})
+            assert me_guest.status_code == 200
+            assert me_guest.json()["account_type"] == "guest"
+
+            pq = client.get("/v1/puzzles/query?limit=2", headers={"Authorization": f"Bearer {guest_token}"})
+            assert pq.status_code == 200
+
+            sync_g = client.post(
+                "/v1/sync",
+                headers={"Authorization": f"Bearer {guest_token}"},
+                json={
+                    "schema_version": 1,
+                    "client_app": "flutter",
+                    "device_id": "phone_dev_001",
+                    "platform": "android",
+                    "client_updated_at": now_iso,
+                    "state": {
+                        "xp": 450,
+                        "solved_puzzles": ["puz_phone_1", "puz_phone_2"],
+                        "settings": {"updated_at": now_iso, "play_mode": "coaching", "display_name": "Fares"},
+                    },
+                },
+            )
+            assert sync_g.status_code == 200
+            assert sync_g.json()["state"]["xp"] == 450
+
+            # 2) Register Email + Password upgrading the Phone Guest Session seamlessly
+            reg = client.post(
+                "/v1/auth/register",
+                json={
+                    "email": "Fares@Example.com ",
+                    "password": "StrongPassword123",
+                    "display_name": "Fares GM",
+                    "device_id": "phone_dev_001",
+                    "client_app": "flutter",
+                    "platform": "android",
+                    "guest_token": guest_token,
+                },
+            )
+            assert reg.status_code == 201
+            reg_data = reg.json()
+            assert reg_data["account_type"] == "registered"
+            assert reg_data["email"] == "fares@example.com"
+            assert reg_data["recovery_code"].startswith("CM-")
+            assert reg_data["merged_state"]["xp"] == 450
+            assert "puz_phone_1" in reg_data["merged_state"]["solved_puzzles"]
+            recovery_code = reg_data["recovery_code"]
+            phone_usr_token = reg_data["session_token"]
+
+            # Duplicate email rejected with 409
+            dup = client.post(
+                "/v1/auth/register",
+                json={"email": "fares@example.com", "password": "StrongPassword123"},
+            )
+            assert dup.status_code == 409
+            assert dup.json()["error"]["code"] == "EMAIL_TAKEN"
+
+            # 3) Play as Guest on Tablet (offline + guest server state), then Login -> lossless union merge!
+            g_tab = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "tablet_dev_999", "client_app": "maui", "platform": "android"},
+            ).json()
+            tab_guest_tok = g_tab["session_token"]
+            client.post(
+                "/v1/sync",
+                headers={"Authorization": f"Bearer {tab_guest_tok}"},
+                json={
+                    "schema_version": 1,
+                    "client_app": "maui",
+                    "device_id": "tablet_dev_999",
+                    "platform": "android",
+                    "client_updated_at": now_iso,
+                    "state": {
+                        "xp": 720,
+                        "solved_puzzles": ["puz_tablet_1"],
+                    },
+                },
+            )
+
+            bad_login = client.post(
+                "/v1/auth/login",
+                json={"email": "fares@example.com", "password": "WrongPassword"},
+            )
+            assert bad_login.status_code == 401
+
+            login = client.post(
+                "/v1/auth/login",
+                json={
+                    "email": "fares@example.com",
+                    "password": "StrongPassword123",
+                    "device_id": "tablet_dev_999",
+                    "client_app": "maui",
+                    "platform": "android",
+                    "guest_token": tab_guest_tok,
+                    "client_updated_at": now_iso,
+                    "client_state": {"solved_puzzles": ["puz_tablet_offline_2"]},
+                },
+            )
+            assert login.status_code == 200
+            login_data = login.json()
+            assert login_data["merged_state"]["xp"] == 720
+            assert set(login_data["merged_state"]["solved_puzzles"]) == {
+                "puz_phone_1",
+                "puz_phone_2",
+                "puz_tablet_1",
+                "puz_tablet_offline_2",
+            }
+            tab_usr_token = login_data["session_token"]
+
+            # Both Phone and Tablet user tokens remain valid (multi-device!)
+            assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {phone_usr_token}"}).status_code == 200
+            assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {tab_usr_token}"}).status_code == 200
+
+            # 4) Recover password rotates recovery code & revokes old sessions
+            rec = client.post(
+                "/v1/auth/recover",
+                json={
+                    "email": "fares@example.com",
+                    "recovery_code": recovery_code.lower().replace("-", ""),
+                    "new_password": "NewPassword456",
+                },
+            )
+            assert rec.status_code == 200
+            new_rec_data = rec.json()
+            assert new_rec_data["recovery_code"] != recovery_code
+            fresh_tok = new_rec_data["session_token"]
+
+            # Old recovery code cannot be reused & old session was revoked
+            assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {phone_usr_token}"}).status_code == 403
+            assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {fresh_tok}"}).status_code == 200
+
+            # 5) Change password & Logout
+            chg = client.post(
+                "/v1/auth/change-password",
+                headers={"Authorization": f"Bearer {fresh_tok}"},
+                json={"current_password": "NewPassword456", "new_password": "FinalPassword789"},
+            )
+            assert chg.status_code == 200
+
+            out = client.post("/v1/auth/logout", headers={"Authorization": f"Bearer {fresh_tok}"})
+            assert out.status_code == 200
+            assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {fresh_tok}"}).status_code == 403
+    finally:
+        Path(db_file).unlink(missing_ok=True)
+
+
+def test_guest_and_email_account_lifecycle_and_lossless_merge():
+    client, db_file = _make_client()
+    try:
+        with client:
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            # 1) Zero-config guest auto-provisioning (idempotent user_id per device_id)
+            g1 = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "tablet-001", "client_app": "flutter", "platform": "android"},
+            )
+            assert g1.status_code == 200
+            g1_data = g1.json()
+            assert g1_data["account_type"] == "guest"
+            assert g1_data["user_id"].startswith("gst_")
+            assert g1_data["session_token"].startswith("cm_gst_")
+
+            g1_again = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "tablet-001", "client_app": "flutter", "platform": "android"},
+            )
+            assert g1_again.status_code == 200
+            assert g1_again.json()["user_id"] == g1_data["user_id"]
+
+            # Guest bearer token works directly on protected endpoints without X-ChessMind-Key!
+            g_headers = {"Authorization": f"Bearer {g1_data['session_token']}"}
+            me_g = client.get("/v1/auth/me", headers=g_headers)
+            assert me_g.status_code == 200
+            assert me_g.json()["account_type"] == "guest"
+
+            pq = client.get("/v1/puzzles/query?theme=fork", headers=g_headers)
+            assert pq.status_code == 200
+            assert pq.json()["total"] == 1
+
+            # Save guest progress on server
+            sync_g = client.post(
+                "/v1/sync",
+                headers=g_headers,
+                json={
+                    "schema_version": 1,
+                    "client_app": "flutter",
+                    "device_id": "tablet-001",
+                    "platform": "android",
+                    "client_updated_at": now_iso,
+                    "state": {
+                        "xp": 350,
+                        "solved_puzzles": ["puz_fork_1"],
+                        "settings": {"play_mode": "coaching", "display_name": "Fares"},
+                    },
+                },
+            )
+            assert sync_g.status_code == 200
+            assert sync_g.json()["state"]["xp"] == 350
+
+            # 2) Register email+password account merging guest state + extra offline client_state
+            reg = client.post(
+                "/v1/auth/register",
+                json={
+                    "email": "Fares@Example.com",
+                    "password": "StrongPassword123",
+                    "display_name": "Fares",
+                    "device_id": "phone-001",
+                    "client_app": "maui",
+                    "platform": "android",
+                    "guest_token": g1_data["session_token"],
+                    "client_updated_at": now_iso,
+                    "client_state": {"xp": 420, "solved_puzzles": ["puz_backrank_1"]},
+                },
+            )
+            assert reg.status_code == 201
+            reg_data = reg.json()
+            assert reg_data["account_type"] == "registered"
+            assert reg_data["email"] == "fares@example.com"
+            assert reg_data["recovery_code"].startswith("CM-")
+            assert reg_data["merged_state"]["xp"] == 420
+            assert set(reg_data["merged_state"]["solved_puzzles"]) == {"puz_fork_1", "puz_backrank_1"}
+
+            # Duplicate registration -> 409 EMAIL_TAKEN
+            dup = client.post(
+                "/v1/auth/register",
+                json={"email": "fares@example.com", "password": "AnotherPassword1"},
+            )
+            assert dup.status_code == 409
+            assert dup.json()["error"]["code"] == "EMAIL_TAKEN"
+
+            # 3) Second device (Tablet guest) plays offline then logs into existing account -> lossless union merge!
+            g2 = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "tablet-002", "client_app": "flutter", "platform": "android"},
+            ).json()
+            login_bad = client.post(
+                "/v1/auth/login",
+                json={"email": "fares@example.com", "password": "WrongPassword"},
+            )
+            assert login_bad.status_code == 401
+
+            login_ok = client.post(
+                "/v1/auth/login",
+                json={
+                    "email": "fares@example.com",
+                    "password": "StrongPassword123",
+                    "device_id": "tablet-002",
+                    "client_app": "flutter",
+                    "platform": "android",
+                    "guest_token": g2["session_token"],
+                    "client_updated_at": now_iso,
+                    "client_state": {"xp": 200, "solved_puzzles": ["puz_adv_pawn_1"]},
+                },
+            )
+            assert login_ok.status_code == 200
+            l_data = login_ok.json()
+            # Max XP preserved (420) AND solved puzzles unioned across all 3 sources!
+            assert l_data["merged_state"]["xp"] == 420
+            assert set(l_data["merged_state"]["solved_puzzles"]) == {
+                "puz_fork_1",
+                "puz_backrank_1",
+                "puz_adv_pawn_1",
+            }
+
+            # 4) Change password + verify old fails + recovery code resets & rotates
+            u_headers = {"Authorization": f"Bearer {l_data['session_token']}"}
+            ch = client.post(
+                "/v1/auth/change-password",
+                headers=u_headers,
+                json={"current_password": "StrongPassword123", "new_password": "NewPassword456"},
+            )
+            assert ch.status_code == 200
+
+            rec = client.post(
+                "/v1/auth/recover",
+                json={
+                    "email": "fares@example.com",
+                    "recovery_code": reg_data["recovery_code"],
+                    "new_password": "RecoveredPassword789",
+                },
+            )
+            assert rec.status_code == 200
+            rec_data = rec.json()
+            assert rec_data["recovery_code"] != reg_data["recovery_code"]
+
+            # Old recovery code is now rejected
+            rec_reuse = client.post(
+                "/v1/auth/recover",
+                json={
+                    "email": "fares@example.com",
+                    "recovery_code": reg_data["recovery_code"],
+                    "new_password": "ShouldFail123",
+                },
+            )
+            assert rec_reuse.status_code == 401
+
+            # 5) Logout revokes current session token
+            r_headers = {"Authorization": f"Bearer {rec_data['session_token']}"}
+            assert client.get("/v1/auth/me", headers=r_headers).status_code == 200
+            assert client.post("/v1/auth/logout", headers=r_headers).status_code == 200
+            assert client.get("/v1/auth/me", headers=r_headers).status_code == 403
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)

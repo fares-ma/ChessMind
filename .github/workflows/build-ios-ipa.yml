@@ -1,0 +1,47 @@
+name: Build iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA on macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: chessmind
+        run: flutter pub get
+
+      - name: Install CocoaPods dependencies
+        working-directory: chessmind/ios
+        run: pod install --repo-update
+
+      - name: Build iOS Release (no codesign)
+        working-directory: chessmind
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Unsigned IPA (for Sideloadly / AltStore)
+        working-directory: chessmind/build/ios/iphoneos
+        run: |
+          mkdir -p Payload
+          cp -r Runner.app Payload/Runner.app
+          zip -r -9 ChessMind-v7.1-iOS-unsigned.ipa Payload
+          ls -lh ChessMind-v7.1-iOS-unsigned.ipa
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChessMind-v7.1-iOS-unsigned-ipa
+          path: chessmind/build/ios/iphoneos/ChessMind-v7.1-iOS-unsigned.ipa
+          retention-days: 30

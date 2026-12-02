@@ -1,0 +1,56 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
+/// Bespoke geometric Grandmaster Knight brand emblem (replaces raw `'♞'` text).
+class ChessMindBrandLogo extends StatelessWidget {
+  const ChessMindBrandLogo({super.key, this.size = 36});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.24),
+      child: SvgPicture.asset(
+        'assets/branding/flutter_telemetry_emblem.svg',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+      ),
+    );
+  }
+}
+
+/// Crisp Lotus-style SVG move classification badge (`!!`, `!`, `★`, `✓`, `B`, `?!`, `?`, `??`).
+class MoveQualityBadge extends StatelessWidget {
+  const MoveQualityBadge({
+    super.key,
+    required this.classification,
+    this.size = 24,
+  });
+
+  final String classification;
+  final double size;
+
+  static const Set<String> _valid = {
+    'brilliant',
+    'great',
+    'best',
+    'good',
+    'book',
+    'inaccuracy',
+    'mistake',
+    'blunder',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final clean = _valid.contains(classification) ? classification : 'good';
+    return SvgPicture.asset(
+      'assets/branding/badges/badge_$clean.svg',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+    );
+  }
+}

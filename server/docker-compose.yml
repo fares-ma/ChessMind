@@ -1,0 +1,34 @@
+services:
+  chessmind-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chessmind-api
+    restart: unless-stopped
+    mem_limit: 1280m
+    cpus: "2.0"
+    env_file:
+      - .env
+    environment:
+      - CHESSMIND_DB_PATH=/data/chessmind.db
+      - STOCKFISH_PATH=/usr/local/bin/stockfish
+      - MAX_CONCURRENT_ANALYSES=2
+      - MAX_ENGINE_QUEUE=12
+      - STOCKFISH_HASH_MB=64
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - ./data:/data
+    networks:
+      - chessmind_default
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  chessmind_default:
+    name: chessmind_default
+    driver: bridge

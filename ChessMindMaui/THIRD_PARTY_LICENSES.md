@@ -1,0 +1,25 @@
+# Third-Party Open-Source Licenses
+
+Lotus ChessMind uses permissively licensed open-source chess piece artwork:
+
+## 1. Staunton SVG Chess Pieces (`piece_staunton_*.svg`)
+- **Copyright:** (c) 2014 clarkerubber
+- **License:** MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+## 2. Chessnut SVG Chess Pieces (`piece_chessnut_*.svg`)
+- **License:** Apache License, Version 2.0 (January 2004)
+- http://www.apache.org/licenses/LICENSE-2.0

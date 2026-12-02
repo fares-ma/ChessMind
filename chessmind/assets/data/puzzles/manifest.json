@@ -1,0 +1,31 @@
+{
+  "totalUnique": 65251,
+  "coreCount": 10000,
+  "failed": 0,
+  "themes": {
+    "mateIn1": 10242,
+    "mateIn2": 9807,
+    "mateIn3": 2529,
+    "fork": 9695,
+    "pin": 4566,
+    "skewer": 1669,
+    "discoveredAttack": 3930,
+    "sacrifice": 5785,
+    "deflection": 3293,
+    "backRankMate": 2122,
+    "trappedPiece": 837,
+    "endgame": 36280,
+    "attraction": 2849,
+    "clearance": 1018,
+    "hangingPiece": 2558,
+    "interference": 275,
+    "kingsideAttack": 6429,
+    "opening": 3765,
+    "promotion": 1791,
+    "quietMove": 2788,
+    "smotheredMate": 309,
+    "xRayAttack": 264,
+    "zugzwang": 754,
+    "doubleCheck": 413
+  }
+}

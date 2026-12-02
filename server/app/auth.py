@@ -1,0 +1,222 @@
+"""Authentication (Bearer session tokens + Guest auto-provisioning + Email/Password + legacy X-ChessMind-Key) and rate limiting."""
+
+from __future__ import annotations
+
+from collections import deque
+import hashlib
+import hmac
+import math
+import re
+import secrets
+import threading
+import time
+from typing import TYPE_CHECKING
+
+from fastapi import Header, Request
+
+from .config import Settings
+from .models import ApiError
+
+if TYPE_CHECKING:
+    from .db import Database
+
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+RECOVERY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+PBKDF2_ITERATIONS = 260_000
+
+
+def normalize_email(raw: str) -> str:
+    email = raw.strip().lower()
+    if len(email) < 5 or len(email) > 254 or not EMAIL_RE.match(email):
+        raise ApiError(422, "VALIDATION_ERROR", "Please enter a valid email address.")
+    return email
+
+
+def hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    if len(password) < 6:
+        raise ApiError(422, "VALIDATION_ERROR", "Password must be at least 6 characters.")
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    if not stored_hash or not stored_hash.startswith("pbkdf2_sha256$"):
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 4:
+        return False
+    try:
+        iters = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected = bytes.fromhex(parts[3])
+    except ValueError:
+        return False
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
+    return hmac.compare_digest(candidate, expected)
+
+
+def generate_recovery_code() -> str:
+    groups = ["".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(4)) for _ in range(3)]
+    return "CM-" + "-".join(groups)
+
+
+def normalize_recovery_code(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]", "", raw.strip().upper())
+    if cleaned.startswith("CM") and len(cleaned) == 14:
+        return f"CM-{cleaned[2:6]}-{cleaned[6:10]}-{cleaned[10:14]}"
+    return raw.strip().upper()
+
+
+def hash_recovery_code(code: str) -> str:
+    norm = normalize_recovery_code(code)
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def extract_bearer_or_key(
+    key_header: str | None,
+    authorization_header: str | None,
+) -> str | None:
+    if authorization_header:
+        val = authorization_header.strip()
+        if val.lower().startswith("bearer "):
+            tok = val[7:].strip()
+            if tok:
+                return tok
+    if key_header and key_header.strip():
+        return key_header.strip()
+    return None
+
+
+class AuthManager:
+    def __init__(self, settings: Settings, db: Database | None = None) -> None:
+        self._db = db
+        self._hashes: list[tuple[str, bytes]] = []
+        for uid, raw_key in (
+            ("u1", settings.key_u1),
+            ("u2", settings.key_u2),
+            ("u3", settings.key_u3),
+        ):
+            if raw_key:
+                self._hashes.append((uid, hashlib.sha256(raw_key.encode("utf-8")).digest()))
+        self._rpm = settings.rate_limit_rpm
+        self._auth_ip_rpm = 40
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {
+            "u1": deque(),
+            "u2": deque(),
+            "u3": deque(),
+        }
+        self._ip_buckets: dict[str, deque[float]] = {}
+
+    def check_ip_rate_limit(self, request: Request) -> None:
+        ip = (
+            request.headers.get("CF-Connecting-IP")
+            or (request.headers.get("X-Forwarded-For", "").split(",")[0].strip())
+            or (request.client.host if request.client else "unknown")
+        )
+        now = time.monotonic()
+        cutoff = now - 60.0
+        with self._lock:
+            q = self._ip_buckets.setdefault(ip, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self._auth_ip_rpm:
+                wait_sec = max(0.5, 60.0 - (now - q[0]))
+                raise ApiError(
+                    429,
+                    "RATE_LIMITED",
+                    "Too many authentication requests; retry shortly.",
+                    retry_after_ms=int(math.ceil(wait_sec * 1000)),
+                )
+            q.append(now)
+
+    def _enforce_user_rpm(self, user_id: str) -> None:
+        now = time.monotonic()
+        cutoff = now - 60.0
+        with self._lock:
+            q = self._buckets.setdefault(user_id, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self._rpm:
+                wait_sec = max(0.2, 60.0 - (now - q[0]))
+                retry_ms = int(math.ceil(wait_sec * 1000))
+                raise ApiError(
+                    429,
+                    "RATE_LIMITED",
+                    "Per-user rate limit exceeded; retry shortly.",
+                    details={"user_id": user_id, "limit_rpm": self._rpm},
+                    retry_after_ms=retry_ms,
+                )
+            q.append(now)
+
+    def authenticate_details(
+        self,
+        key_header: str | None,
+        authorization_header: str | None = None,
+    ) -> dict[str, str | None]:
+        raw_token = extract_bearer_or_key(key_header, authorization_header)
+        if not raw_token:
+            raise ApiError(
+                401,
+                "AUTH_MISSING",
+                "Missing Authorization Bearer token or X-ChessMind-Key header.",
+            )
+
+        candidate = hashlib.sha256(raw_token.encode("utf-8")).digest()
+        matched_legacy: str | None = None
+        for uid, expected in self._hashes:
+            if hmac.compare_digest(candidate, expected):
+                matched_legacy = uid
+        if matched_legacy is not None:
+            self._enforce_user_rpm(matched_legacy)
+            return {
+                "user_id": matched_legacy,
+                "account_type": "legacy_key",
+                "email": None,
+                "display_name": matched_legacy.upper(),
+                "created_at": None,
+                "raw_token": raw_token,
+            }
+
+        if self._db is not None:
+            user = self._db.lookup_session_user(raw_token)
+            if user is not None:
+                self._enforce_user_rpm(str(user["user_id"]))
+                user["raw_token"] = raw_token
+                return user
+
+        raise ApiError(403, "AUTH_INVALID", "Invalid or revoked session token.")
+
+    def authenticate(
+        self,
+        key_header: str | None,
+        authorization_header: str | None = None,
+    ) -> str:
+        info = self.authenticate_details(key_header, authorization_header)
+        return str(info["user_id"])
+
+
+def get_auth_dependency(auth_manager: AuthManager):
+    async def _require_user(
+        x_chessmind_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> str:
+        return auth_manager.authenticate(x_chessmind_key, authorization)
+
+    return _require_user
+
+
+def get_auth_details_dependency(auth_manager: AuthManager):
+    async def _require_user_details(
+        x_chessmind_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, str | None]:
+        return auth_manager.authenticate_details(x_chessmind_key, authorization)
+
+    return _require_user_details

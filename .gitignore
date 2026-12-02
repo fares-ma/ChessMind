@@ -1,0 +1,92 @@
+# ==============================================================================
+# ChessMind Monorepo .gitignore — Clean, Secret-Free Public Repository
+# ==============================================================================
+
+# Local-only reference & internal session ops notes (never publish)
+reference/
+HANDOFF.md
+e2e_tests/artifacts/
+e2e_tests/config/e2e.live.json
+
+# Secrets, environment files & signing keystores
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.cer
+*.pem
+*.key
+key.properties
+local.properties
+
+# Large compiled installers & native build outputs
+*.apk
+*.apk.idsig
+*.idsig
+*.aab
+*.ipa
+*.dll
+*.exe
+*.pdb
+*.dSYM/
+
+# Flutter & Dart
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages
+**/.pub-cache/
+**/.pub/
+**/build/
+**/generated_plugin_registrant.dart
+**/flutter_export_environment.sh
+**/Generated.xcconfig
+**/ephemeral/
+
+# Android / Gradle
+**/.gradle/
+**/captures/
+**/gradlew.bat.bak
+
+# iOS / Xcode / CocoaPods
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/App.framework
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Runner/GeneratedPluginRegistrant.*
+*.xcuserstate
+DerivedData/
+
+# Rust / Cargo
+**/native/chessmind_rs/target/
+
+# .NET / MAUI (ChessMindMaui archive & E2E)
+**/bin/
+**/obj/
+**/.vs/
+*.user
+*.suo
+TestResults/
+
+# Python / Backend Server
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+server/data/
+
+# Duplicate local SQLite copy (primary bundled DB lives in chessmind/assets/data/chessmind_local.db)
+shared/content/chessmind_local.db
+
+# OS & Editor junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+*.iml
+.vscode/settings.json

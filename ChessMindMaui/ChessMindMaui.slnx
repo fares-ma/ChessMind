@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ChessMind.Core/ChessMind.Core.csproj" />
+    <Project Path="src/ChessMind.Maui/ChessMind.Maui.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ChessMind.Core.Tests/ChessMind.Core.Tests.csproj" />
+  </Folder>
+</Solution>
