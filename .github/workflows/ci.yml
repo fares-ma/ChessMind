@@ -58,4 +58,5 @@ jobs:
         working-directory: server
         env:
           STOCKFISH_PATH: /usr/games/stockfish
+          CHESSMIND_DB_PATH: /tmp/chessmind_ci.db
         run: python -m pytest -q
