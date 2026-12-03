@@ -10,16 +10,16 @@ class AppStrings {
   String get appSubtitle =>
       isArabic ? 'مدرّب الشطرنج الذكي' : 'Smart Chess Trainer';
 
-  // Navigation tabs
+  // Navigation tabs (official Lotus Chess 4.0.6 terminology)
   String get navHome => isArabic ? 'الرئيسية' : 'Home';
-  String get navLearn => isArabic ? 'التعلّم' : 'Learn';
+  String get navLearn => isArabic ? 'تعلّم' : 'Learn';
   String get navPlay => isArabic ? 'العب' : 'Play';
-  String get navPuzzles => isArabic ? 'الألغاز' : 'Puzzles';
-  String get navEndgames => isArabic ? 'النهايات' : 'Endgames';
-  String get navReview => isArabic ? 'المراجعة' : 'Review';
-  String get navCourses => isArabic ? 'الكورسات' : 'Courses';
+  String get navPuzzles => isArabic ? 'ألغاز' : 'Puzzles';
+  String get navEndgames => isArabic ? 'نهايات' : 'Endgames';
+  String get navReview => isArabic ? 'مباريات' : 'Games';
+  String get navCourses => isArabic ? 'الدورة' : 'Course';
   String get navOpenings => isArabic ? 'الافتتاحيات' : 'Openings';
-  String get navProfile => isArabic ? 'الملف والرتب' : 'Profile & Ranks';
+  String get navProfile => isArabic ? 'الملف الشخصي' : 'Profile';
   String get navSettings => isArabic ? 'الإعدادات' : 'Settings';
 
   // Engine badge
@@ -201,11 +201,11 @@ class AppStrings {
       isArabic ? 'مبارك! اجتزت نقطة التفتيش بنجاح' : 'Awesome! Checkpoint passed!';
   String get chapterProgress => isArabic ? 'تقدم الفصل' : 'Chapter Progress';
 
-  // Openings & Flash Trainer
-  String get openingsTitle => isArabic ? 'مدرّب الافتتاحيات' : 'Openings Trainer';
-  String get explorerTab => isArabic ? 'المستكشف' : 'Explorer';
-  String get repertoireTab => isArabic ? 'ترسانتي' : 'Repertoire';
-  String get flashModeTab => isArabic ? 'فلاش (تكرار متباعد)' : 'Flash Mode';
+  // Openings & Flash Trainer (official Lotus Chess 4.0.6 terminology)
+  String get openingsTitle => isArabic ? 'الافتتاحيات' : 'Openings';
+  String get explorerTab => isArabic ? 'الخطوط' : 'Variations';
+  String get repertoireTab => isArabic ? 'الدورة' : 'Course';
+  String get flashModeTab => isArabic ? 'تمرين' : 'Drill';
   String get whiteRepertoire => isArabic ? 'ترسانة الأبيض' : 'White Repertoire';
   String get blackRepertoire => isArabic ? 'ترسانة الأسود' : 'Black Repertoire';
   String get addToRepertoire => isArabic ? 'أضف لترسانتي' : 'Add to Repertoire';
@@ -301,26 +301,26 @@ class AppStrings {
   String classificationLabel(String key) {
     switch (key) {
       case 'brilliant':
-        return isArabic ? 'ممتازة جداً' : 'Brilliant';
+        return isArabic ? 'نقلة عبقرية' : 'Brilliant Move';
       case 'best':
-        return isArabic ? 'الأفضل' : 'Best';
+        return isArabic ? 'أفضل نقلة' : 'Best Move';
       case 'good':
-        return isArabic ? 'جيدة' : 'Good';
+        return isArabic ? 'نقلة جيدة' : 'Good Move';
       case 'book':
-        return isArabic ? 'كتابية' : 'Book';
+        return isArabic ? 'نقلة نظرية' : 'Book Move';
       case 'inaccuracy':
         return isArabic ? 'عدم دقة' : 'Inaccuracy';
       case 'mistake':
         return isArabic ? 'خطأ' : 'Mistake';
       case 'blunder':
-        return isArabic ? 'خطأ فادح' : 'Blunder';
+        return isArabic ? 'غلطة فادحة' : 'Blunder';
       default:
         return key;
     }
   }
 
-  // Profile, Ranks & Streak Calendar
-  String get profileTitle => isArabic ? 'الملف الشخصي والرتب' : 'Profile & Ranks';
+  // Profile, Ranks & Streak Calendar (official Lotus Chess 4.0.6 terminology)
+  String get profileTitle => isArabic ? 'الملف الشخصي' : 'Profile';
   String get currentRank => isArabic ? 'الرتبة الحالية' : 'Current Rank';
   String get nextRank => isArabic ? 'الرتبة القادمة' : 'Next Rank';
   String get totalXp => isArabic ? 'مجموع النقاط XP' : 'Total XP';

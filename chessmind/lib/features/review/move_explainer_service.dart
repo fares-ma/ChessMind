@@ -71,6 +71,9 @@ class MoveExplainerService {
       Role? movedRole;
       Square? destSquare;
 
+      bool isCenterControl = false;
+      bool isDevelopment = false;
+
       if (move.move is NormalMove) {
         final nm = move.move as NormalMove;
         destSquare = nm.to;
@@ -79,6 +82,18 @@ class MoveExplainerService {
 
         movedRole = pieceBefore?.role;
         promotedRole = nm.promotion;
+
+        const centerSquares = {Square.d4, Square.e4, Square.d5, Square.e5};
+        if (centerSquares.contains(nm.to)) {
+          isCenterControl = true;
+        }
+        final backRank = move.moverSide == Side.white ? Rank.first : Rank.eighth;
+        if ((movedRole == Role.knight || movedRole == Role.bishop) &&
+            nm.from.rank == backRank &&
+            nm.to.rank != backRank &&
+            move.ply <= 24) {
+          isDevelopment = true;
+        }
 
         if (pieceBefore?.role == Role.king &&
             (nm.from.file - nm.to.file).abs() > 1) {
@@ -153,6 +168,8 @@ class MoveExplainerService {
         isCastle: isCastle,
         isKingsideCastle: isKingsideCastle,
         isEnPassant: isEnPassant,
+        isCenterControl: isCenterControl,
+        isDevelopment: isDevelopment,
         capturedRole: capturedRole,
         promotedRole: promotedRole,
         movedRole: movedRole,
@@ -431,9 +448,21 @@ class MoveExplainerService {
           ? 'أفضل نقلة! أخذ $capAr$epNoteAr (${move.san}) يحقق مكسباً واضحاً في الموقف.'
           : 'Best move! Capturing the $capEn$epNoteEn (${move.san}) secures a clean advantage.';
     }
+    if (f.isDevelopment && f.movedRole != null) {
+      final pAr = _pieceNameAr(f.movedRole!);
+      final pEn = _pieceNameEn(f.movedRole!);
+      return isArabic
+          ? 'ممتاز! إخراج $pAr مبكراً (${move.san}) ينشّط قطعك ويجهّزك للتبييت بسرعة.'
+          : 'Great choice! Developing your $pEn early (${move.san}) activates your army and prepares castling.';
+    }
+    if (f.isCenterControl) {
+      return isArabic
+          ? 'نقلة ذكية (${move.san}) تفرض سيطرتك على مربعات الوسط وتضيّق المساحة على الخصم.'
+          : 'Smart move (${move.san}) seizing the center and cramping your opponent\'s pieces.';
+    }
     return isArabic
-        ? 'أفضل نقلة في الموقف (${move.san})، تحافظ على أعلى دقة وتناسق للقطع.'
-        : 'Engine\'s top choice (${move.san}), maximizing piece activity and keeping optimal control.';
+        ? 'أفضل نقلة في هذا الموقف (${move.san}) — تحافظ على تناسق قطعك وتمنحك خطة واضحة.'
+        : 'Best move here (${move.san}) — keeps your pieces coordinated with a clear plan.';
   }
 
   static String _explainGood(
@@ -569,12 +598,12 @@ class MoveExplainerService {
     }
     if (bestSan != null) {
       return isArabic
-          ? 'خطأ فادح (${move.san}) يكلفك خسارة مادية أو موقفية كبيرة! الأفضل كان $bestSan.'
-          : 'Blunder (${move.san}) that loses decisive material or control! The best move was $bestSan.';
+          ? 'خطأ فادح (${move.san})! هذه النقلة تعطي الخصم فرصة حاسمة لكسب قطعة أو هجوم قوي. الحل الأفضل كان $bestSan.'
+          : 'Blunder (${move.san})! This hands your opponent a decisive tactical chance. $bestSan kept you safe.';
     }
     return isArabic
-        ? 'خطأ فادح (${move.san}) يقلب تقييم المباراة بشكل حاد لصالح الخصم.'
-        : 'Blunder (${move.san}) that drastically swings the evaluation in the opponent\'s favor.';
+        ? 'خطأ فادح (${move.san}) يقلب كفّة المباراة لصالح الخصم — راقب حماية قطعك وأمان ملكك قبل كل نقلة.'
+        : 'Blunder (${move.san}) that swings the game sharply — double-check hanging pieces and king safety.';
   }
 }
 
@@ -599,6 +628,8 @@ class _PositionFacts {
     this.isCastle = false,
     this.isKingsideCastle = false,
     this.isEnPassant = false,
+    this.isCenterControl = false,
+    this.isDevelopment = false,
     this.capturedRole,
     this.promotedRole,
     this.movedRole,
@@ -614,6 +645,8 @@ class _PositionFacts {
   final bool isCastle;
   final bool isKingsideCastle;
   final bool isEnPassant;
+  final bool isCenterControl;
+  final bool isDevelopment;
   final Role? capturedRole;
   final Role? promotedRole;
   final Role? movedRole;

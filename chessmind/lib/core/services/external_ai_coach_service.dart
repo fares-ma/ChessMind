@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 enum ExternalAiProvider {
   none,
@@ -377,20 +377,14 @@ class ExternalAiCoachService {
     Map<String, dynamic> payload,
     Map<String, String> extraHeaders,
   ) async {
-    final client = HttpClient()..connectionTimeout = _timeout;
-    try {
-      final req = await client.postUrl(uri).timeout(_timeout);
-      req.headers.contentType = ContentType.json;
-      for (final entry in extraHeaders.entries) {
-        req.headers.set(entry.key, entry.value);
-      }
-      req.write(jsonEncode(payload));
-      final resp = await req.close().timeout(_timeout);
-      final body = await utf8.decoder.bind(resp).join().timeout(_timeout);
-      return (status: resp.statusCode, body: body);
-    } finally {
-      client.close(force: true);
-    }
+    final headers = <String, String>{
+      'Content-Type': 'application/json; charset=utf-8',
+      ...extraHeaders,
+    };
+    final resp = await http
+        .post(uri, headers: headers, body: jsonEncode(payload))
+        .timeout(_timeout);
+    return (status: resp.statusCode, body: resp.body);
   }
 }
 

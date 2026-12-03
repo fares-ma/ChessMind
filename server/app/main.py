@@ -482,6 +482,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path=cfg.apk_download_path,
             filename=dl_name,
             media_type="application/vnd.android.package-archive",
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "Accept-Ranges": "bytes",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.post("/v1/ai/coach", response_model=AiCoachResponse)

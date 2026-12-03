@@ -1,8 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../../core/storage/app_storage.dart';
 
@@ -49,7 +50,7 @@ class OnlineImportedGame {
 }
 
 class OnlineImportService {
-  static const Duration _timeout = Duration(seconds: 15);
+  static const Duration _timeout = Duration(seconds: 30);
   static const String _userAgent = 'ChessMind/2.0';
 
   static List<OnlineImportedGame> parseLichessNdjson(String ndjson) {
@@ -192,6 +193,7 @@ class OnlineImportService {
   Future<List<OnlineImportedGame>> fetchLichessGames(
     String username, {
     int maxGames = 20,
+    String? oauthToken,
   }) async {
     final trimmed = username.trim();
     if (trimmed.isEmpty) {
@@ -208,10 +210,12 @@ class OnlineImportService {
       },
     );
 
-    final body = await _getText(
-      uri,
-      headers: const {'Accept': 'application/x-ndjson'},
-    );
+    final headers = <String, String>{'Accept': 'application/x-ndjson'};
+    if (oauthToken != null && oauthToken.trim().isNotEmpty) {
+      headers['Authorization'] = 'Bearer ${oauthToken.trim()}';
+    }
+
+    final body = await _getText(uri, headers: headers);
     return parseLichessNdjson(body);
   }
 
@@ -256,23 +260,20 @@ class OnlineImportService {
     Uri uri, {
     Map<String, String> headers = const {},
   }) async {
-    final client = HttpClient()..connectionTimeout = _timeout;
-    try {
-      final req = await client.getUrl(uri).timeout(_timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      for (final entry in headers.entries) {
-        req.headers.set(entry.key, entry.value);
-      }
-      final res = await req.close().timeout(_timeout);
-      final body = await res.transform(utf8.decoder).join().timeout(_timeout);
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw HttpException('HTTP ${res.statusCode}', uri: uri);
-      }
-      return body;
-    } finally {
-      client.close(force: true);
+    // On Flutter Web, sending a custom User-Agent header triggers CORS preflight
+    // failures on api.chess.com; browsers attach their own User-Agent safely.
+    final merged = <String, String>{
+      if (!kIsWeb) 'User-Agent': _userAgent,
+      if (!kIsWeb) 'Accept': 'application/json',
+      ...headers,
+    };
+    final res = await http
+        .get(uri, headers: merged.isEmpty ? null : merged)
+        .timeout(_timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('HTTP ${res.statusCode} for $uri');
     }
+    return res.body;
   }
 
   static String _extractLichessPlayerName(

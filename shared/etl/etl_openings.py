@@ -1437,7 +1437,7 @@ def main() -> int:
     parser.add_argument(
         "--maui-cc0",
         type=Path,
-        default=root / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "opening_stats_cc0.tsv.gz",
+        default=root / "shared" / "content" / "opening_stats_cc0.tsv.gz",
     )
     parser.add_argument("--pgn-url", type=str, default=DEFAULT_LICHESS_PGN_URL)
     parser.add_argument("--pgn-file", type=Path, default=None)

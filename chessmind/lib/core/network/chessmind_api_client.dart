@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+
+import '../platform/platform_compat.dart';
 
 class ChessMindApiError {
   const ChessMindApiError({
@@ -1444,27 +1446,32 @@ class ChessMindApiClient {
 
     while (true) {
       attempt++;
-      final client = HttpClient()..connectionTimeout = timeout;
       try {
-        final HttpClientRequest req;
-        if (method == 'POST') {
-          req = await client.postUrl(uri).timeout(timeout);
-        } else {
-          req = await client.getUrl(uri).timeout(timeout);
-        }
-        req.headers.set(HttpHeaders.userAgentHeader, 'ChessMind-Flutter/7.1');
-        req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+        final headers = <String, String>{
+          'User-Agent': 'ChessMind-Flutter/7.1',
+          'Accept': 'application/json',
+        };
         if (requireAuth && _apiKey.isNotEmpty) {
-          req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey');
-          req.headers.set(authHeaderName, _apiKey);
+          headers['Authorization'] = 'Bearer $_apiKey';
+          headers[authHeaderName] = _apiKey;
         }
         if (body != null) {
-          req.headers.contentType = ContentType.json;
-          req.write(jsonEncode(body));
+          headers['Content-Type'] = 'application/json; charset=utf-8';
         }
 
-        final resp = await req.close().timeout(timeout);
-        final text = await utf8.decoder.bind(resp).join().timeout(timeout);
+        final http.Response resp;
+        if (method == 'POST') {
+          resp = await http
+              .post(
+                uri,
+                headers: headers,
+                body: body != null ? jsonEncode(body) : null,
+              )
+              .timeout(timeout);
+        } else {
+          resp = await http.get(uri, headers: headers).timeout(timeout);
+        }
+        final text = resp.body;
         final status = resp.statusCode;
 
         if (status >= 200 && status < 300) {
@@ -1495,7 +1502,7 @@ class ChessMindApiClient {
             isNetworkError: true,
           ),
         );
-      } on SocketException catch (e) {
+      } on http.ClientException catch (e) {
         _tripOfflineCircuit();
         if (attempt <= maxRetries) {
           await Future<void>.delayed(const Duration(milliseconds: 350));
@@ -1519,8 +1526,6 @@ class ChessMindApiClient {
             isNetworkError: true,
           ),
         );
-      } finally {
-        client.close(force: true);
       }
     }
   }
@@ -1574,11 +1579,7 @@ class ChessMindApiClient {
 
   static String _currentPlatformName() {
     if (kIsWeb) return 'linux';
-    if (Platform.isAndroid) return 'android';
-    if (Platform.isIOS) return 'ios';
-    if (Platform.isWindows) return 'windows';
-    if (Platform.isMacOS) return 'macos';
-    return 'linux';
+    return currentPlatformName;
   }
 }
 

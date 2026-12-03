@@ -53,12 +53,11 @@ try {
         "chessmind/assets/data/eco_openings.tsv.gz",
         "chessmind/assets/data/opening_stats_cc0.tsv.gz",
         "chessmind/assets/data/opening_shards",
-        "ChessMindMaui/src/ChessMind.Core/Resources/puzzles_cc0.tsv.gz",
-        "ChessMindMaui/src/ChessMind.Core/Resources/opening_stats_cc0.tsv.gz",
+        "shared/content/puzzles_cc0.tsv.gz",
+        "shared/content/opening_stats_cc0.tsv.gz",
+        "shared/content/eco_openings.tsv.gz",
         "chessmind/lib/data/endgames_data.dart",
-        "ChessMindMaui/src/ChessMind.Core/Data/EndgamesData.cs",
-        "chessmind/lib/data/sample_games_data.dart",
-        "ChessMindMaui/src/ChessMind.Core/Data/SampleGamesData.cs"
+        "chessmind/lib/data/sample_games_data.dart"
     )
     & tar.exe @TarArgs
     if ($LASTEXITCODE -ne 0) {

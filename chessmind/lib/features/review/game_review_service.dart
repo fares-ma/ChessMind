@@ -404,6 +404,11 @@ class ReviewController extends Notifier<ReviewState> {
     _analysisToken++;
     state = state.copyWith(isAnalyzing: false);
   }
+
+  void clearReport() {
+    _analysisToken++;
+    state = const ReviewState(pgnInput: '');
+  }
 }
 
 final reviewControllerProvider =

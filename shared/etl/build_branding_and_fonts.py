@@ -149,30 +149,6 @@ def main() -> None:
     (BRANDING / "maui_atelier_crest.svg").write_text(MAUI_CREST_SVG, encoding="utf-8")
     (BRANDING / "maui_appiconfg.svg").write_text(MAUI_FG_SVG, encoding="utf-8")
 
-    # Update MAUI brand icons + missing ic_bolt.svg + remove unused dotnet_bot.png
-    maui_img_dir = ROOT / "ChessMindMaui" / "src" / "ChessMind.Maui" / "Resources" / "Images"
-    maui_icon_dir = ROOT / "ChessMindMaui" / "src" / "ChessMind.Maui" / "Resources" / "AppIcon"
-    (maui_img_dir / "ic_brand_mark.svg").write_text(MAUI_CREST_SVG, encoding="utf-8")
-    (maui_img_dir / "ic_bolt.svg").write_text(IC_BOLT_SVG, encoding="utf-8")
-    (maui_icon_dir / "appiconfg.svg").write_text(MAUI_FG_SVG, encoding="utf-8")
-    dotnet_bot = maui_img_dir / "dotnet_bot.png"
-    if dotnet_bot.exists():
-        dotnet_bot.unlink()
-
-    # Update Flutter Android mipmap launcher icons so tablet home screen shows crisp Telemetry Knight emblem!
-    res_dir = ROOT / "chessmind" / "android" / "app" / "src" / "main" / "res"
-    mipmaps = {
-        "mipmap-mdpi": 48,
-        "mipmap-hdpi": 72,
-        "mipmap-xhdpi": 96,
-        "mipmap-xxhdpi": 144,
-        "mipmap-xxxhdpi": 192,
-    }
-    for folder, px in mipmaps.items():
-        target = res_dir / folder / "ic_launcher.png"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        draw_flutter_launcher_png(px).save(target, format="PNG")
-
     # Generate 8 crisp Lotus-style Move Classification SVG Badges
     for name, (bg, fg, sym) in BADGE_SPECS.items():
         fsize = "17" if len(sym) == 1 else "14"
@@ -183,10 +159,10 @@ def main() -> None:
 """
         (BADGES / f"badge_{name}.svg").write_text(svg, encoding="utf-8")
 
-    # Copy Cairo multi-weight fonts from MAUI into shared/fonts so Flutter gets genuine Arabic + Latin weights!
-    maui_fonts = ROOT / "ChessMindMaui" / "src" / "ChessMind.Maui" / "Resources" / "Fonts"
-    for fname in ("Cairo-Regular.ttf", "Cairo-SemiBold.ttf", "Cairo-Bold.ttf", "OpenSans-Regular.ttf", "OpenSans-Semibold.ttf"):
-        src = maui_fonts / fname
+    # Copy Cairo multi-weight fonts from chessmind/assets/fonts into shared/fonts if present
+    fl_fonts = ROOT / "chessmind" / "assets" / "fonts"
+    for fname in ("Cairo-Regular.ttf", "Cairo-SemiBold.ttf", "Cairo-Bold.ttf"):
+        src = fl_fonts / fname
         if src.exists():
             shutil.copy2(src, FONTS / fname)
 

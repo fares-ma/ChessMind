@@ -1,6 +1,5 @@
 import 'dart:convert';
-import 'dart:io' show gzip;
-import 'dart:isolate';
+import '../core/platform/platform_compat.dart';
 import 'dart:typed_data';
 
 import 'package:dartchess/dartchess.dart';
@@ -360,7 +359,7 @@ class EcoDatabase {
       if (kIsWeb) {
         return _decodeAndBuild(bytes, arabicOpeningsGz: arabicGzBytes);
       }
-      return await Isolate.run(
+      return await runCompute(
         () => _decodeAndBuild(bytes, arabicOpeningsGz: arabicGzBytes),
       );
     } catch (_) {
@@ -512,7 +511,7 @@ Map<String, String> _decodeArabicOpeningsMap(Uint8List? gzBytes) {
   if (gzBytes == null) return const {};
   try {
     final decoded =
-        jsonDecode(utf8.decode(gzip.decode(gzBytes))) as Map<String, dynamic>;
+        jsonDecode(utf8.decode(gzipDecodeBytes(gzBytes))) as Map<String, dynamic>;
     final tr = decoded['translations'];
     if (tr is! Map<String, dynamic>) return const {};
     final out = <String, String>{};
@@ -550,7 +549,7 @@ String _resolveArabicOpeningName(
 }
 
 EcoDatabase _decodeAndBuild(Uint8List gzBytes, {Uint8List? arabicOpeningsGz}) {
-  final rawBytes = gzip.decode(gzBytes);
+  final rawBytes = gzipDecodeBytes(gzBytes);
   final tsv = utf8.decode(rawBytes);
   final arabicDict = _decodeArabicOpeningsMap(arabicOpeningsGz);
 

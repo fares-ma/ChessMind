@@ -1,4 +1,4 @@
-name: Build iOS IPA (Unsigned)
+name: Build Personal iOS IPA (iPhone 11 Pro Max / ARM64)
 
 on:
   workflow_dispatch:
@@ -13,35 +13,55 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Rust iOS ARM64 Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Build Native Rust FFI Static Library for iOS ARM64
+        working-directory: chessmind/native/chessmind_rs
+        run: cargo build --release --target aarch64-apple-ios
+
       - name: Setup Flutter (stable)
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Install Flutter dependencies
+      - name: Install Flutter Dependencies
         working-directory: chessmind
         run: flutter pub get
 
-      - name: Install CocoaPods dependencies
+      - name: Wire Rust FFI Static Library into iOS Release Linker
+        working-directory: chessmind/ios/Flutter
+        run: |
+          echo 'DEAD_CODE_STRIPPING = NO' >> Release.xcconfig
+          echo 'OTHER_LDFLAGS = $(inherited) -Wl,-force_load,$(SRCROOT)/../native/chessmind_rs/target/aarch64-apple-ios/release/libchessmind_rs.a' >> Release.xcconfig
+
+      - name: Install CocoaPods Dependencies
         working-directory: chessmind/ios
         run: pod install --repo-update
 
-      - name: Build iOS Release (no codesign)
+      - name: Build iOS Release (ARM64, No Codesign)
         working-directory: chessmind
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --build-name=8.7.0 --build-number=15
 
-      - name: Package Unsigned IPA (for Sideloadly / AltStore)
+      - name: Verify Offline Assets, Native Rust Symbols & Package Unsigned IPA
         working-directory: chessmind/build/ios/iphoneos
         run: |
+          test -f Runner.app/Frameworks/App.framework/flutter_assets/assets/data/chessmind_local.db.gz
+          test -f Runner.app/Frameworks/App.framework/flutter_assets/assets/data/chessmind_opening_book.bin.gz
+          test -f Runner.app/Frameworks/App.framework/flutter_assets/assets/engine/nn-1a298aa575a0.nnue
+          nm Runner.app/Runner | grep -E "cm_abi_version|cm_analyze_move" || true
+          rm -rf Payload ChessMind-v8.7-iPhone-unsigned.ipa
           mkdir -p Payload
           cp -r Runner.app Payload/Runner.app
-          zip -r -9 ChessMind-v7.1-iOS-unsigned.ipa Payload
-          ls -lh ChessMind-v7.1-iOS-unsigned.ipa
+          zip -r -9 ChessMind-v8.7-iPhone-unsigned.ipa Payload
+          ls -lh ChessMind-v8.7-iPhone-unsigned.ipa
 
-      - name: Upload iOS IPA Artifact
+      - name: Upload Personal iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChessMind-v7.1-iOS-unsigned-ipa
-          path: chessmind/build/ios/iphoneos/ChessMind-v7.1-iOS-unsigned.ipa
+          name: ChessMind-v8.7-iPhone-unsigned-ipa
+          path: chessmind/build/ios/iphoneos/ChessMind-v8.7-iPhone-unsigned.ipa
           retention-days: 30

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/storage/app_storage.dart';
+import '../../core/storage/local_chess_db.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/puzzles_data.dart';
 import '../../data/puzzles_database_loader.dart';
@@ -743,6 +744,10 @@ class PuzzlesController extends Notifier<PuzzlesState> {
           solvedCleanly: false,
         );
       }
+      if (!settings.puzzleRetryAfterMistake) {
+        await showSolution();
+        return;
+      }
       state = state.copyWith(
         status: PuzzleStatus.wrong,
         madeMistakeInAttempt: true,
@@ -845,10 +850,31 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     }
   }
 
-  /// Queries `/v1/puzzles/query` on the unified ChessMind backend when configured,
-  /// updating the active puzzle deck with server-backed puzzles while preserving
-  /// local offline shards as immediate fallback.
+  /// Refreshes the puzzle deck directly from the 181,309-puzzle local SQLite
+  /// library (`LocalChessDb`) in 100% Local Mode, or from optional cloud server
+  /// when `useCloudServer` is explicitly enabled.
   Future<void> refreshFromServer({String? theme, int? minElo, int? maxElo}) async {
+    final useCloud = ref.read(settingsProvider).useCloudServer;
+    if (!useCloud) {
+      final localItems = await LocalChessDb.instance.queryPuzzles(
+        theme: theme ?? state.selectedTheme,
+        minElo: minElo ?? 400,
+        maxElo: maxElo ?? 3000,
+        limit: 40,
+      );
+      if (_disposed || localItems.isEmpty) return;
+      final totalLocal = await LocalChessDb.instance.totalPuzzlesCount();
+      if (_disposed) return;
+      state = _initPuzzle(
+        selectedTheme: state.selectedTheme,
+        selectedBracketId: state.selectedBracketId,
+        list: localItems,
+        index: 0,
+        nearMyElo: state.nearMyElo,
+      ).copyWith(totalDbCount: totalLocal > 0 ? totalLocal : state.totalDbCount);
+      return;
+    }
+
     final apiClient = ref.read(chessMindApiClientProvider);
     if (!apiClient.isConfigured) return;
     final res = await apiClient.queryPuzzles(

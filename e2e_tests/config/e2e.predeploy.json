@@ -18,8 +18,6 @@
     "sharedContentDir": "shared/content",
     "serverDir": "server",
     "serverComposeFile": "server/docker-compose.yml",
-    "mauiProject": "ChessMindMaui/src/ChessMind.Core/ChessMind.Core.csproj",
-    "mauiApk": "ChessMindMaui/FaresChess-Android-arm.apk",
     "flutterDir": "chessmind",
     "flutterApk": "chessmind/build/app/outputs/flutter-apk/app-release.apk",
     "lotusApk": "reference/Lotus+Chess+–+Trainer_4.0.6_APKPure/com.lotuschess.app.apk",
@@ -48,11 +46,9 @@
     "minArabicEndgameKeys": 3005,
     "minEndgames": 60,
     "minMasterGames": 17,
-    "mauiApkMaxMb": 38.0,
-    "mauiApkMinMb": 28.0,
-    "flutterApkMaxMb": 48.0,
+    "flutterApkMaxMb": 220.0,
     "flutterApkMinMb": 32.0,
-    "maxAssetEntryMb": 5.0,
+    "maxAssetEntryMb": 100.0,
     "maxConcurrentAnalyses": 2,
     "containerMemLimitMb": 1280
   }

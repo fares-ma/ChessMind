@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-/// Bespoke geometric Grandmaster Knight brand emblem (replaces raw `'♞'` text).
+/// Minimalist Swiss/Apple Staunton Knight brand emblem.
+/// Automatically adapts contrast cleanly between Light and Dark themes.
 class ChessMindBrandLogo extends StatelessWidget {
   const ChessMindBrandLogo({super.key, this.size = 36});
 
@@ -9,10 +10,14 @@ class ChessMindBrandLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final asset = isDark
+        ? 'assets/branding/chessmind_mark_light.svg'
+        : 'assets/branding/chessmind_mark.svg';
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.24),
       child: SvgPicture.asset(
-        'assets/branding/flutter_telemetry_emblem.svg',
+        asset,
         width: size,
         height: size,
         fit: BoxFit.contain,

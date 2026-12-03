@@ -9,6 +9,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
+import '../../core/widgets/lotus_components.dart';
 import '../../data/opening_stats_loader.dart';
 import '../../data/openings_data.dart';
 import 'lichess_explorer_service.dart';
@@ -27,6 +28,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
   String _catalogQuery = '';
   Side? _catalogSideFilter;
   Side? _repertoireSideFilter;
+  bool _crushingOnlyFilter = false;
   ExplorerSource _explorerSource = ExplorerSource.offline;
   OpeningRatingBand _ratingBand = OpeningRatingBand.all;
   String? _deepStatsKey;
@@ -36,13 +38,13 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
   OpeningPositionStats? _liveStats;
   bool _loadingLiveStats = false;
   int _liveFetchToken = 0;
+  bool _showAdvancedStats = true;
 
   void _ensureDeepOfflineStats(
     OpeningsState oState,
     OpeningStatsDatabase statsDb,
   ) {
     final moves = oState.explorerMovesUci;
-    if (moves.length < 2) return;
     final key = moves.join(' ');
     if (_deepStatsKey == key) return;
     final token = ++_deepFetchToken;
@@ -191,7 +193,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         (_deepStatsKey == movesKey && _deepStats != null)
             ? _deepStats
             : syncOffline;
-    if (oState.explorerMovesUci.length >= 2 && _deepStatsKey != movesKey) {
+    if (_deepStatsKey != movesKey) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _ensureDeepOfflineStats(oState, statsDb);
       });
@@ -208,18 +210,62 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     final showTokenPrompt =
         _explorerSource != ExplorerSource.offline && !hasToken;
 
-    Widget buildHumanStats() => _HumanOpeningStatsSection(
-      s: s,
-      isAr: isAr,
-      stats: activeStats,
-      source: _explorerSource,
-      ratingBand: _ratingBand,
-      isLiveActive: isLiveActive,
-      isLoading: _loadingLiveStats,
-      showTokenPrompt: showTokenPrompt,
-      onSelectSource: (src) => _selectExplorerSource(src, oState, settings),
-      onSelectBand: (band) => setState(() => _ratingBand = band),
-      onPlayMove: ctrl.playExplorerMove,
+    Widget buildHumanStats() => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LotusElevatedCard(
+          onTap: () =>
+              setState(() => _showAdvancedStats = !_showAdvancedStats),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          radius: 14,
+          child: Row(
+            children: [
+              Icon(
+                Icons.bar_chart_rounded,
+                size: 18,
+                color: _showAdvancedStats
+                    ? AppColors.emerald
+                    : Theme.of(context).hintColor,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isAr
+                      ? 'إحصائيات الافتتاحيات المتقدمة (نسب الفوز)'
+                      : 'Advanced Opening Win-Rate Stats',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Icon(
+                _showAdvancedStats
+                    ? Icons.keyboard_arrow_up_rounded
+                    : Icons.keyboard_arrow_down_rounded,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+        if (_showAdvancedStats) ...[
+          const SizedBox(height: 8),
+          _HumanOpeningStatsSection(
+            s: s,
+            isAr: isAr,
+            stats: activeStats,
+            source: _explorerSource,
+            ratingBand: _ratingBand,
+            isLiveActive: isLiveActive,
+            isLoading: _loadingLiveStats,
+            showTokenPrompt: showTokenPrompt,
+            onSelectSource: (src) =>
+                _selectExplorerSource(src, oState, settings),
+            onSelectBand: (band) => setState(() => _ratingBand = band),
+            onPlayMove: ctrl.playExplorerMove,
+          ),
+        ],
+      ],
     );
 
     return LayoutBuilder(
@@ -814,27 +860,155 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
             ),
             const SizedBox(height: 12),
 
-            // Side filter chips
+            // Lotus Opening Ranks Progression Card (رتب الافتتاحيات)
+            Builder(
+              builder: (context) {
+                var masteredWhite = 0;
+                var masteredBlack = 0;
+                for (final line in allRep) {
+                  final pct = oState.sm2Cards[line.id]?.masteryPct ?? 0.0;
+                  if (pct >= 60.0) {
+                    if (line.side == Side.white) {
+                      masteredWhite++;
+                    } else {
+                      masteredBlack++;
+                    }
+                  }
+                }
+                final rankTier = math.min(
+                  masteredWhite,
+                  masteredBlack ~/ 2,
+                );
+                const ranksEn = [
+                  'Starter',
+                  'Beginner',
+                  'Novice',
+                  'Apprentice',
+                  'Adept',
+                  'Graduate',
+                  'Expert',
+                  'Master',
+                  'Grandmaster',
+                  'Legend',
+                ];
+                const ranksAr = [
+                  'مبتدئ',
+                  'هاوٍ',
+                  'متدرّب',
+                  'واعد',
+                  'ماهر',
+                  'متفوّق',
+                  'خبير',
+                  'أستاذ',
+                  'أستاذ كبير',
+                  'أسطورة',
+                ];
+                final idx = rankTier.clamp(0, ranksEn.length - 1);
+                final curRank = isAr ? ranksAr[idx] : ranksEn[idx];
+                final nextRank = idx + 1 < ranksEn.length
+                    ? (isAr ? ranksAr[idx + 1] : ranksEn[idx + 1])
+                    : null;
+
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: LotusElevatedCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    radius: 16,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: AppColors.amber.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: const Icon(
+                            Icons.workspace_premium_rounded,
+                            color: AppColors.amber,
+                            size: 21,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${isAr ? 'رتب الافتتاحيات' : 'Opening Ranks'}: $curRank',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                nextRank != null
+                                    ? (isAr
+                                        ? 'الرتبة القادمة: $nextRank (متقَن: $masteredWhite أبيض • $masteredBlack أسود)'
+                                        : 'Next rank: $nextRank (mastered: $masteredWhite White • $masteredBlack Black)')
+                                    : (isAr
+                                        ? 'وصلت إلى أعلى رتبة في الافتتاحيات!'
+                                        : 'Maximum Opening Rank achieved!'),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Theme.of(context).hintColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+
+            // Side + Crushing Lines filter chips (official Lotus: الكل | الأبيض | الأسود | حاسمة)
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: [
                 ChoiceChip(
                   label: Text('${s.allThemes} (${allRep.length})'),
-                  selected: _repertoireSideFilter == null,
-                  onSelected: (_) =>
-                      setState(() => _repertoireSideFilter = null),
+                  selected: _repertoireSideFilter == null && !_crushingOnlyFilter,
+                  onSelected: (_) => setState(() {
+                    _repertoireSideFilter = null;
+                    _crushingOnlyFilter = false;
+                  }),
                 ),
                 ChoiceChip(
                   label: Text('${s.white} ($whiteCount)'),
-                  selected: _repertoireSideFilter == Side.white,
-                  onSelected: (_) =>
-                      setState(() => _repertoireSideFilter = Side.white),
+                  selected: _repertoireSideFilter == Side.white && !_crushingOnlyFilter,
+                  onSelected: (_) => setState(() {
+                    _repertoireSideFilter = Side.white;
+                    _crushingOnlyFilter = false;
+                  }),
                 ),
                 ChoiceChip(
                   label: Text('${s.black} ($blackCount)'),
-                  selected: _repertoireSideFilter == Side.black,
-                  onSelected: (_) =>
-                      setState(() => _repertoireSideFilter = Side.black),
+                  selected: _repertoireSideFilter == Side.black && !_crushingOnlyFilter,
+                  onSelected: (_) => setState(() {
+                    _repertoireSideFilter = Side.black;
+                    _crushingOnlyFilter = false;
+                  }),
+                ),
+                ChoiceChip(
+                  avatar: const Icon(
+                    Icons.local_fire_department_rounded,
+                    size: 16,
+                    color: AppColors.orange,
+                  ),
+                  label: Text(isAr ? 'حاسمة' : 'Crushing'),
+                  selected: _crushingOnlyFilter,
+                  onSelected: (_) => setState(() {
+                    _crushingOnlyFilter = !_crushingOnlyFilter;
+                    if (_crushingOnlyFilter) _repertoireSideFilter = null;
+                  }),
                 ),
               ],
             ),
@@ -870,7 +1044,14 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
-                children: filtered.map((line) {
+                children: (_crushingOnlyFilter
+                        ? filtered.where(
+                            (l) =>
+                                l.keyTrap(isAr).trim().isNotEmpty ||
+                                l.movesUci.length <= 10,
+                          )
+                        : filtered)
+                    .map((line) {
                   final card = oState.sm2Cards[line.id];
                   final mastery = card?.masteryPct ?? 0.0;
                   final isDue = card == null || card.isDue(DateTime.now());
@@ -948,6 +1129,20 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                                         color: Theme.of(context).hintColor,
                                       ),
                                     ),
+                                    if (line.idea(isAr).trim().isNotEmpty) ...[
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '${isAr ? 'الخطة' : 'The plan'}: ${line.idea(isAr)}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.emerald
+                                              .withValues(alpha: 0.9),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),

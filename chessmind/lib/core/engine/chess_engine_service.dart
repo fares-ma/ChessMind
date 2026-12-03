@@ -1,16 +1,17 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:multistockfish/multistockfish.dart';
 
 import '../native/chessmind_rust_bridge.dart';
 import '../network/chessmind_api_client.dart';
+import '../platform/platform_compat.dart';
+import '../storage/app_storage.dart';
+import 'nnue_asset_loader.dart';
+import 'stockfish_bridge.dart';
 
 class EngineEvaluation {
   const EngineEvaluation({
@@ -343,9 +344,11 @@ class LocalDartEngineService implements ChessEngineService {
       return cached;
     }
     final cappedDepth = depth.clamp(1, 4);
-    final result = await Isolate.run(
-      () => _searchBest(fen, cappedDepth, randomFactor: 0),
-    );
+    final result = kIsWeb
+        ? _searchBest(fen, cappedDepth, randomFactor: 0)
+        : await runCompute(
+            () => _searchBest(fen, cappedDepth, randomFactor: 0),
+          );
     _putLru(_evalCache, key, result, maxEntries: _maxCacheEntries);
     return result;
   }
@@ -365,9 +368,11 @@ class LocalDartEngineService implements ChessEngineService {
       return cached;
     }
     final cappedDepth = depth.clamp(1, 4);
-    final result = await Isolate.run(
-      () => _searchMultiPv(fen, cappedDepth, clampedMultiPv),
-    );
+    final result = kIsWeb
+        ? _searchMultiPv(fen, cappedDepth, clampedMultiPv)
+        : await runCompute(
+            () => _searchMultiPv(fen, cappedDepth, clampedMultiPv),
+          );
     _putLru(_multiPvCache, key, result, maxEntries: _maxCacheEntries);
     return result;
   }
@@ -662,6 +667,7 @@ class StockfishEngineService implements ChessEngineService {
       LinkedHashMap<String, List<EnginePvLine>>();
   Future<void>? _initFuture;
   bool _useFallback = false;
+  bool _isFullBigNnue = false;
   Future<void> _serialQueue = Future.value();
 
   int? _lastSkillLevel;
@@ -675,9 +681,17 @@ class StockfishEngineService implements ChessEngineService {
   @visibleForTesting
   int get multiPvCacheSize => _multiPvCache.length;
 
+  /// True when Stockfish 19 is actively running with the full Big NNUE network
+  /// (`nn-1a298aa575a0.nnue`, ~3600+ Elo) rather than the Light fallback.
+  bool get isFullBigNnue => _isFullBigNnue && isNativeStockfish;
+
   @override
-  String get engineDisplayName =>
-      _useFallback ? _fallback.engineDisplayName : 'Stockfish 19 NNUE';
+  String get engineDisplayName {
+    if (_useFallback) return _fallback.engineDisplayName;
+    return _isFullBigNnue
+        ? 'Stockfish 19 Full NNUE'
+        : 'Stockfish 19 NNUE (Light)';
+  }
 
   @override
   bool get isNativeStockfish => !_useFallback && _stockfish != null;
@@ -692,6 +706,7 @@ class StockfishEngineService implements ChessEngineService {
 
   Future<void> _markNativeFailedAndDispose() async {
     _useFallback = true;
+    _isFullBigNnue = false;
     _lastSkillLevel = null;
     _lastLimitStrength = null;
     _lastElo = null;
@@ -706,25 +721,79 @@ class StockfishEngineService implements ChessEngineService {
   }
 
   Future<void> _doInitialize() async {
-    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
+    if (kIsWeb || (!isAndroidPlatform && !isIosPlatform)) {
       _useFallback = true;
       return;
     }
     try {
-      // Low-spec tablet power governor: strictly 1 CPU thread and 16 MB Hash
-      // so offline Stockfish Light never starves the 60fps UI thread or heats the tablet.
-      _stockfish = await Stockfish.create(flavor: StockfishFlavor.light);
-      _stockfish!.stdin = 'setoption name Threads value 1';
-      _stockfish!.stdin = 'setoption name Hash value 16';
-      _stockfish!.stdin = 'ucinewgame';
-      final ready = await _sendAndWait(
-        'isready',
-        'readyok',
-        timeout: const Duration(seconds: 4),
+      // Adaptive multi-core governor: uses 2 threads + 32 MB Hash on modern
+      // 6+ core phones/tablets (leaving 4+ cores free for locked 60fps UI),
+      // and stays on 1 thread + 24 MB Hash on smaller 2-4 core tablets.
+      final sfThreads = processorCount >= 6 ? 2 : 1;
+      final sfHashMb = processorCount >= 6 ? 32 : 24;
+
+      // 1) Primary: Stockfish 19 Full Big NNUE (`nn-1a298aa575a0.nnue`, ~3600+ Elo)
+      //    matching/exceeding Lotus Chess's embedded neural engine.
+      Stockfish? sf;
+      var bigLoaded = false;
+      final nnuePath = await NnueAssetLoader.ensureBigNnuePath(
+        fileName: Stockfish.latestNNUE,
       );
-      if (!ready) {
-        await _markNativeFailedAndDispose();
+      if (nnuePath != null) {
+        try {
+          final bigSf = await Stockfish.create(
+            flavor: StockfishFlavor.latestNoNNUE,
+            nnuePath: nnuePath,
+          );
+          bigSf.stdin = 'setoption name Threads value $sfThreads';
+          bigSf.stdin = 'setoption name Hash value $sfHashMb';
+          bigSf.stdin = 'ucinewgame';
+          final ready = await _sendAndWait(
+            'isready',
+            'readyok',
+            timeout: const Duration(seconds: 6),
+            target: bigSf,
+          );
+          if (ready) {
+            sf = bigSf;
+            bigLoaded = true;
+          } else {
+            try {
+              await bigSf.dispose();
+            } catch (_) {}
+          }
+        } catch (e) {
+          debugPrint(
+            'StockfishEngineService: Big NNUE failed ($e), falling back to Light NNUE',
+          );
+        }
       }
+
+      // 2) Seamless fallback: Stockfish 19 Light NNUE (~3150 Elo) for low-RAM devices.
+      if (sf == null) {
+        final lightSf = await Stockfish.create(flavor: StockfishFlavor.light);
+        lightSf.stdin = 'setoption name Threads value $sfThreads';
+        lightSf.stdin = 'setoption name Hash value $sfHashMb';
+        lightSf.stdin = 'ucinewgame';
+        final ready = await _sendAndWait(
+          'isready',
+          'readyok',
+          timeout: const Duration(seconds: 4),
+          target: lightSf,
+        );
+        if (!ready) {
+          try {
+            await lightSf.dispose();
+          } catch (_) {}
+          await _markNativeFailedAndDispose();
+          return;
+        }
+        sf = lightSf;
+        bigLoaded = false;
+      }
+
+      _stockfish = sf;
+      _isFullBigNnue = bigLoaded;
     } catch (_) {
       await _markNativeFailedAndDispose();
     }
@@ -831,7 +900,7 @@ class StockfishEngineService implements ChessEngineService {
   @override
   Future<EngineEvaluation> evaluate(
     String fen, {
-    int depth = 11,
+    int depth = 13,
     int? moveTimeMs,
   }) async {
     final key = '$fen|d$depth|t${moveTimeMs ?? 0}';
@@ -887,7 +956,7 @@ class StockfishEngineService implements ChessEngineService {
   Future<List<EnginePvLine>> evaluateMultiPv(
     String fen, {
     int multiPv = 3,
-    int depth = 10,
+    int depth = 12,
     int? moveTimeMs,
   }) async {
     final clampedMultiPv = multiPv.clamp(1, 5);
@@ -1349,19 +1418,33 @@ class StockfishEngineService implements ChessEngineService {
   }
 }
 
-/// Hybrid Offline-First engine: prefers remote Stockfish 17 server (`/v1/engine/*`)
-/// when configured & reachable, and falls back immediately to local
-/// `StockfishEngineService` (`libmultistockfish_light.so` / `LocalDartEngineService`).
+/// 100% Local-First Autonomous Engine: executes natively on-device via
+/// `StockfishEngineService` (`libmultistockfish_light.so` + Rust O(1) Zobrist cache)
+/// with zero server dependency by default, while supporting optional remote offload
+/// only when `useCloudServer` is explicitly enabled in Advanced Settings.
 class HybridChessEngineService implements ChessEngineService {
-  HybridChessEngineService(this._local, this._apiClient);
+  HybridChessEngineService(
+    this._local,
+    this._apiClient, {
+    bool Function()? isCloudServerEnabled,
+  }) : _isCloudServerEnabled = isCloudServerEnabled ?? (() => false);
 
   final StockfishEngineService _local;
   final ChessMindApiClient _apiClient;
+  final bool Function() _isCloudServerEnabled;
+
+  bool get _canUseRemote =>
+      _isCloudServerEnabled() &&
+      _apiClient.isConfigured &&
+      !_apiClient.isInOfflineCooldown;
 
   @override
-  String get engineDisplayName => _apiClient.isConfigured && _apiClient.lastServerReachable
-      ? 'Stockfish 17 Cloud'
-      : _local.engineDisplayName;
+  String get engineDisplayName =>
+      _isCloudServerEnabled() &&
+              _apiClient.isConfigured &&
+              _apiClient.lastServerReachable
+          ? 'Stockfish 17 Cloud'
+          : _local.engineDisplayName;
 
   @override
   bool get isNativeStockfish => _local.isNativeStockfish;
@@ -1375,7 +1458,7 @@ class HybridChessEngineService implements ChessEngineService {
   @override
   Future<EngineEvaluation> evaluate(
     String fen, {
-    int depth = 11,
+    int depth = 13,
     int? moveTimeMs,
   }) async {
     // 1) Native Rust O(1) persistent position cache (<0.02ms, zero Dart GC!)
@@ -1389,8 +1472,8 @@ class HybridChessEngineService implements ChessEngineService {
         depth: rustHit.depth,
       );
     }
-    // 2) Cloud-First Stockfish 17 on chess.digitbox.tech (0% tablet CPU, 0ms skip if offline!)
-    if (_apiClient.isConfigured && !_apiClient.isInOfflineCooldown) {
+    // 2) Optional remote server only when explicitly enabled by user
+    if (_canUseRemote) {
       final res = await _apiClient.analyzePosition(
         fen,
         depth: depth.clamp(1, 18),
@@ -1416,11 +1499,11 @@ class HybridChessEngineService implements ChessEngineService {
         );
       }
     }
-    // 3) Offline throttled 1-thread Stockfish Light fallback + cache write
+    // 3) Full-speed local native Stockfish NNUE + Rust cache write
     final localRes = await _local.evaluate(
       fen,
-      depth: depth.clamp(1, 10),
-      moveTimeMs: (moveTimeMs ?? 380).clamp(60, 750),
+      depth: depth.clamp(1, 16),
+      moveTimeMs: moveTimeMs?.clamp(50, 3500),
     );
     if (localRes.bestMoveUci != null) {
       ChessMindRustBridge.instance.putCachedEval(
@@ -1439,10 +1522,10 @@ class HybridChessEngineService implements ChessEngineService {
   Future<List<EnginePvLine>> evaluateMultiPv(
     String fen, {
     int multiPv = 3,
-    int depth = 11,
+    int depth = 12,
     int? moveTimeMs,
   }) async {
-    if (_apiClient.isConfigured && !_apiClient.isInOfflineCooldown) {
+    if (_canUseRemote) {
       final res = await _apiClient.analyzePosition(
         fen,
         depth: depth.clamp(1, 18),
@@ -1473,7 +1556,7 @@ class HybridChessEngineService implements ChessEngineService {
 
   @override
   Future<String?> chooseBotMove(String fen, BotLevel bot) async {
-    if (_apiClient.isConfigured && !_apiClient.isInOfflineCooldown) {
+    if (_canUseRemote) {
       final res = await _apiClient.chooseBotMove(
         fen,
         elo: bot.elo,
@@ -1493,7 +1576,11 @@ class HybridChessEngineService implements ChessEngineService {
 final chessEngineProvider = Provider<ChessEngineService>((ref) {
   final local = StockfishEngineService();
   final apiClient = ref.watch(chessMindApiClientProvider);
-  final engine = HybridChessEngineService(local, apiClient);
+  final engine = HybridChessEngineService(
+    local,
+    apiClient,
+    isCloudServerEnabled: () => ref.read(settingsProvider).useCloudServer,
+  );
   ref.onDispose(engine.dispose);
   return engine;
 });

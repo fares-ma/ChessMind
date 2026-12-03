@@ -1,8 +1,8 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io' show HttpClient, HttpHeaders;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../../data/opening_stats_loader.dart';
 
@@ -78,7 +78,7 @@ class LichessExplorerService {
     required String apiToken,
   }) async {
     final token = apiToken.trim();
-    if (source == ExplorerSource.offline || token.isEmpty) {
+    if (source == ExplorerSource.offline) {
       return null;
     }
 
@@ -105,15 +105,18 @@ class LichessExplorerService {
     };
     if (uri == null) return null;
 
-    final client = HttpClient()..connectionTimeout = _timeout;
     try {
-      final req = await client.getUrl(uri).timeout(_timeout);
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-      req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-
-      final res = await req.close().timeout(_timeout);
-      final body = await res.transform(utf8.decoder).join().timeout(_timeout);
+      final headers = <String, String>{
+        'User-Agent': _userAgent,
+        'Accept': 'application/json',
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+      final res = await http
+          .get(
+            uri,
+            headers: headers,
+          )
+          .timeout(_timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return null;
       }
@@ -122,15 +125,13 @@ class LichessExplorerService {
           .map((m) => m.trim())
           .where((m) => m.isNotEmpty)
           .join(' ');
-      final parsed = parseExplorerJson(body, positionKey);
+      final parsed = parseExplorerJson(res.body, positionKey);
       if (parsed != null) {
         _putCache(cacheKey, parsed);
       }
       return parsed;
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 

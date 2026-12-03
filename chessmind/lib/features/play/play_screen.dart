@@ -16,6 +16,8 @@ import '../../core/widgets/chess_eval_bar.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../../data/eco_database_loader.dart';
 import '../../data/openings_data.dart';
+import '../account/auto_blunder_service.dart';
+import '../account/guided_coach_plan.dart';
 import '../review/game_review_service.dart';
 import '../train/ai_coach_sheet.dart';
 import 'play_controller.dart';
@@ -42,8 +44,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
     final s = AppStrings.of(settings.isArabic);
     final play = ref.watch(playControllerProvider);
     final ctrl = ref.read(playControllerProvider.notifier);
-    // Avoid eager gzip decompression on Play open; use instant curated ECO trie.
-    final ecoDb = EcoDatabase.fallback;
+    final ecoDb = ref.watch(ecoDatabaseProvider).value ?? EcoDatabase.fallback;
 
     ref.listen<PlayState>(playControllerProvider, (prev, next) {
       if (prev != null && prev.history.length != next.history.length) {
@@ -58,6 +59,34 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         });
       }
       if (prev != null && !prev.isGameOver && next.isGameOver) {
+        if (ref.read(settingsProvider).autoCoachEnabled) {
+          ref.read(guidedChainProgressProvider.notifier).markDone('play_calibration');
+          final finishedPgn = next.pgnString();
+          if (finishedPgn.trim().isNotEmpty && next.history.length >= 6) {
+            final localGame = SavedGame(
+              id: 'local_${DateTime.now().millisecondsSinceEpoch}',
+              title: 'Local Game',
+              white: next.playerSide == Side.white ? 'You' : next.botLevel.nameEn,
+              black: next.playerSide == Side.black ? 'You' : next.botLevel.nameEn,
+              result: '*',
+              pgn: finishedPgn,
+              playedAtIso: DateTime.now().toIso8601String(),
+              mode: 'ai',
+              moveCount: next.history.length,
+            );
+            AutoBlunderExtractor.extractAsync(
+              [localGame],
+              usernames: const {'You'},
+              maxCards: 3,
+              maxGamesToScan: 1,
+            ).then((cards) {
+              final statsCtrl = ref.read(userStatsProvider.notifier);
+              for (final c in cards) {
+                statsCtrl.upsertMistakeCard(c);
+              }
+            }).ignore();
+          }
+        }
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _showGameOverDialog(context, next, s, ctrl);
         });
@@ -107,13 +136,17 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         ? (topIsBlack ? s.black : s.white)
         : (play.playerSide == (topIsBlack ? Side.black : Side.white)
               ? (isAr ? 'أنت' : 'You')
-              : '${play.botLevel.name(isAr)} (${play.botLevel.elo})');
+              : (settings.zenMode
+                    ? play.botLevel.name(isAr)
+                    : '${play.botLevel.name(isAr)} (${play.botLevel.elo})'));
 
     final bottomName = play.isLocalTwoPlayer
         ? (topIsBlack ? s.white : s.black)
         : (play.playerSide == (topIsBlack ? Side.white : Side.black)
               ? (isAr ? 'أنت' : 'You')
-              : '${play.botLevel.name(isAr)} (${play.botLevel.elo})');
+              : (settings.zenMode
+                    ? play.botLevel.name(isAr)
+                    : '${play.botLevel.name(isAr)} (${play.botLevel.elo})'));
 
     final topActive =
         !play.isGameOver &&
@@ -122,9 +155,31 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         !play.isGameOver &&
         displayedPos.turn == (topIsBlack ? Side.white : Side.black);
 
+    void openAiCoach() {
+      final ev = play.evaluation;
+      final evTxt = ev?.mateIn != null
+          ? '#${ev!.mateIn}'
+          : (ev?.centipawns != null
+              ? (ev!.centipawns! / 100.0).toStringAsFixed(1)
+              : null);
+      AiCoachSheet.show(
+        context,
+        positionContext: AiCoachPositionContext(
+          fen: displayedPos.fen,
+          playedSan: play.history.isNotEmpty ? play.history.last.san : null,
+          bestMoveSan: play.coachFeedback?.bestMoveUci ?? ev?.bestMoveUci,
+          evaluationText: evTxt,
+          isArabic: isAr,
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(s.navPlay, style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Text(
+          isAr ? 'العب' : 'Play',
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
+        ),
         actions: [
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 4),
@@ -134,18 +189,13 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                   .read(settingsProvider.notifier)
                   .setPlayMode(settings.isCoachingMode ? 'match' : 'coaching'),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                 decoration: BoxDecoration(
-                  color: (settings.isCoachingMode
-                          ? AppColors.emerald
-                          : AppColors.amber)
-                      .withValues(alpha: 0.16),
+                  color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color: (settings.isCoachingMode
-                            ? AppColors.emerald
-                            : AppColors.amber)
-                        .withValues(alpha: 0.45),
+                    color: Theme.of(context).dividerColor,
+                    width: 0.8,
                   ),
                 ),
                 child: Row(
@@ -153,24 +203,18 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                   children: [
                     Icon(
                       settings.isCoachingMode
-                          ? Icons.school_rounded
-                          : Icons.emoji_events_rounded,
+                          ? Icons.school_outlined
+                          : Icons.emoji_events_outlined,
                       size: 14,
-                      color: settings.isCoachingMode
-                          ? AppColors.emerald
-                          : AppColors.amber,
                     ),
                     const SizedBox(width: 5),
                     Text(
                       settings.isCoachingMode
                           ? (isAr ? 'تدريب' : 'Coach')
                           : (isAr ? 'مباراة' : 'Match'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: settings.isCoachingMode
-                            ? AppColors.emerald
-                            : AppColors.amber,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
@@ -179,43 +223,81 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             ),
           ),
           IconButton(
-            tooltip: isAr ? 'اسأل المدرب الذكي ✨' : 'Ask AI Coach',
-            onPressed: () {
-              final ev = play.evaluation;
-              final evTxt = ev?.mateIn != null
-                  ? '#${ev!.mateIn}'
-                  : (ev?.centipawns != null
-                      ? (ev!.centipawns! / 100.0).toStringAsFixed(1)
-                      : null);
-              AiCoachSheet.show(
-                context,
-                positionContext: AiCoachPositionContext(
-                  fen: displayedPos.fen,
-                  playedSan: play.history.isNotEmpty ? play.history.last.san : null,
-                  bestMoveSan: play.coachFeedback?.bestMoveUci ?? ev?.bestMoveUci,
-                  evaluationText: evTxt,
-                  isArabic: isAr,
-                ),
-              );
-            },
-            icon: const Icon(Icons.auto_awesome_rounded, color: AppColors.iosBlue),
-          ),
-          IconButton(
             tooltip: s.newGame,
             onPressed: () => _openNewGameSheet(context, play, ctrl, s, isAr),
             icon: const Icon(Icons.add_circle_outline_rounded),
           ),
-          IconButton(
-            tooltip: s.flip,
-            onPressed: ctrl.flipBoard,
-            icon: const Icon(Icons.swap_vert_rounded),
+          PopupMenuButton<String>(
+            tooltip: isAr ? 'خيارات أخرى' : 'Other options',
+            icon: const Icon(Icons.more_horiz_rounded),
+            onSelected: (choice) {
+              switch (choice) {
+                case 'coach':
+                  openAiCoach();
+                case 'flip':
+                  ctrl.flipBoard();
+                case 'style':
+                  _openBoardStyleSheet(context, isAr);
+                case 'zen':
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setZenMode(!settings.zenMode);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'coach',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.auto_awesome_outlined, size: 19),
+                  title: Text(isAr ? 'إظهار الشرح (المدرب)' : 'Show explanation (Coach)'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'flip',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.swap_vert_rounded, size: 19),
+                  title: Text(s.flip),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'style',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.palette_outlined, size: 19),
+                  title: Text(isAr ? 'نمط الرقعة' : 'Board style'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'zen',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    settings.zenMode
+                        ? Icons.self_improvement_rounded
+                        : Icons.self_improvement_outlined,
+                    size: 19,
+                  ),
+                  title: Text(
+                    isAr
+                        ? (settings.zenMode ? 'إيقاف وضع زن' : 'وضع زن')
+                        : (settings.zenMode ? 'Exit Zen mode' : 'Zen mode'),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final showEval = settings.showEvalBarInPlay;
+            final showEval = settings.showEvalBarInPlay && !settings.zenMode;
             final evalReserve = showEval ? 30.0 : 0.0;
             final isSplit = ResponsiveLayout.isSplitBoard(constraints);
             final detectedOpening = play.history.isEmpty
@@ -307,47 +389,56 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                   );
 
             Widget buildToolbar() => Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                _ToolButton(
-                  icon: Icons.lightbulb_outline_rounded,
-                  label: s.hint,
-                  onTap: canInteract ? ctrl.requestHint : null,
+                Expanded(
+                  child: _ToolButton(
+                    icon: Icons.lightbulb_outline_rounded,
+                    label: s.hint,
+                    onTap: canInteract ? ctrl.requestHint : null,
+                  ),
                 ),
-                _ToolButton(
-                  icon: Icons.undo_rounded,
-                  label: s.undo,
-                  onTap: play.history.isNotEmpty && !play.isEngineThinking
-                      ? ctrl.undoMove
-                      : null,
+                Expanded(
+                  child: _ToolButton(
+                    icon: Icons.undo_rounded,
+                    label: s.undo,
+                    onTap: play.history.isNotEmpty && !play.isEngineThinking
+                        ? ctrl.undoMove
+                        : null,
+                  ),
                 ),
-                _ToolButton(
-                  icon: Icons.chevron_left_rounded,
-                  label: '<',
-                  onTap: play.viewPly > 0
-                      ? () => ctrl.jumpToPly(play.viewPly - 1)
-                      : null,
+                Expanded(
+                  child: _ToolButton(
+                    icon: Icons.chevron_left_rounded,
+                    label: isAr ? 'السابق' : 'Prev',
+                    onTap: play.viewPly > 0
+                        ? () => ctrl.jumpToPly(play.viewPly - 1)
+                        : null,
+                  ),
                 ),
-                _ToolButton(
-                  icon: Icons.chevron_right_rounded,
-                  label: '>',
-                  onTap: play.viewPly < play.history.length
-                      ? () => ctrl.jumpToPly(play.viewPly + 1)
-                      : null,
+                Expanded(
+                  child: _ToolButton(
+                    icon: Icons.chevron_right_rounded,
+                    label: isAr ? 'التالي' : 'Next',
+                    onTap: play.viewPly < play.history.length
+                        ? () => ctrl.jumpToPly(play.viewPly + 1)
+                        : null,
+                  ),
                 ),
-                _ToolButton(
-                  icon: play.isGameOver
-                      ? Icons.analytics_outlined
-                      : Icons.flag_outlined,
-                  label: play.isGameOver ? s.reviewGame : s.resign,
-                  onTap: play.isGameOver
-                      ? () {
-                          ref
-                              .read(reviewControllerProvider.notifier)
-                              .analyzePgn(play.pgnString());
-                          context.go('/review');
-                        }
-                      : (play.history.isNotEmpty ? ctrl.resign : null),
+                Expanded(
+                  child: _ToolButton(
+                    icon: play.isGameOver
+                        ? Icons.analytics_outlined
+                        : Icons.flag_outlined,
+                    label: play.isGameOver ? s.reviewGame : s.resign,
+                    onTap: play.isGameOver
+                        ? () {
+                            ref
+                                .read(reviewControllerProvider.notifier)
+                                .analyzePgn(play.pgnString());
+                            context.go('/review');
+                          }
+                        : (play.history.isNotEmpty ? ctrl.resign : null),
+                  ),
                 ),
               ],
             );
@@ -395,14 +486,12 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                               child: play.history.isEmpty
                                   ? Center(
                                       child: Text(
-                                        _statusBanner(play, s),
+                                        isAr
+                                            ? 'ابدأ اللعب بتحريك قطعة'
+                                            : 'Make your first move',
                                         style: Theme.of(context)
                                             .textTheme
-                                            .bodyMedium
-                                            ?.copyWith(
-                                              color: AppColors.emerald,
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                            .bodySmall,
                                       ),
                                     )
                                   : SingleChildScrollView(
@@ -537,6 +626,104 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
     );
   }
 
+  void _openBoardStyleSheet(BuildContext context, bool isAr) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => Consumer(
+        builder: (ctx, sheetRef, _) {
+          final st = sheetRef.watch(settingsProvider);
+          final stCtrl = sheetRef.read(settingsProvider.notifier);
+          final theme = Theme.of(ctx);
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 26),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    isAr ? 'مظهر الرقعة والصوت' : 'Board Style & Sound',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    isAr ? 'لون الرقعة' : 'Board Theme',
+                    style: theme.textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: BoardThemeOption.values.map((opt) {
+                      return ChoiceChip(
+                        avatar: Container(
+                          width: 16,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(4),
+                            gradient: LinearGradient(
+                              colors: [
+                                opt.scheme.lightSquare,
+                                opt.scheme.darkSquare,
+                              ],
+                            ),
+                          ),
+                        ),
+                        label: Text(opt.label(isAr)),
+                        selected: st.boardTheme == opt,
+                        onSelected: (_) => stCtrl.setBoardTheme(opt),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    isAr ? 'تصميم القطع' : 'Piece Set',
+                    style: theme.textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: PieceSetOption.values.map((opt) {
+                      return ChoiceChip(
+                        label: Text(opt.label(isAr)),
+                        selected: st.pieceSet == opt,
+                        onSelected: (_) => stCtrl.setPieceSet(opt),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(isAr ? 'أصوات الرقعة' : 'Board Sound'),
+                    value: st.soundEnabled,
+                    onChanged: stCtrl.setSoundEnabled,
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(isAr ? 'شريط التقييم' : 'Evaluation Bar'),
+                    value: st.showEvalBarInPlay,
+                    onChanged: stCtrl.setShowEvalBarInPlay,
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(isAr ? 'إحداثيات الرقعة (a-h, 1-8)' : 'Board Coordinates'),
+                    value: st.showCoordinates,
+                    onChanged: stCtrl.setShowCoordinates,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   String _statusBanner(PlayState play, AppStrings s) {
     if (play.isGameOver) return _outcomeText(play, s);
     if (play.isEngineThinking) return s.thinking;
@@ -574,6 +761,8 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
     AppStrings s,
     PlayController ctrl,
   ) {
+    final autoCoach = ref.read(settingsProvider).autoCoachEnabled;
+    final isAr = ref.read(settingsProvider).isArabic;
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -584,7 +773,26 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             Expanded(child: Text(_outcomeText(play, s))),
           ],
         ),
-        content: Text('${s.movesLabel}: ${play.history.length}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${s.movesLabel}: ${play.history.length}'),
+            if (autoCoach) ...[
+              const SizedBox(height: 8),
+              Text(
+                isAr
+                    ? 'تم حفظ أخطاء المباراة تلقائياً في خطة تدريبك — الخطوة التالية المقرّرة هي مراجعة اللحظات الحاسمة الآن.'
+                    : 'Key mistakes were saved automatically — your next assigned step is reviewing this game now.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Theme.of(ctx).hintColor,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () {
@@ -599,10 +807,14 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               ref
                   .read(reviewControllerProvider.notifier)
                   .analyzePgn(play.pgnString());
-              context.go('/review');
+              context.go('/games');
             },
             icon: const Icon(Icons.analytics_outlined),
-            label: Text(s.reviewGame),
+            label: Text(
+              autoCoach
+                  ? (isAr ? 'ابدأ المراجعة الآن' : 'Start Auto Review')
+                  : s.reviewGame,
+            ),
           ),
         ],
       ),

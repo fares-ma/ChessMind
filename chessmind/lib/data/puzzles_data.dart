@@ -57,7 +57,7 @@ const kChessPuzzles = <ChessPuzzle>[
     movesUci: ['f8c5', 'f3f7'],
     theme: 'mateIn1',
     rating: 620,
-    titleAr: 'مات الباحث (Scholar\'s Mate)',
+    titleAr: 'خطة نابليون (كش مات في 4)',
     titleEn: 'Scholar\'s Mate',
     hintAr: 'مربع f7 الضعيف محمي فقط بالملك!',
     hintEn: 'Target the vulnerable f7 square!',

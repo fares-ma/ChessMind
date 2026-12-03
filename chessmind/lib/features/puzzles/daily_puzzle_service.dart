@@ -1,10 +1,12 @@
 import 'dart:convert';
-import 'dart:io' show HttpClient, HttpHeaders;
 
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../../core/network/chessmind_api_client.dart';
+import '../../core/storage/app_storage.dart';
+import '../../core/storage/local_chess_db.dart';
 import '../../data/puzzles_data.dart';
 
 const Map<String, ({String titleAr, String titleEn, String hintAr, String hintEn})>
@@ -321,19 +323,21 @@ class LichessDailyPuzzleService {
     }
 
     final uri = Uri.parse('https://lichess.org/api/puzzle/daily');
-    final client = HttpClient()..connectionTimeout = _timeout;
     try {
-      final req = await client.getUrl(uri).timeout(_timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-
-      final res = await req.close().timeout(_timeout);
-      final body = await res.transform(utf8.decoder).join().timeout(_timeout);
+      final res = await http
+          .get(
+            uri,
+            headers: const {
+              'User-Agent': _userAgent,
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(_timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return null;
       }
 
-      final bundle = parseDailyPuzzleJson(body);
+      final bundle = parseDailyPuzzleJson(res.body);
       if (bundle != null) {
         _cachedDayKey = dayKey;
         _cachedBundle = bundle;
@@ -341,8 +345,6 @@ class LichessDailyPuzzleService {
       return bundle;
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -467,39 +469,44 @@ final dailyPuzzleServiceProvider = Provider<LichessDailyPuzzleService>(
   (ref) => LichessDailyPuzzleService(),
 );
 
-/// Loads today's live puzzle (preferring unified ChessMind server `/v1/puzzles/daily`
-/// when configured, then Lichess public `/api/puzzle/daily`, then local curated fallback).
+/// Loads today's puzzle:
+/// 1) Optional custom server `/v1/puzzles/daily` only if `useCloudServer` is enabled.
+/// 2) Direct Lichess public `/api/puzzle/daily` when online.
+/// 3) Deterministic offline Daily Puzzle from our 181,309-puzzle local SQLite database.
 final dailyPuzzleProvider = FutureProvider<DailyPuzzleBundle>((ref) async {
-  final apiClient = ref.read(chessMindApiClientProvider);
-  if (apiClient.isConfigured) {
-    final serverRes = await apiClient.getDailyPuzzle();
-    if (serverRes.success &&
-        serverRes.data != null &&
-        serverRes.data!.movesUci.length >= 2) {
-      final item = serverRes.data!;
-      final primary = item.themes.isNotEmpty ? item.themes.first : 'crushing';
-      final copy = LichessDailyPuzzleService._copyForTheme(
-        primary,
-        item.rating,
-      );
-      return DailyPuzzleBundle(
-        puzzle: ChessPuzzle(
-          id: item.id,
-          fen: item.fen,
-          movesUci: item.movesUci,
-          theme: primary,
-          rating: item.rating,
-          titleAr: copy.titleAr,
-          titleEn: copy.titleEn,
-          hintAr: copy.hintAr,
-          hintEn: copy.hintEn,
-          tags: item.themes,
-        ),
-        isLive: true,
-        gameId: item.id,
-        whitePlayer: 'White',
-        blackPlayer: 'Black',
-      );
+  final useCloud = ref.read(settingsProvider).useCloudServer;
+  if (useCloud) {
+    final apiClient = ref.read(chessMindApiClientProvider);
+    if (apiClient.isConfigured) {
+      final serverRes = await apiClient.getDailyPuzzle();
+      if (serverRes.success &&
+          serverRes.data != null &&
+          serverRes.data!.movesUci.length >= 2) {
+        final item = serverRes.data!;
+        final primary = item.themes.isNotEmpty ? item.themes.first : 'crushing';
+        final copy = LichessDailyPuzzleService._copyForTheme(
+          primary,
+          item.rating,
+        );
+        return DailyPuzzleBundle(
+          puzzle: ChessPuzzle(
+            id: item.id,
+            fen: item.fen,
+            movesUci: item.movesUci,
+            theme: primary,
+            rating: item.rating,
+            titleAr: copy.titleAr,
+            titleEn: copy.titleEn,
+            hintAr: copy.hintAr,
+            hintEn: copy.hintEn,
+            tags: item.themes,
+          ),
+          isLive: true,
+          gameId: item.id,
+          whitePlayer: 'White',
+          blackPlayer: 'Black',
+        );
+      }
     }
   }
 
@@ -507,7 +514,11 @@ final dailyPuzzleProvider = FutureProvider<DailyPuzzleBundle>((ref) async {
   final live = await service.fetchLiveDaily();
   if (live != null) return live;
 
-  final fallbackPuzzle = kChessPuzzles[DateTime.now().day % kChessPuzzles.length];
+  final localDaily = await LocalChessDb.instance.dailyOfflinePuzzleForDate(
+    DateTime.now().toUtc(),
+  );
+  final fallbackPuzzle =
+      localDaily ?? kChessPuzzles[DateTime.now().day % kChessPuzzles.length];
   return DailyPuzzleBundle(
     puzzle: fallbackPuzzle,
     isLive: false,

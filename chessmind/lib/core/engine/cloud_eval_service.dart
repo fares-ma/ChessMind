@@ -1,8 +1,8 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io' show HttpClient, HttpHeaders;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 /// A single Principal Variation (PV) line returned by Lichess Cloud Eval.
 ///
@@ -131,27 +131,27 @@ class CloudEvalService {
       'https://lichess.org/api/cloud-eval?fen=$encFen&multiPv=$clampedMultiPv',
     );
 
-    final client = HttpClient()..connectionTimeout = _timeout;
     try {
-      final req = await client.getUrl(uri).timeout(_timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-
-      final res = await req.close().timeout(_timeout);
-      final body = await res.transform(utf8.decoder).join().timeout(_timeout);
+      final res = await http
+          .get(
+            uri,
+            headers: const {
+              'User-Agent': _userAgent,
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(_timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return null;
       }
 
-      final parsed = parseCloudEvalJson(body);
+      final parsed = parseCloudEvalJson(res.body);
       if (parsed != null) {
         _putCache(cacheKey, parsed);
       }
       return parsed;
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 

@@ -6,13 +6,21 @@ import 'package:go_router/go_router.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/lotus_components.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../review/online_analytics_service.dart';
 import 'player_rarity.dart';
 import 'ranks_and_badges.dart';
 
-class ProfileScreen extends ConsumerWidget {
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
+
+  @override
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  bool _showDetailedStats = false;
 
   Future<void> _exportBackup(
     BuildContext context,
@@ -76,7 +84,7 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final isAr = settings.isArabic;
     final s = AppStrings.of(isAr);
@@ -111,18 +119,6 @@ class ProfileScreen extends ConsumerWidget {
               return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               children: [
-                _SpectralRarityCard(
-                  rarity: rarity,
-                  forgivingStreak: stats.effectiveForgivingStreak,
-                  xp: stats.xp,
-                  elo: stats.effectiveElo,
-                  isAr: isAr,
-                ),
-                const SizedBox(height: 14),
-                _OnlineAccountAnalyticsCard(isAr: isAr),
-                const SizedBox(height: 14),
-                _LichessTourneyRadarCard(isAr: isAr),
-                const SizedBox(height: 14),
                 _RankHeroCard(
                   rank: currentRank,
                   nextRank: nextRank,
@@ -138,96 +134,186 @@ class ProfileScreen extends ConsumerWidget {
                   activeDays: stats.activeDaysCount,
                   s: s,
                 ),
-                const SizedBox(height: 14),
-                _StreakHeatmapCard(
-                  weeks: weeks,
-                  title: s.streakCalendarTitle,
-                  isAr: isAr,
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  s.skillBreakdown,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _SkillBreakdownGrid(
-                  stats: stats,
-                  s: s,
-                  isAr: isAr,
-                  crossAxisCount: isWide ? 3 : 2,
-                ),
-                const SizedBox(height: 20),
-                Row(
+                const SizedBox(height: 16),
+                LotusGroupedList(
                   children: [
-                    Expanded(
-                      child: Text(
-                        s.achievementsTitle,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
+                    LotusListRow(
+                      icon: Icons.route_outlined,
+                      title: isAr ? 'خطة التطوير (90 يوماً)' : '90-Day Roadmap',
+                      subtitle: isAr
+                          ? 'توقّع تطور تقييمك اليومي وخطوتك القادمة'
+                          : 'Daily Elo growth forecast & next milestones',
+                      trailingText: 'Elo ${stats.effectiveElo}',
+                      onTap: () => context.push('/roadmap'),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.emerald.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '${unlocked.length}/${kChessAchievements.length} ${s.unlockedLabel}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.emerald,
-                        ),
-                      ),
+                    LotusListRow(
+                      icon: Icons.workspace_premium_outlined,
+                      title: isAr ? 'اختبار الترقية والرتبة' : 'Rank Promotion Test',
+                      subtitle: isAr
+                          ? 'أثبت مستواك لفتح الرتبة التالية'
+                          : 'Prove your level to unlock the next rank',
+                      onTap: () => context.push('/rank-test'),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: kChessAchievements.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: isWide ? 3 : 2,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    mainAxisExtent: 144,
+                const SizedBox(height: 14),
+                LotusElevatedCard(
+                  onTap: () =>
+                      setState(() => _showDetailedStats = !_showDetailedStats),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 13,
                   ),
-                  itemBuilder: (context, index) {
-                    final ach = kChessAchievements[index];
-                    final isDone = unlockedIds.contains(ach.id);
-                    return _AchievementCard(
-                      achievement: ach,
-                      unlocked: isDone,
-                      isAr: isAr,
-                      s: s,
-                    );
-                  },
-                ),
-                const SizedBox(height: 18),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
+                  radius: 16,
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.analytics_outlined,
+                        size: 19,
+                        color: _showDetailedStats
+                            ? AppColors.emerald
+                            : Theme.of(context).hintColor,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(
-                              Icons.sync_rounded,
-                              color: AppColors.sky,
-                              size: 20,
+                            Text(
+                              isAr
+                                  ? 'إحصائيات وشارات تفصيلية (متقدم)'
+                                  : 'Detailed Stats & Badges (Advanced)',
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                            const SizedBox(width: 8),
+                            Text(
+                              isAr
+                                  ? 'خريطة النشاط، تفصيل المهارات، الإنجازات، والنسخ الاحتياطي'
+                                  : 'Activity heatmap, skill grid, achievements & backup',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Theme.of(context).hintColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        _showDetailedStats
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 20,
+                      ),
+                    ],
+                  ),
+                ),
+                if (_showDetailedStats) ...[
+                  const SizedBox(height: 16),
+                  _SpectralRarityCard(
+                    rarity: rarity,
+                    forgivingStreak: stats.effectiveForgivingStreak,
+                    xp: stats.xp,
+                    elo: stats.effectiveElo,
+                    isAr: isAr,
+                  ),
+                  const SizedBox(height: 14),
+                  _OnlineAccountAnalyticsCard(isAr: isAr),
+                  const SizedBox(height: 14),
+                  _LichessTourneyRadarCard(isAr: isAr),
+                  const SizedBox(height: 14),
+                  _StreakHeatmapCard(
+                    weeks: weeks,
+                    title: s.streakCalendarTitle,
+                    isAr: isAr,
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    s.skillBreakdown,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _SkillBreakdownGrid(
+                    stats: stats,
+                    s: s,
+                    isAr: isAr,
+                    crossAxisCount: isWide ? 3 : 2,
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.achievementsTitle,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.emerald.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          '${unlocked.length}/${kChessAchievements.length} ${s.unlockedLabel}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.emerald,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: kChessAchievements.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: isWide ? 3 : 2,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      mainAxisExtent: 144,
+                    ),
+                    itemBuilder: (context, index) {
+                      final ach = kChessAchievements[index];
+                      final isDone = unlockedIds.contains(ach.id);
+                      return _AchievementCard(
+                        achievement: ach,
+                        unlocked: isDone,
+                        isAr: isAr,
+                        s: s,
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 18),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.sync_rounded,
+                                color: AppColors.sky,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 s.syncBackupTitle,
@@ -274,6 +360,7 @@ class ProfileScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
+                ],
               ],
             );
           },
@@ -660,8 +747,8 @@ class _RankHeroCard extends StatelessWidget {
                 Flexible(
                   child: Text(
                     isAr
-                        ? 'متبقي $remaining XP (${nextRank!.minXp})'
-                        : '$remaining XP to ${nextRank!.minXp}',
+                        ? 'متبقي $remaining XP'
+                        : '$remaining XP left',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,

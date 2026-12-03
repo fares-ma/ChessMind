@@ -64,16 +64,6 @@ void main() {
     );
   }
 
-  Future<void> tapLearnSubTab(WidgetTester tester, String label) async {
-    final tabBar = find.byType(TabBar);
-    if (tabBar.evaluate().isNotEmpty) {
-      await tester.tap(find.descendant(of: tabBar, matching: find.text(label)));
-    } else {
-      await tester.tap(find.text(label).first);
-    }
-    await tester.pumpAndSettle();
-  }
-
   group('Full CC0 database wiring (Puzzles & Openings)', () {
     test('PuzzlesController upgrades from fallback to full 3,430+ DB without resetting mid-attempt and supports 24 themes + 13 rating brackets', () async {
       final prefs = await createPrefs(locale: 'en');
@@ -189,7 +179,7 @@ void main() {
       // Arabic RTL pass
       final arPrefs = await createPrefs(locale: 'ar');
       await tester.pumpWidget(buildApp(arPrefs));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 250));
 
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.byType(NavigationRail), findsNothing);
@@ -197,49 +187,42 @@ void main() {
 
       final navBar = find.byType(NavigationBar);
 
-      // Visit Learn -> Courses, Openings, Endgames
-      await tester.tap(find.descendant(of: navBar, matching: find.text('التعلّم')));
-      await tester.pumpAndSettle();
+      // Switch Lotus mode pills (Openings, Puzzles, Endgames)
+      await tester.tap(find.text('الافتتاحيات').first);
+      await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
 
-      await tapLearnSubTab(tester, 'الافتتاحيات');
+      await tester.tap(find.text('ألغاز').first);
+      await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
 
-      await tapLearnSubTab(tester, 'النهايات');
+      await tester.tap(find.text('نهايات').first);
+      await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
 
-      await tapLearnSubTab(tester, 'الكورسات');
-      expect(tester.takeException(), isNull);
-
-      // Visit Play, Puzzles, Review
+      // Visit Play and Games (3-tab Lotus shell)
       await tester.tap(find.descendant(of: navBar, matching: find.text('العب')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.descendant(of: navBar, matching: find.text('الألغاز')));
+      await tester.tap(find.descendant(of: navBar, matching: find.text('مباريات')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.descendant(of: navBar, matching: find.text('المراجعة')));
+      // Open Account via top Profile icon -> Switch to English LTR
+      await tester.tap(find.byIcon(Icons.person_outline_rounded).first);
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      // Switch to English LTR on Home
-      await tester.tap(find.descendant(of: navBar, matching: find.text('الرئيسية')));
+      await tester.tap(find.text('اختر اللغة'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('EN'));
-      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pump(const Duration(milliseconds: 250));
 
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.byType(NavigationRail), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.descendant(of: navBar, matching: find.text('Learn')));
-      await tester.pumpAndSettle();
-      await tapLearnSubTab(tester, 'Openings');
-      await tapLearnSubTab(tester, 'Endgames');
-      await tester.tap(find.descendant(of: navBar, matching: find.text('Puzzles')));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
     });
 
@@ -252,37 +235,23 @@ void main() {
 
       final prefs = await createPrefs(locale: 'ar');
       await tester.pumpWidget(buildApp(prefs));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 250));
 
       final navRail = find.byType(NavigationRail);
       expect(navRail, findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.descendant(of: navRail, matching: find.text('التعلّم')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      await tapLearnSubTab(tester, 'الافتتاحيات');
-      expect(tester.takeException(), isNull);
-
-      await tapLearnSubTab(tester, 'النهايات');
-      expect(tester.takeException(), isNull);
-
       await tester.tap(find.descendant(of: navRail, matching: find.text('العب')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.descendant(of: navRail, matching: find.text('الألغاز')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.descendant(of: navRail, matching: find.text('المراجعة')));
+      await tester.tap(find.descendant(of: navRail, matching: find.text('مباريات')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('10-inch Tablet Landscape (1280x800) shows extended NavigationRail and side-by-side split panes with zero overflow', (
+    testWidgets('10-inch Tablet Landscape (1280x800) shows Slim NavigationRail and calm split panes with zero overflow', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1280, 800);
@@ -291,36 +260,21 @@ void main() {
 
       final prefs = await createPrefs(locale: 'en');
       await tester.pumpWidget(buildApp(prefs));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 250));
 
       final navRailFinder = find.byType(NavigationRail);
       expect(navRailFinder, findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
       final railWidget = tester.widget<NavigationRail>(navRailFinder);
-      expect(railWidget.extended, isTrue);
+      expect(railWidget.extended, isFalse);
       expect(tester.takeException(), isNull);
 
-      // Learn -> Openings Explorer (split-pane) & Endgames (2-col grid)
-      await tester.tap(find.descendant(of: navRailFinder, matching: find.text('Learn')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      await tapLearnSubTab(tester, 'Openings');
-      expect(tester.takeException(), isNull);
-
-      await tapLearnSubTab(tester, 'Endgames');
-      expect(tester.takeException(), isNull);
-
-      // Play, Puzzles (split-pane), Review
+      // Learn -> Play -> Games
       await tester.tap(find.descendant(of: navRailFinder, matching: find.text('Play')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.descendant(of: navRailFinder, matching: find.text('Puzzles')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.descendant(of: navRailFinder, matching: find.text('Review')));
+      await tester.tap(find.descendant(of: navRailFinder, matching: find.text('Games')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });

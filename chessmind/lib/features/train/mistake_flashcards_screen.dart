@@ -243,6 +243,55 @@ class _MistakeFlashcardsScreenState
                                           _onMove(m, card),
                                     ),
                                   ),
+                                  if (_showHint && !_revealed && !_completed) ...[
+                                    const SizedBox(height: 10),
+                                    Builder(
+                                      builder: (_) {
+                                        final best = Move.parse(card.bestMoveUci);
+                                        final fromSq = best is NormalMove
+                                            ? best.from.name.toUpperCase()
+                                            : '';
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.amber.withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: AppColors.amber.withValues(alpha: 0.45),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              const Icon(
+                                                Icons.lightbulb_outline_rounded,
+                                                color: AppColors.amber,
+                                                size: 18,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  isAr
+                                                      ? (fromSq.isNotEmpty
+                                                          ? 'تلميح: ابدأ بالقطعة الموجودة في المربع $fromSq'
+                                                          : 'تلميح: ابحث عن أقوى نقلة تكتيكية في الموقف.')
+                                                      : (fromSq.isNotEmpty
+                                                          ? 'Hint: Move the piece on square $fromSq'
+                                                          : 'Hint: Look for the strongest tactical move.'),
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                   const SizedBox(height: 12),
                                   if (_completed) ...[
                                     Card(

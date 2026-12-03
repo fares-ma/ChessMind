@@ -28,7 +28,6 @@ $repoRoot = [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $Config
 
 $aapt2 = $cfg.paths.aapt2Path
 $apksigner = $cfg.paths.apksignerPath
-$mauiApkPath = Join-Path $repoRoot ($cfg.paths.mauiApk -replace '/', '\')
 $flutterApkPath = Join-Path $repoRoot ($cfg.paths.flutterApk -replace '/', '\')
 
 $allowGaps = $AllowBaselineFlutterGaps.IsPresent
@@ -234,23 +233,6 @@ if (-not (Test-Path $aapt2)) {
     $errors.Add("aapt2.exe not found at '$aapt2'.")
 }
 
-$mauiPreErrors = $errors.Count
-$mauiInfo = Inspect-Apk `
-    -Name 'MAUI' `
-    -ApkPath $mauiApkPath `
-    -ExpectedPackage 'com.fares.chessmind' `
-    -MinMb ([double]$cfg.thresholds.mauiApkMinMb) `
-    -MaxMb ([double]$cfg.thresholds.mauiApkMaxMb) `
-    -MaxAssetEntryMb ([double]$cfg.thresholds.maxAssetEntryMb) `
-    -RequiredPermissions @('android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS') `
-    -RequiredEntries @('lib/arm64-v8a/libmonodroid.so') `
-    -ForbiddenPrefixes @() `
-    -RequireReleaseCert $true `
-    -AllowMissingPermsAndDebugCert $false `
-    -MinSdkFloor 21 `
-    -MinTargetSdkFloor 35
-$mauiInfo.passed = ($errors.Count -eq $mauiPreErrors)
-
 $flutterPreErrors = $errors.Count
 $flutterInfo = Inspect-Apk `
     -Name 'Flutter' `
@@ -259,9 +241,9 @@ $flutterInfo = Inspect-Apk `
     -MinMb ([double]$cfg.thresholds.flutterApkMinMb) `
     -MaxMb ([double]$cfg.thresholds.flutterApkMaxMb) `
     -MaxAssetEntryMb ([double]$cfg.thresholds.maxAssetEntryMb) `
-    -RequiredPermissions @('android.permission.INTERNET') `
-    -RequiredEntries @('lib/arm64-v8a/libmultistockfish_light.so', 'lib/arm64-v8a/libflutter.so', 'lib/arm64-v8a/libapp.so') `
-    -ForbiddenPrefixes @('lib/x86_64/', 'lib/armeabi-v7a/') `
+    -RequiredPermissions @('android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS') `
+    -RequiredEntries @('lib/arm64-v8a/libmultistockfish_light.so', 'lib/arm64-v8a/libflutter.so', 'lib/arm64-v8a/libapp.so', 'lib/armeabi-v7a/libflutter.so', 'lib/armeabi-v7a/libapp.so') `
+    -ForbiddenPrefixes @('lib/x86_64/') `
     -RequireReleaseCert $true `
     -AllowMissingPermsAndDebugCert $allowGaps `
     -MinSdkFloor 24 `
@@ -280,7 +262,6 @@ $result = [ordered]@{
     mode                     = $Mode
     allowBaselineFlutterGaps = $allowGaps
     status                   = $status
-    maui                     = $mauiInfo
     flutter                  = $flutterInfo
     warnings                 = $warnings.ToArray()
     errors                   = $errors.ToArray()

@@ -1,9 +1,6 @@
 package com.chessmind.chessmind
 
 import android.Manifest
-import android.app.AlarmManager
-import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -14,7 +11,6 @@ import android.speech.tts.TextToSpeech
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.util.Calendar
 import java.util.Locale
 
 class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
@@ -22,8 +18,8 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         const val TTS_CHANNEL = "com.chessmind.chessmind/tts"
         const val REMINDER_CHANNEL = "com.chessmind.chessmind/reminder"
         const val SFX_CHANNEL = "com.chessmind.chessmind/sfx"
+        const val OAUTH_CHANNEL = "com.chessmind.chessmind/oauth"
         const val REQ_NOTIF_PERM = 7102
-        const val REMINDER_REQ_CODE = 7100
     }
 
     private var tts: TextToSpeech? = null
@@ -34,16 +30,55 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     private var pendingPermResult: MethodChannel.Result? = null
     private var pendingScheduleArgs: Triple<Int, Int, Boolean>? = null
     private var pendingTestIsArabic: Boolean? = null
+    private var pendingCoachNotification: Triple<String, String, String>? = null
+    private var oauthChannel: MethodChannel? = null
+    private var reminderChannel: MethodChannel? = null
+    private var pendingOAuthCallbackUri: String? = null
+    private var pendingNotificationRoute: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initTtsSafely()
+        captureIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIncomingIntent(intent)
+    }
+
+    private fun captureIncomingIntent(intent: Intent?) {
+        val uri = intent?.dataString
+        if (uri != null && uri.startsWith("chessmind://auth", ignoreCase = true)) {
+            pendingOAuthCallbackUri = uri
+            oauthChannel?.invokeMethod("onCallback", uri)
+        }
+        val notifRoute = intent?.getStringExtra(DailyReminderReceiver.EXTRA_NOTIFICATION_ROUTE)
+        if (!notifRoute.isNullOrBlank()) {
+            intent.removeExtra(DailyReminderReceiver.EXTRA_NOTIFICATION_ROUTE)
+            pendingNotificationRoute = notifRoute
+            reminderChannel?.invokeMethod("onNotificationRoute", notifRoute)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         initTtsSafely()
         initSoundPoolSafely()
+
+        oauthChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OAUTH_CHANNEL).also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "consumePendingCallback" -> {
+                        val uri = pendingOAuthCallbackUri
+                        pendingOAuthCallbackUri = null
+                        result.success(uri)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SFX_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -89,9 +124,33 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, REMINDER_CHANNEL)
-            .setMethodCallHandler { call, result ->
+        reminderChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, REMINDER_CHANNEL).also { ch ->
+            ch.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "consumePendingRoute" -> {
+                        val r = pendingNotificationRoute
+                        pendingNotificationRoute = null
+                        result.success(r)
+                    }
+                    "configureBackgroundSync" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        result.success(DailyReminderReceiver.configureBackgroundSyncAlarm(applicationContext, enabled))
+                    }
+                    "sendCoachAnalysis" -> {
+                        val title = call.argument<String>("title") ?: "ChessMind"
+                        val body = call.argument<String>("body") ?: ""
+                        val route = call.argument<String>("route") ?: "/flashcards"
+                        if (hasNotificationPermission()) {
+                            DailyReminderReceiver.showCoachAnalysisNotification(applicationContext, title, body, route)
+                            result.success(true)
+                        } else {
+                            pendingPermResult = result
+                            pendingScheduleArgs = null
+                            pendingTestIsArabic = null
+                            pendingCoachNotification = Triple(title, body, route)
+                            requestNotificationPermission()
+                        }
+                    }
                     "scheduleDaily" -> {
                         val hour = (call.argument<Int>("hour") ?: 20).coerceIn(0, 23)
                         val minute = (call.argument<Int>("minute") ?: 0).coerceIn(0, 59)
@@ -102,6 +161,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                             pendingPermResult = result
                             pendingScheduleArgs = Triple(hour, minute, isArabic)
                             pendingTestIsArabic = null
+                            pendingCoachNotification = null
                             requestNotificationPermission()
                         }
                     }
@@ -118,12 +178,14 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                             pendingPermResult = result
                             pendingScheduleArgs = null
                             pendingTestIsArabic = isArabic
+                            pendingCoachNotification = null
                             requestNotificationPermission()
                         }
                     }
                     else -> result.notImplemented()
                 }
             }
+        }
     }
 
     private fun hasNotificationPermission(): Boolean {
@@ -148,9 +210,11 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             val res = pendingPermResult
             val sched = pendingScheduleArgs
             val testAr = pendingTestIsArabic
+            val coachNotif = pendingCoachNotification
             pendingPermResult = null
             pendingScheduleArgs = null
             pendingTestIsArabic = null
+            pendingCoachNotification = null
             if (res != null) {
                 if (!granted) {
                     res.success(false)
@@ -158,6 +222,14 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     res.success(scheduleDailyReminder(sched.first, sched.second, sched.third))
                 } else if (testAr != null) {
                     DailyReminderReceiver.showReminderNotification(applicationContext, testAr, true)
+                    res.success(true)
+                } else if (coachNotif != null) {
+                    DailyReminderReceiver.showCoachAnalysisNotification(
+                        applicationContext,
+                        coachNotif.first,
+                        coachNotif.second,
+                        coachNotif.third
+                    )
                     res.success(true)
                 } else {
                     res.success(true)
@@ -271,7 +343,6 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             if (readySfxIds.contains(id)) {
                 pool.play(id, volume, volume, 1, 0, 1.0f) > 0
             } else {
-                // First call while async decoding: schedule play immediately once decoded
                 pool.play(id, volume, volume, 1, 0, 1.0f) >= 0
             }
         } catch (_: Exception) {

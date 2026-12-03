@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../../core/native/chessmind_rust_bridge.dart';
 import '../../core/storage/app_storage.dart';
@@ -383,18 +383,17 @@ class OnlineAnalyticsService {
   }
 
   static Future<dynamic> _getJson(Uri uri) async {
-    final client = HttpClient()..connectionTimeout = _timeout;
-    try {
-      final req = await client.getUrl(uri).timeout(_timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, _ua);
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final res = await req.close().timeout(_timeout);
-      final body = await res.transform(utf8.decoder).join().timeout(_timeout);
-      if (res.statusCode < 200 || res.statusCode >= 300) return null;
-      return jsonDecode(body);
-    } finally {
-      client.close(force: true);
-    }
+    final res = await http
+        .get(
+          uri,
+          headers: const {
+            'User-Agent': _ua,
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(_timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) return null;
+    return jsonDecode(res.body);
   }
 }
 

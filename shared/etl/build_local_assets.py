@@ -392,8 +392,8 @@ def _build_local_sqlite() -> None:
             if isinstance(raw_ao, dict):
                 ar_openings_map = {str(k).strip().lower(): str(v).strip() for k, v in raw_ao.items()}
 
-    # 2) Puzzles from ChessMindMaui/src/ChessMind.Core/Resources/puzzles_cc0.tsv.gz
-    puz_path = ROOT / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "puzzles_cc0.tsv.gz"
+    # 2) Puzzles from shared/content/puzzles_cc0.tsv.gz
+    puz_path = CONTENT_DIR / "puzzles_cc0.tsv.gz"
     puz_rows = []
     if puz_path.exists():
         with gzip.open(puz_path, "rt", encoding="utf-8") as f:
@@ -418,7 +418,7 @@ def _build_local_sqlite() -> None:
     )
 
     # 3) ECO Openings
-    eco_path = ROOT / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "eco_openings.tsv.gz"
+    eco_path = CONTENT_DIR / "eco_openings.tsv.gz"
     op_rows = []
     if eco_path.exists():
         with gzip.open(eco_path, "rt", encoding="utf-8") as f:
@@ -443,7 +443,7 @@ def _build_local_sqlite() -> None:
     )
 
     # 4) Opening Stats
-    os_path = ROOT / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "opening_stats_cc0.tsv.gz"
+    os_path = CONTENT_DIR / "opening_stats_cc0.tsv.gz"
     os_rows = []
     if os_path.exists():
         with gzip.open(os_path, "rt", encoding="utf-8") as f:

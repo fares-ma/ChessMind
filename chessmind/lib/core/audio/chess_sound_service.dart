@@ -1,8 +1,8 @@
-import 'dart:io';
-
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import '../platform/platform_compat.dart';
 
 enum ChessSoundType {
   move,
@@ -25,9 +25,10 @@ enum ChessSoundType {
   gameEnd,
 }
 
-/// Zero-latency audio mixer:
-/// - On Android: Native C++ `SoundPool` via MethodChannel (<1ms polyphonic RAM playback, zero jank)
-/// - Cross-platform & Voice Coach: Pre-recorded studio wooden SFX + 48 bilingual (AR + EN) neural Voice Coach clips!
+/// Zero-latency unified PCM `.wav` audio mixer (`Q3 -> A`, `Q5 -> A`):
+/// - All 17 SFX assets are uncompressed 16-bit PCM `.wav` (zero MP3 encoder padding).
+/// - On Android: Native C++ `SoundPool` via MethodChannel (<1ms polyphonic RAM playback).
+/// - On Windows/iOS/macOS: Round-robin 4-player polyphonic pool so rapid moves never clip.
 class ChessSoundService {
   ChessSoundService();
 
@@ -35,39 +36,52 @@ class ChessSoundService {
       MethodChannel('com.chessmind.chessmind/sfx');
 
   static const Map<ChessSoundType, String> _sfxAssets = {
-    ChessSoundType.move: 'assets/audio/sfx/move.mp3',
-    ChessSoundType.capture: 'assets/audio/sfx/capture.mp3',
+    ChessSoundType.move: 'assets/audio/sfx/move.wav',
+    ChessSoundType.capture: 'assets/audio/sfx/capture.wav',
     ChessSoundType.check: 'assets/audio/sfx/check.wav',
     ChessSoundType.castle: 'assets/audio/sfx/castle.wav',
     ChessSoundType.premove: 'assets/audio/sfx/premove.wav',
-    ChessSoundType.illegal: 'assets/audio/sfx/illegal.mp3',
+    ChessSoundType.illegal: 'assets/audio/sfx/illegal.wav',
     ChessSoundType.correct: 'assets/audio/sfx/correct.wav',
     ChessSoundType.wrong: 'assets/audio/sfx/wrong.wav',
     ChessSoundType.hint: 'assets/audio/sfx/hint.wav',
     ChessSoundType.streak: 'assets/audio/sfx/streak.wav',
     ChessSoundType.rankUp: 'assets/audio/sfx/rank_up.wav',
     ChessSoundType.lessonDone: 'assets/audio/sfx/lesson_done.wav',
-    ChessSoundType.lowTime: 'assets/audio/sfx/low_time.mp3',
-    ChessSoundType.gameStart: 'assets/audio/sfx/game_start.mp3',
+    ChessSoundType.lowTime: 'assets/audio/sfx/low_time.wav',
+    ChessSoundType.gameStart: 'assets/audio/sfx/game_start.wav',
     ChessSoundType.gameWin: 'assets/audio/sfx/game_win.wav',
     ChessSoundType.gameLoss: 'assets/audio/sfx/game_loss.wav',
     ChessSoundType.gameDraw: 'assets/audio/sfx/game_draw.wav',
     ChessSoundType.gameEnd: 'assets/audio/sfx/game_win.wav',
   };
 
-  AudioPlayer? _fallbackSfxPlayer;
+  static const int _poolSize = 4;
+  final List<AudioPlayer> _sfxPool = [];
+  int _poolIndex = 0;
   AudioPlayer? _voicePlayer;
   bool _preloaded = false;
   bool _disposed = false;
 
   Future<void> preloadCoreSfx() async {
-    if (_preloaded || _disposed || kIsWeb || !Platform.isAndroid) return;
+    if (_preloaded || _disposed || kIsWeb || !isAndroidPlatform) return;
     _preloaded = true;
     try {
       await _sfxChannel.invokeMethod<bool>('preload', {
         'assets': _sfxAssets.values.toSet().toList(growable: false),
       });
     } catch (_) {}
+  }
+
+  AudioPlayer _nextPooledPlayer() {
+    if (_sfxPool.length < _poolSize) {
+      final p = AudioPlayer();
+      _sfxPool.add(p);
+      return p;
+    }
+    final p = _sfxPool[_poolIndex % _sfxPool.length];
+    _poolIndex = (_poolIndex + 1) % _sfxPool.length;
+    return p;
   }
 
   Future<void> play(
@@ -84,7 +98,7 @@ class ChessSoundService {
     if (assetPath == null) return;
 
     try {
-      if (!kIsWeb && Platform.isAndroid) {
+      if (!kIsWeb && isAndroidPlatform) {
         if (!_preloaded) {
           preloadCoreSfx().ignore();
         }
@@ -95,14 +109,14 @@ class ChessSoundService {
         if (played == true) return;
       }
 
-      // iOS / Desktop fallback via AssetSource (zero runtime sine-wave synthesis!)
+      // Polyphonic desktop / iOS playback via AssetSource
       final rel = assetPath.startsWith('assets/')
           ? assetPath.substring('assets/'.length)
           : assetPath;
-      final player = _fallbackSfxPlayer ??= AudioPlayer();
+      final player = _nextPooledPlayer();
       await player.setPlayerMode(PlayerMode.lowLatency);
       await player.stop();
-      await player.play(AssetSource(rel), volume: 0.78);
+      await player.play(AssetSource(rel), volume: 0.82);
     } catch (_) {
       // Safe no-op in headless widget tests.
     }
@@ -158,7 +172,10 @@ class ChessSoundService {
 
   void dispose() {
     _disposed = true;
-    _fallbackSfxPlayer?.dispose();
+    for (final p in _sfxPool) {
+      p.dispose();
+    }
+    _sfxPool.clear();
     _voicePlayer?.dispose();
   }
 }

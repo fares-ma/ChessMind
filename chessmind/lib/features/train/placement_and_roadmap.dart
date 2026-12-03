@@ -1,8 +1,104 @@
+import '../../features/account/player_calibration_service.dart';
+
+enum PlacementSkillCategory {
+  tactics,
+  openings,
+  defense,
+  endgame;
+
+  String label(bool isAr) => switch (this) {
+        PlacementSkillCategory.tactics => isAr ? 'التكتيك والحساب' : 'Tactics & Calculation',
+        PlacementSkillCategory.openings => isAr ? 'الافتتاحيات والانتشار' : 'Openings & Development',
+        PlacementSkillCategory.defense => isAr ? 'الدفاع وحماية القطع' : 'Defense & Piece Safety',
+        PlacementSkillCategory.endgame => isAr ? 'النهايات والحسم' : 'Endgames & Conversion',
+      };
+
+  String get focusKey => switch (this) {
+        PlacementSkillCategory.tactics => 'tactics',
+        PlacementSkillCategory.openings => 'openings',
+        PlacementSkillCategory.defense => 'tactics',
+        PlacementSkillCategory.endgame => 'endgames',
+      };
+
+  String get digestTheme => switch (this) {
+        PlacementSkillCategory.tactics => 'fork',
+        PlacementSkillCategory.openings => 'opening',
+        PlacementSkillCategory.defense => 'hangingPiece',
+        PlacementSkillCategory.endgame => 'endgame',
+      };
+}
+
+enum PlayerExperienceBand {
+  absoluteBeginner(500, 'مبتدئ جديد', 'Brand New'),
+  casual(850, 'ألعب أحياناً', 'Casual Player'),
+  intermediate(1200, 'لاعب متوسط (نادي)', 'Club / Intermediate'),
+  advanced(1550, 'لاعب متقدم', 'Advanced Player');
+
+  const PlayerExperienceBand(this.baseElo, this.labelAr, this.labelEn);
+  final int baseElo;
+  final String labelAr;
+  final String labelEn;
+
+  String label(bool isAr) => isAr ? labelAr : labelEn;
+}
+
+enum PlayerPlayStyle {
+  attacking('هجومي ومخاطر', 'Attacking & Aggressive'),
+  tactical('تكتيكي وحسابي', 'Tactical & Sharp'),
+  positional('هادئ واستراتيجي', 'Positional & Solid'),
+  balanced('شامل ومتوازن', 'Universal & Balanced');
+
+  const PlayerPlayStyle(this.labelAr, this.labelEn);
+  final String labelAr;
+  final String labelEn;
+
+  String label(bool isAr) => isAr ? labelAr : labelEn;
+}
+
+class PlacementDiagnosis {
+  const PlacementDiagnosis({
+    required this.correctCount,
+    required this.totalPositions,
+    required this.estimatedElo,
+    required this.recommendedStage,
+    required this.experience,
+    required this.style,
+    required this.strongestCategory,
+    required this.weakestCategory,
+    required this.strengthNoteAr,
+    required this.strengthNoteEn,
+    required this.weaknessNoteAr,
+    required this.weaknessNoteEn,
+    required this.coachDecisionAr,
+    required this.coachDecisionEn,
+  });
+
+  final int correctCount;
+  final int totalPositions;
+  final int estimatedElo;
+  final int recommendedStage;
+  final PlayerExperienceBand experience;
+  final PlayerPlayStyle style;
+  final PlacementSkillCategory strongestCategory;
+  final PlacementSkillCategory weakestCategory;
+  final String strengthNoteAr;
+  final String strengthNoteEn;
+  final String weaknessNoteAr;
+  final String weaknessNoteEn;
+  final String coachDecisionAr;
+  final String coachDecisionEn;
+
+  String strengthNote(bool isAr) => isAr ? strengthNoteAr : strengthNoteEn;
+  String weaknessNote(bool isAr) => isAr ? weaknessNoteAr : weaknessNoteEn;
+  String coachDecision(bool isAr) => isAr ? coachDecisionAr : coachDecisionEn;
+}
+
 class ProficiencyQuestion {
   const ProficiencyQuestion({
     required this.id,
     required this.order,
     required this.difficultyElo,
+    required this.category,
     required this.titleAr,
     required this.titleEn,
     required this.promptAr,
@@ -18,6 +114,7 @@ class ProficiencyQuestion {
   final String id;
   final int order;
   final int difficultyElo;
+  final PlacementSkillCategory category;
   final String titleAr;
   final String titleEn;
   final String promptAr;
@@ -40,8 +137,9 @@ const kProficiencyQuestions = <ProficiencyQuestion>[
     id: 'prof_1_backrank',
     order: 1,
     difficultyElo: 650,
-    titleAr: 'الاختبار 1/5 • كش مات الصف الأخير',
-    titleEn: 'Test 1/5 • Back-Rank Checkmate',
+    category: PlacementSkillCategory.tactics,
+    titleAr: 'الموقف 1/8 • كش مات الصف الأخير',
+    titleEn: 'Position 1/8 • Back-Rank Checkmate',
     promptAr: 'الأبيض يلعب — اعثر على نقلة الحسم الفوري!',
     promptEn: 'White to move — find the immediate winning move!',
     fen: '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1',
@@ -55,11 +153,28 @@ const kProficiencyQuestions = <ProficiencyQuestion>[
     explanationEn: 'Sharp! Ra8# delivers an immediate back-rank checkmate.',
   ),
   ProficiencyQuestion(
-    id: 'prof_2_fork',
+    id: 'prof_2_opening_damiano',
     order: 2,
-    difficultyElo: 880,
-    titleAr: 'الاختبار 2/5 • شوكة الحصان المزدوجة',
-    titleEn: 'Test 2/5 • Royal Knight Fork',
+    difficultyElo: 820,
+    category: PlacementSkillCategory.openings,
+    titleAr: 'الموقف 2/8 • مبادئ الافتتاح ومعاقبة 2...f6؟',
+    titleEn: 'Position 2/8 • Opening Principle (Punishing 2...f6?)',
+    promptAr: 'الأبيض يلعب — الأسود أضعف وتر ملكه بنقلة f6! كيف تعاقبه فوراً؟',
+    promptEn: 'White to move — Black weakened the e8-h5 diagonal with f6! Strike now:',
+    fen: 'rnbqkbnr/pppp2pp/5p2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3',
+    acceptedBestUcis: ['f3e5'],
+    conceptHintAr: 'تضحية جريئة بالحصان على e5 تفتح كش الوزير القاتل من h5!',
+    conceptHintEn: 'Sacrificing the Knight on e5 opens the lethal Qh5+ diagonal!',
+    explanationAr: 'رائع! Nxe5! تضحية افتتاحية كلاسيكية: لو أخذ fxe5 تلعب Qh5+ وتكسب فوراً.',
+    explanationEn: 'Classic! Nxe5! punishes f6 instantly — fxe5 walks into Qh5+.',
+  ),
+  ProficiencyQuestion(
+    id: 'prof_3_fork',
+    order: 3,
+    difficultyElo: 960,
+    category: PlacementSkillCategory.tactics,
+    titleAr: 'الموقف 3/8 • شوكة الحصان الملكية',
+    titleEn: 'Position 3/8 • Royal Knight Fork',
     promptAr: 'الأبيض يلعب — هاجم قطعتين ثمينتين بنقلة واحدة!',
     promptEn: 'White to move — attack two valuable targets in one move!',
     fen: 'r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1',
@@ -70,34 +185,34 @@ const kProficiencyQuestions = <ProficiencyQuestion>[
     explanationEn: 'Correct! Nc7+ forks the King and the Rook cleanly.',
   ),
   ProficiencyQuestion(
-    id: 'prof_3_hanging_capture',
-    order: 3,
+    id: 'prof_4_hanging_capture',
+    order: 4,
     difficultyElo: 1120,
-    titleAr: 'الاختبار 3/5 • استغلال القطعة المعلقة',
-    titleEn: 'Test 3/5 • Winning an Undefended Piece',
-    promptAr: 'الأبيض يلعب — التقط الأفضلية الحاسمة بهجوم مزدوج على g4/d5!',
-    promptEn:
-        'White to move — spot the double attack to win material cleanly!',
+    category: PlacementSkillCategory.defense,
+    titleAr: 'الموقف 4/8 • قراءة القطع المعلّقة',
+    titleEn: 'Position 4/8 • Spotting Undefended Pieces',
+    promptAr: 'الأبيض يلعب — التقط الأفضلية الحاسمة بالضغط على القطع غير المحمية!',
+    promptEn: 'White to move — punish the undefended Black pieces!',
     fen: '4k3/8/8/3b4/6r1/8/3Q4/4K3 w - - 0 1',
     acceptedBestUcis: ['d2e2', 'd2d5'],
     conceptHintAr:
-        'الفيل على d5 معلق والرخ على g4 أيضاً غير محمي — فكّر كيف تربط بينهما!',
+        'الفيل على d5 معلق والرخ على g4 غير محمي — فكّر كيف تربط بينهما!',
     conceptHintEn:
-        'The Bishop on d5 is undefended and the Rook on g4 can also be pressured!',
+        'The Bishop on d5 is undefended and the Rook on g4 is also loose!',
     explanationAr:
-        'رائع! الفيل على d5 أو الهجوم المزدوج عبر Qe2+ يمنحك قطعة كاملة مجاناً.',
+        'ممتاز! Qe2+ أو Qxd5 يربح قطعة كاملة مستغلاً ضعف حماية قطع الخصم.',
     explanationEn:
-        'Well spotted! Capturing d5 or skewering via Qe2+ wins a full piece.',
+        'Well spotted! Qe2+ or Qxd5 wins a full piece cleanly.',
   ),
   ProficiencyQuestion(
-    id: 'prof_4_pin_tactic',
-    order: 4,
-    difficultyElo: 1380,
-    titleAr: 'الاختبار 4/5 • استثمار التثبيت القاتل',
-    titleEn: 'Test 4/5 • Exploiting an Absolute Pin',
-    promptAr: 'الأبيض يلعب — ضاعف الضغط على القطعة المثبتة أمام الملك!',
-    promptEn:
-        'White to move — pile pressure onto the pinned piece in front of the King!',
+    id: 'prof_5_pin_tactic',
+    order: 5,
+    difficultyElo: 1340,
+    category: PlacementSkillCategory.tactics,
+    titleAr: 'الموقف 5/8 • استثمار التثبيت القاتل',
+    titleEn: 'Position 5/8 • Exploiting an Absolute Pin',
+    promptAr: 'الأبيض يلعب — استغل التثبيت على العمود e لضرب المدافع!',
+    promptEn: 'White to move — exploit the pin along the e-file!',
     fen: '4k3/4n3/8/8/1B6/8/4R3/4K3 w - - 0 1',
     acceptedBestUcis: ['b4e7', 'e2e7'],
     conceptHintAr:
@@ -108,11 +223,28 @@ const kProficiencyQuestions = <ProficiencyQuestion>[
     explanationEn: 'Clean calculation! Bxe7 wins the pinned Knight immediately.',
   ),
   ProficiencyQuestion(
-    id: 'prof_5_endgame_promote',
-    order: 5,
-    difficultyElo: 1620,
-    titleAr: 'الاختبار 5/5 • تقنية المربعات المفتاحية في النهاية',
-    titleEn: 'Test 5/5 • Endgame Key-Square Technique',
+    id: 'prof_6_opening_pin',
+    order: 6,
+    difficultyElo: 1480,
+    category: PlacementSkillCategory.openings,
+    titleAr: 'الموقف 6/8 • تكتيك الافتتاح الإيطالي (تثبيت الحصان)',
+    titleEn: 'Position 6/8 • Italian Opening Pin',
+    promptAr: 'الأسود يلعب — ثبّت حصان الأبيض على f3 مع الوزير بنقلة افتتاحية قاتلة!',
+    promptEn: 'Black to move — pin White’s Knight on f3 to the Queen immediately!',
+    fen: 'r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 b - - 0 6',
+    acceptedBestUcis: ['c8g4'],
+    conceptHintAr: 'حرّك فيل c8 إلى g4 لتثبيت الحصان على f3 والضغط على الوسط.',
+    conceptHintEn: 'Develop your c8 Bishop to g4 to pin the f3 Knight against the Queen.',
+    explanationAr: 'نموذجي! Bg4 يربط الحصان مع الوزير ويمنع الأبيض من السيطرة على d4/d5 بسهولة.',
+    explanationEn: 'Textbook! Bg4 pins the Knight to the Queen and fights for the central squares.',
+  ),
+  ProficiencyQuestion(
+    id: 'prof_7_endgame_promote',
+    order: 7,
+    difficultyElo: 1680,
+    category: PlacementSkillCategory.endgame,
+    titleAr: 'الموقف 7/8 • تقنية المربعات المفتاحية',
+    titleEn: 'Position 7/8 • Endgame Key-Square Technique',
     promptAr:
         'الأبيض يلعب — حذارِ من فخ التعادل (Stalemate)! حرّك الملك أولاً لضمان الترقية:',
     promptEn:
@@ -120,13 +252,29 @@ const kProficiencyQuestions = <ProficiencyQuestion>[
     fen: '4k3/8/4K3/4P3/8/8/8/8 w - - 0 1',
     acceptedBestUcis: ['e6d6', 'e6f6'],
     conceptHintAr:
-        'دفع البيدق مباشرة e6 قد ينتهي بتعادل! وجّه الملك جانب البيدق (d6 أو f6).',
+        'دفع البيدق مباشرة e7؟ ينتهي بتعادل! وجّه الملك جانب البيدق (d6 أو f6).',
     conceptHintEn:
-        'Pushing e6 immediately walks into a draw! Step your King to d6 or f6.',
+        'Pushing the pawn immediately walks into a draw! Step your King to d6 or f6.',
     explanationAr:
         'احترافي! Kd6 أو Kf6 يسيطر على مربعي الترقية d7/f7 ويجبر البيدق على الوصول لوزير.',
     explanationEn:
         'Masterful! Stepping to d6 or f6 controls the promotion corridor.',
+  ),
+  ProficiencyQuestion(
+    id: 'prof_8_endgame_deflection',
+    order: 8,
+    difficultyElo: 1860,
+    category: PlacementSkillCategory.endgame,
+    titleAr: 'الموقف 8/8 • تشتيت المدافع في النهاية',
+    titleEn: 'Position 8/8 • Rook Endgame Checkmate Combination',
+    promptAr: 'الأبيض يلعب — أوجد التضحية الإجبارية لكش مات في نقلتين!',
+    promptEn: 'White to move — find the forcing sacrifice for Checkmate in 2!',
+    fen: '6k1/6p1/6K1/8/8/8/5r2/4R3 w - - 0 1',
+    acceptedBestUcis: ['e1e8'],
+    conceptHintAr: 'اضرب الصف الأخير بالرخ Re8+ لتجبر الرخ على التغطية!',
+    conceptHintEn: 'Invade the back rank with Re8+ to force the Rook to block!',
+    explanationAr: 'أداء أستاذ! Re8+ يجبر الأسود على Rf8 ثم Rxf8# كش مات إجبارية.',
+    explanationEn: 'Master calculation! Re8+ forces Rf8 and Rxf8# checkmate.',
   ),
 ];
 
@@ -135,7 +283,8 @@ class PlacementTestHelper {
 
   static int estimateElo(int score) {
     final clamped = score.clamp(0, kProficiencyQuestions.length);
-    return 550 + clamped * 220;
+    if (clamped <= 5) return 550 + clamped * 220;
+    return 1650 + (clamped - 5) * 100;
   }
 
   static String startingSectionForElo(int elo) {
@@ -143,6 +292,103 @@ class PlacementTestHelper {
     if (elo < 1150) return 'beginner_4';
     if (elo < 1450) return 'beginner_7';
     return 'endgame_1';
+  }
+
+  /// Evaluates the full 10-step diagnostic assessment (experience + playing style +
+  /// 8 multi-skill positions) to determine level, strengths, weaknesses, and Coach Plan.
+  static PlacementDiagnosis evaluateAssessment({
+    required PlayerExperienceBand experience,
+    required PlayerPlayStyle style,
+    required Map<String, bool> positionResults,
+  }) {
+    final total = kProficiencyQuestions.length;
+    var correct = 0;
+    var earnedWeight = 0.0;
+    var maxWeight = 0.0;
+
+    final catHits = <PlacementSkillCategory, int>{
+      for (final c in PlacementSkillCategory.values) c: 0,
+    };
+    final catTotals = <PlacementSkillCategory, int>{
+      for (final c in PlacementSkillCategory.values) c: 0,
+    };
+
+    for (final q in kProficiencyQuestions) {
+      final weight = (q.difficultyElo - 450) / 100.0;
+      maxWeight += weight;
+      catTotals[q.category] = (catTotals[q.category] ?? 0) + 1;
+      if (positionResults[q.id] == true) {
+        correct++;
+        earnedWeight += weight;
+        catHits[q.category] = (catHits[q.category] ?? 0) + 1;
+      }
+    }
+
+    final testRatio = maxWeight > 0 ? (earnedWeight / maxWeight) : 0.0;
+    final positionElo = (520 + testRatio * 1450).round();
+    // Blend 70% practical board performance + 30% self-reported experience
+    final blendedElo = ((positionElo * 0.72) + (experience.baseElo * 0.28))
+        .round()
+        .clamp(450, 2100);
+    final stage =
+        PlayerCalibrationService.recommendedChapterIndexForElo(blendedElo) + 1;
+
+    PlacementSkillCategory strongest = PlacementSkillCategory.tactics;
+    PlacementSkillCategory weakest = PlacementSkillCategory.defense;
+    var bestRate = -1.0;
+    var worstRate = 2.0;
+    for (final c in PlacementSkillCategory.values) {
+      final t = catTotals[c] ?? 0;
+      if (t == 0) continue;
+      final r = (catHits[c] ?? 0) / t;
+      if (r > bestRate) {
+        bestRate = r;
+        strongest = c;
+      }
+      if (r < worstRate) {
+        worstRate = r;
+        weakest = c;
+      }
+    }
+    if (strongest == weakest) {
+      weakest = PlacementSkillCategory.endgame;
+    }
+
+    final strengthAr = correct >= 6
+        ? 'رؤية قوية في «${strongest.label(true)}» ($correct من $total مواقف صحيحة).'
+        : 'أفضل مهاراتك حالياً في «${strongest.label(true)}» مع أسلوب ${style.label(true)}.';
+    final strengthEn = correct >= 6
+        ? 'Sharp calculation in ${strongest.label(false)} ($correct/$total solved cleanly).'
+        : 'Best natural instinct in ${strongest.label(false)} with a ${style.label(false)} style.';
+
+    final weaknessAr = correct == total
+        ? 'التركيز القادم: رفع الدقة العملية في «${weakest.label(true)}» للعبور فوق ${blendedElo + 120}.'
+        : 'نقطة التحسين الأكبر الآن: «${weakest.label(true)}» وتفادي الأخطاء تحت الضغط.';
+    final weaknessEn = correct == total
+        ? 'Next frontier: pushing ${weakest.label(false)} precision past ${blendedElo + 120}.'
+        : 'Biggest growth gap detected: ${weakest.label(false)}.';
+
+    final decisionAr =
+        'قرّر المدرب ضبط مسارك على المرحلة $stage (Elo $blendedElo)، والبدء فوراً بألغاز «${weakest.label(true)}» ثم درسك المخصّص.';
+    final decisionEn =
+        'Your Coach placed you at Stage $stage (Elo $blendedElo) and locked today’s plan onto ${weakest.label(false)} + Stage $stage lessons.';
+
+    return PlacementDiagnosis(
+      correctCount: correct,
+      totalPositions: total,
+      estimatedElo: blendedElo,
+      recommendedStage: stage,
+      experience: experience,
+      style: style,
+      strongestCategory: strongest,
+      weakestCategory: weakest,
+      strengthNoteAr: strengthAr,
+      strengthNoteEn: strengthEn,
+      weaknessNoteAr: weaknessAr,
+      weaknessNoteEn: weaknessEn,
+      coachDecisionAr: decisionAr,
+      coachDecisionEn: decisionEn,
+    );
   }
 }
 

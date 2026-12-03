@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/audio/voice_coach_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/services/external_ai_coach_service.dart';
 import '../../core/storage/app_storage.dart';
@@ -46,11 +47,29 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   int? _selectedQuizIdx;
   bool _lessonCompleted = false;
   int _sessionToken = 0;
+  late final VoiceCoachService _voiceCoach;
 
   @override
   void initState() {
     super.initState();
+    _voiceCoach = ref.read(voiceCoachProvider);
     _initStep(0);
+  }
+
+  @override
+  void dispose() {
+    _voiceCoach.stop();
+    super.dispose();
+  }
+
+  void _speakCurrentStep({bool force = false}) {
+    final settings = ref.read(settingsProvider);
+    if (!force && (!settings.voiceCoachEnabled || !settings.voiceAutoRead)) {
+      return;
+    }
+    final text = _currentSnippet.comment(settings.isArabic).trim();
+    if (text.isEmpty) return;
+    _voiceCoach.speak(text, isArabic: settings.isArabic);
   }
 
   LotusCourseSnippet get _currentSnippet => widget.lesson.snippets[_stepIndex];
@@ -68,6 +87,9 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     _boardState = TutorialBoardState.fromFen(sn.fen);
     _orientation = _boardState.sideToMove;
     _stepCompleted = !sn.isInteractive;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _speakCurrentStep();
+    });
   }
 
   Set<Shape> _buildShapes() {
@@ -404,9 +426,23 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    sn.comment(isAr),
-                    style: const TextStyle(fontSize: 14.5, height: 1.45),
+                  Builder(
+                    builder: (_) {
+                      final body = sn.comment(isAr).trim();
+                      final displayText = body.isNotEmpty
+                          ? body
+                          : (sn.isInteractive
+                              ? (isAr
+                                  ? 'أوجد النقلة الصحيحة على الرقعة لإكمال هذه الخطوة.'
+                                  : 'Find the correct move on the board to complete this step.')
+                              : (isAr
+                                  ? 'تأمّل هذا الموقف على الرقعة ثم اضغط التالي للمتابعة.'
+                                  : 'Observe this position on the board, then tap Next to continue.'));
+                      return Text(
+                        displayText,
+                        style: const TextStyle(fontSize: 14.5, height: 1.45),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -473,8 +509,7 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
                           if (_stepIndex < total - 1) {
                             setState(() => _initStep(_stepIndex + 1));
                           } else {
-                            _maybeCompleteLesson();
-                            Navigator.of(context).pop();
+                            _finishAndAdvance(context, isAr);
                           }
                         },
                   icon: Icon(
@@ -503,7 +538,24 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
         ),
         actions: [
           IconButton(
-            tooltip: isAr ? 'اسأل المدرب الذكي ✨' : 'Ask AI Coach',
+            tooltip: isAr ? 'التعليق الصوتي' : 'Voice-over',
+            onPressed: () {
+              final next = !settings.voiceCoachEnabled;
+              ref.read(settingsProvider.notifier).setVoiceCoachEnabled(next);
+              if (next) {
+                _speakCurrentStep(force: true);
+              } else {
+                _voiceCoach.stop();
+              }
+            },
+            icon: Icon(
+              settings.voiceCoachEnabled
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_outlined,
+            ),
+          ),
+          IconButton(
+            tooltip: isAr ? 'إظهار الشرح' : 'Show explanation',
             onPressed: () {
               AiCoachSheet.show(
                 context,
@@ -566,6 +618,119 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+
+  ({LotusCourseChapter chapter, LotusCourseLesson lesson})? _findNextLesson() {
+    final chapterLessons = widget.chapter.allLessons;
+    final curIdx = chapterLessons.indexWhere((l) => l.id == widget.lesson.id);
+    if (curIdx >= 0 && curIdx + 1 < chapterLessons.length) {
+      return (chapter: widget.chapter, lesson: chapterLessons[curIdx + 1]);
+    }
+    final db = ref.read(lotusCoursesDatabaseProvider).value;
+    if (db != null) {
+      final chIdx = db.chapters
+          .indexWhere((c) => c.chapterId == widget.chapter.chapterId);
+      if (chIdx >= 0 && chIdx + 1 < db.chapters.length) {
+        final nextCh = db.chapters[chIdx + 1];
+        if (nextCh.allLessons.isNotEmpty) {
+          return (chapter: nextCh, lesson: nextCh.allLessons.first);
+        }
+      }
+    }
+    return null;
+  }
+
+  void _finishAndAdvance(BuildContext context, bool isAr) {
+    _maybeCompleteLesson();
+    final next = _findNextLesson();
+    if (next == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final stats = ref.read(userStatsProvider);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(22, 6, 22, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: AppColors.emerald.withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: AppColors.emerald,
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isAr ? 'أحسنت! اكتمل الدرس' : 'Lesson Complete!',
+                        style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                      ),
+                      Text(
+                        isAr
+                            ? '+${widget.lesson.xpReward} XP • سلسلتك ${stats.currentDailyStreak} أيام'
+                            : '+${widget.lesson.xpReward} XP • ${stats.currentDailyStreak}-day streak',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Theme.of(ctx).hintColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).pushReplacement(
+                  MaterialPageRoute<void>(
+                    builder: (_) => LotusLessonPlayerPage(
+                      chapter: next.chapter,
+                      lesson: next.lesson,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.arrow_forward_rounded, size: 19),
+              label: Text(
+                isAr
+                    ? 'الدرس التالي: ${next.lesson.title(true)}'
+                    : 'Next: ${next.lesson.title(false)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).pop();
+              },
+              child: Text(isAr ? 'العودة إلى السلم' : 'Back to Ladder'),
+            ),
+          ],
         ),
       ),
     );

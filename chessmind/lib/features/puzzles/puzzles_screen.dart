@@ -15,11 +15,18 @@ import 'puzzles_controller.dart';
 
 const String _allBracketsKey = '__all__';
 
-class PuzzlesScreen extends ConsumerWidget {
+class PuzzlesScreen extends ConsumerStatefulWidget {
   const PuzzlesScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PuzzlesScreen> createState() => _PuzzlesScreenState();
+}
+
+class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
+  bool _showAdvancedFilters = false;
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final s = AppStrings.of(settings.isArabic);
     final isAr = settings.isArabic;
@@ -29,36 +36,52 @@ class PuzzlesScreen extends ConsumerWidget {
 
     final puzzle = pState.currentPuzzle;
     final alreadySolved = stats.puzzlesSolvedIds.contains(puzzle.id);
+    final showFilters = _showAdvancedFilters || pState.isRushMode;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
           s.navPuzzles,
-          style: const TextStyle(fontWeight: FontWeight.w700),
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () =>
+                setState(() => _showAdvancedFilters = !_showAdvancedFilters),
+            icon: Icon(
+              _showAdvancedFilters ? Icons.close_rounded : Icons.tune_rounded,
+              size: 16,
+            ),
+            label: Text(
+              isAr ? 'فلاتر' : 'Filters',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
           Container(
-            margin: const EdgeInsetsDirectional.only(end: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            margin: const EdgeInsetsDirectional.only(end: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
             decoration: BoxDecoration(
-              color: AppColors.amber.withValues(alpha: 0.16),
+              color: Theme.of(context).colorScheme.surface,
               borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: Theme.of(context).dividerColor,
+                width: 0.75,
+              ),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(
                   Icons.local_fire_department_rounded,
-                  size: 16,
+                  size: 15,
                   color: AppColors.amber,
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 5),
                 Text(
                   '${stats.puzzleStreak}  •  ${stats.puzzleElo}',
                   style: const TextStyle(
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     fontSize: 12.5,
-                    color: AppColors.amber,
                   ),
                 ),
               ],
@@ -97,22 +120,26 @@ class PuzzlesScreen extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _buildModeAndFiltersBar(
-                            context,
-                            s: s,
-                            pState: pState,
-                            ctrl: ctrl,
-                            horizontalPadding: EdgeInsets.zero,
-                          ),
-                          const SizedBox(height: 6),
-                          if (!pState.isRushMode) ...[
-                            _buildThemeBar(
+                          if (showFilters) ...[
+                            _buildModeAndFiltersBar(
+                              context,
                               s: s,
                               pState: pState,
                               ctrl: ctrl,
-                              padding: EdgeInsets.zero,
+                              horizontalPadding: EdgeInsets.zero,
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 6),
+                          ],
+                          if (!pState.isRushMode) ...[
+                            if (showFilters) ...[
+                              _buildThemeBar(
+                                s: s,
+                                pState: pState,
+                                ctrl: ctrl,
+                                padding: EdgeInsets.zero,
+                              ),
+                              const SizedBox(height: 10),
+                            ],
                             _PuzzleHeaderCard(
                               puzzle: puzzle,
                               pState: pState,
@@ -154,26 +181,29 @@ class PuzzlesScreen extends ConsumerWidget {
                 constraints: const BoxConstraints(maxWidth: 980),
                 child: Column(
                   children: [
-                    _buildModeAndFiltersBar(
-                      context,
-                      s: s,
-                      pState: pState,
-                      ctrl: ctrl,
-                      horizontalPadding: const EdgeInsets.fromLTRB(
-                        12,
-                        2,
-                        12,
-                        6,
-                      ),
-                    ),
-                    if (!pState.isRushMode) ...[
-                      _buildThemeBar(
+                    if (showFilters)
+                      _buildModeAndFiltersBar(
+                        context,
                         s: s,
                         pState: pState,
                         ctrl: ctrl,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        horizontalPadding: const EdgeInsets.fromLTRB(
+                          12,
+                          2,
+                          12,
+                          6,
+                        ),
                       ),
-                      const SizedBox(height: 6),
+                    if (!pState.isRushMode) ...[
+                      if (showFilters) ...[
+                        _buildThemeBar(
+                          s: s,
+                          pState: pState,
+                          ctrl: ctrl,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: _PuzzleHeaderCard(
@@ -291,10 +321,11 @@ class PuzzlesScreen extends ConsumerWidget {
 
     return Padding(
       padding: horizontalPadding,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
             FilterChip(
               avatar: const Icon(Icons.tune_rounded, size: 16),
               label: Text(
@@ -456,8 +487,7 @@ class PuzzlesScreen extends ConsumerWidget {
             ],
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildThemeBar({

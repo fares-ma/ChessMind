@@ -609,7 +609,7 @@ def main() -> int:
     parser.add_argument(
         "--maui-cc0",
         type=Path,
-        default=root / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "puzzles_cc0.tsv.gz",
+        default=root / "shared" / "content" / "puzzles_cc0.tsv.gz",
     )
     parser.add_argument("--lichess-url", type=str, default=DEFAULT_LICHESS_PUZZLE_URL)
     parser.add_argument("--lichess-file", type=Path, default=None)

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <!-- ChessMind Geometric Anubis Knight + Gold Spark centered inside 66% Adaptive Safe Zone -->
+    <group
+        android:pivotX="128"
+        android:pivotY="128"
+        android:scaleX="0.65"
+        android:scaleY="0.65">
+        <path
+            android:fillColor="#F5F6F8"
+            android:pathData="M113,34 L99.5,52 L103,71 L113,62.5 Z" />
+        <path
+            android:fillColor="#F5F6F8"
+            android:pathData="M143,34 L156.5,52 L153,71 L143,62.5 Z" />
+        <path
+            android:fillColor="#F5F6F8"
+            android:pathData="M98,84 L116,102 L121.5,148 L115,148 L115,141 L98,110 Z" />
+        <path
+            android:fillColor="#F5F6F8"
+            android:pathData="M158,84 L140,102 L134.5,148 L141,148 L141,141 L158,110 Z" />
+        <path
+            android:fillColor="#F5F6F8"
+            android:pathData="M115,155 L141,155 L136,166.5 L120,166.5 Z" />
+        <path
+            android:fillColor="#F5F6F8"
+            android:pathData="M103.5,129 L85,179 L100,194 L84,206.5 L84,211 L172,211 L172,206.5 L156,194 L171,179 L152.5,129 L146.5,141 L146.5,159 L133.5,172 L131.5,198 L124.5,198 L122.5,172 L109.5,159 L109.5,141 Z" />
+        <path
+            android:fillColor="#E0A614"
+            android:pathData="M128,29 Q129.5,74.5 146.5,78 Q129.5,81.5 128,127 Q126.5,81.5 109.5,78 Q126.5,74.5 128,29 Z" />
+        <path
+            android:fillColor="#E0A614"
+            android:pathData="M82,217.5 L174,217.5 L178,226.5 L78,226.5 Z" />
+    </group>
+</vector>

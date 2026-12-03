@@ -35,9 +35,8 @@ Chess/
 │   ├── app/                   # REST API (/v1/*), AI Coach proxy, landing.py, static assets
 │   └── tests/                 # Pytest suite
 ├── shared/                    # OpenAPI contract, shared bilingual curriculum & ETL scripts
-├── e2e_tests/                 # Cross-platform E2E & contract verification suite
-├── docs/                      # Architecture & v7.1 design specifications
-├── ChessMindMaui/             # Archived .NET MAUI prototype (reference archive)
+├── e2e_tests/                 # Flutter & contract E2E verification suite
+├── docs/                      # Architecture & design specifications
 └── .github/workflows/         # CI (Flutter + Rust + Server) & macOS iOS .ipa builder
 ```
 

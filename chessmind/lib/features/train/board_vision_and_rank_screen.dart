@@ -5,6 +5,7 @@ import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/storage/app_storage.dart';
@@ -496,7 +497,11 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
                                         FilledButton(
                                           onPressed: () {
                                             Navigator.of(ctx).pop();
-                                            Navigator.of(context).pop();
+                                            if (context.canPop()) {
+                                              context.pop();
+                                            } else {
+                                              context.go('/train');
+                                            }
                                           },
                                           child: Text(
                                             isAr ? 'حسناً' : 'OK',

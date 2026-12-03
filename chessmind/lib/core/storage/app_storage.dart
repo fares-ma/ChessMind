@@ -72,8 +72,8 @@ class SavedGame {
 class AppSettings {
   const AppSettings({
     this.locale = const Locale('ar'),
-    this.themeMode = ThemeMode.dark,
-    this.accentTheme = AppAccentTheme.appleObsidian,
+    this.themeMode = ThemeMode.system,
+    this.accentTheme = AppAccentTheme.lotusMonochrome,
     this.boardTheme = BoardThemeOption.walnut,
     this.pieceSet = PieceSetOption.chessnut,
     this.soundEnabled = true,
@@ -81,13 +81,14 @@ class AppSettings {
     this.showCoordinates = true,
     this.showEvalBarInPlay = true,
     this.voiceCoachEnabled = true,
-    this.voiceAutoRead = true,
+    this.voiceAutoRead = false,
     this.lichessUsername = '',
     this.chessComUsername = '',
     this.cloudEvalEnabled = true,
     this.lichessApiToken = '',
     this.serverBaseUrl = ChessMindApiClient.defaultBaseUrl,
     this.serverApiKey = '',
+    this.useCloudServer = false,
     this.blindfoldTrainingEnabled = false,
     this.dailyReminderEnabled = false,
     this.dailyReminderHour = 20,
@@ -103,6 +104,13 @@ class AppSettings {
     this.displayName = '',
     this.playMode = 'coaching',
     this.reduceVisualEffects = false,
+    this.puzzleRetryAfterMistake = true,
+    this.showPossibleMoves = true,
+    this.fastMoves = false,
+    this.zenMode = false,
+    this.colorBlindMode = false,
+    this.autoCoachEnabled = true,
+    this.cloudAiCoachEnabled = false,
   });
 
   final Locale locale;
@@ -122,6 +130,7 @@ class AppSettings {
   final String lichessApiToken;
   final String serverBaseUrl;
   final String serverApiKey;
+  final bool useCloudServer;
   final bool blindfoldTrainingEnabled;
   final bool dailyReminderEnabled;
   final int dailyReminderHour;
@@ -137,6 +146,13 @@ class AppSettings {
   final String displayName;
   final String playMode; // 'coaching' | 'match'
   final bool reduceVisualEffects;
+  final bool puzzleRetryAfterMistake;
+  final bool showPossibleMoves;
+  final bool fastMoves;
+  final bool zenMode;
+  final bool colorBlindMode;
+  final bool autoCoachEnabled;
+  final bool cloudAiCoachEnabled;
 
   bool get isArabic => locale.languageCode == 'ar';
   bool get isRegisteredAccount => accountType == 'registered' && accountEmail.isNotEmpty;
@@ -160,6 +176,7 @@ class AppSettings {
     String? lichessApiToken,
     String? serverBaseUrl,
     String? serverApiKey,
+    bool? useCloudServer,
     bool? blindfoldTrainingEnabled,
     bool? dailyReminderEnabled,
     int? dailyReminderHour,
@@ -175,6 +192,13 @@ class AppSettings {
     String? displayName,
     String? playMode,
     bool? reduceVisualEffects,
+    bool? puzzleRetryAfterMistake,
+    bool? showPossibleMoves,
+    bool? fastMoves,
+    bool? zenMode,
+    bool? colorBlindMode,
+    bool? autoCoachEnabled,
+    bool? cloudAiCoachEnabled,
   }) =>
       AppSettings(
         locale: locale ?? this.locale,
@@ -194,6 +218,7 @@ class AppSettings {
         lichessApiToken: lichessApiToken ?? this.lichessApiToken,
         serverBaseUrl: serverBaseUrl ?? this.serverBaseUrl,
         serverApiKey: serverApiKey ?? this.serverApiKey,
+        useCloudServer: useCloudServer ?? this.useCloudServer,
         blindfoldTrainingEnabled:
             blindfoldTrainingEnabled ?? this.blindfoldTrainingEnabled,
         dailyReminderEnabled:
@@ -212,6 +237,14 @@ class AppSettings {
         displayName: displayName ?? this.displayName,
         playMode: playMode ?? this.playMode,
         reduceVisualEffects: reduceVisualEffects ?? this.reduceVisualEffects,
+        puzzleRetryAfterMistake:
+            puzzleRetryAfterMistake ?? this.puzzleRetryAfterMistake,
+        showPossibleMoves: showPossibleMoves ?? this.showPossibleMoves,
+        fastMoves: fastMoves ?? this.fastMoves,
+        zenMode: zenMode ?? this.zenMode,
+        colorBlindMode: colorBlindMode ?? this.colorBlindMode,
+        autoCoachEnabled: autoCoachEnabled ?? this.autoCoachEnabled,
+        cloudAiCoachEnabled: cloudAiCoachEnabled ?? this.cloudAiCoachEnabled,
       );
 }
 
@@ -449,6 +482,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   static const _kLichessToken = 'settings_lichess_token';
   static const _kServerBaseUrl = 'settings_server_base_url';
   static const _kServerApiKey = 'settings_server_api_key';
+  static const _kUseCloudServer = 'settings_use_cloud_server';
   static const _kBlindfold = 'settings_blindfold';
   static const _kReminderEnabled = 'settings_reminder_enabled';
   static const _kReminderHour = 'settings_reminder_hour';
@@ -466,6 +500,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
   static const _kAccentTheme = 'settings_accent_theme';
   static const _kPlayMode = 'settings_play_mode';
   static const _kReduceEffects = 'settings_reduce_visual_effects';
+  static const _kPuzzleRetry = 'settings_puzzle_retry_after_mistake';
+  static const _kShowPossibleMoves = 'settings_show_possible_moves';
+  static const _kFastMoves = 'settings_fast_moves';
+  static const _kZenMode = 'settings_zen_mode';
+  static const _kColorBlind = 'settings_color_blind_mode';
+  static const _kAutoCoach = 'settings_auto_coach_enabled';
+  static const _kCloudAiCoach = 'settings_cloud_ai_coach_enabled';
   static const _kDeviceId = 'sync_device_id';
 
   static const String epochFallbackIso = '1970-01-01T00:00:00Z';
@@ -490,8 +531,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
   AppSettings build() {
     final prefs = ref.watch(sharedPreferencesProvider);
     final lang = prefs.getString(_kLocale) ?? 'ar';
-    final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.dark.index;
-    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.appleObsidian.index;
+    final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
+    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.lotusMonochrome.index;
     final boardIdx = prefs.getInt(_kBoard) ?? BoardThemeOption.walnut.index;
     final pieceIdx = prefs.getInt(_kPiece) ?? PieceSetOption.chessnut.index;
     final baseUrl =
@@ -530,13 +571,14 @@ class SettingsNotifier extends Notifier<AppSettings> {
       showCoordinates: prefs.getBool(_kCoords) ?? true,
       showEvalBarInPlay: prefs.getBool(_kEvalBar) ?? true,
       voiceCoachEnabled: prefs.getBool(_kVoiceCoach) ?? true,
-      voiceAutoRead: prefs.getBool(_kVoiceAutoRead) ?? true,
+      voiceAutoRead: prefs.getBool(_kVoiceAutoRead) ?? false,
       lichessUsername: prefs.getString(_kLichessUser) ?? '',
       chessComUsername: prefs.getString(_kChessComUser) ?? '',
       cloudEvalEnabled: prefs.getBool(_kCloudEval) ?? true,
       lichessApiToken: prefs.getString(_kLichessToken) ?? '',
       serverBaseUrl: baseUrl,
       serverApiKey: apiKey,
+      useCloudServer: prefs.getBool(_kUseCloudServer) ?? false,
       blindfoldTrainingEnabled: prefs.getBool(_kBlindfold) ?? false,
       dailyReminderEnabled: prefs.getBool(_kReminderEnabled) ?? false,
       dailyReminderHour: (prefs.getInt(_kReminderHour) ?? 20).clamp(0, 23),
@@ -552,6 +594,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
       displayName: prefs.getString(_kDisplayName) ?? '',
       playMode: prefs.getString(_kPlayMode) ?? 'coaching',
       reduceVisualEffects: prefs.getBool(_kReduceEffects) ?? false,
+      puzzleRetryAfterMistake: prefs.getBool(_kPuzzleRetry) ?? true,
+      showPossibleMoves: prefs.getBool(_kShowPossibleMoves) ?? true,
+      fastMoves: prefs.getBool(_kFastMoves) ?? false,
+      zenMode: prefs.getBool(_kZenMode) ?? false,
+      colorBlindMode: prefs.getBool(_kColorBlind) ?? false,
+      autoCoachEnabled: prefs.getBool(_kAutoCoach) ?? true,
+      cloudAiCoachEnabled: prefs.getBool(_kCloudAiCoach) ?? false,
     );
   }
 
@@ -647,6 +696,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
     _prefs.setString(_kLichessToken, trimmed);
   }
 
+  void setUseCloudServer(bool enabled) {
+    state = state.copyWith(useCloudServer: enabled);
+    _prefs.setBool(_kUseCloudServer, enabled);
+    _touchSettings();
+  }
+
   void setServerConfig({required String baseUrl, required String apiKey}) {
     final cleanUrl = baseUrl.trim().isEmpty
         ? ChessMindApiClient.defaultBaseUrl
@@ -721,6 +776,48 @@ class SettingsNotifier extends Notifier<AppSettings> {
   void setReduceVisualEffects(bool val) {
     state = state.copyWith(reduceVisualEffects: val);
     _prefs.setBool(_kReduceEffects, val);
+    _touchSettings();
+  }
+
+  void setPuzzleRetryAfterMistake(bool val) {
+    state = state.copyWith(puzzleRetryAfterMistake: val);
+    _prefs.setBool(_kPuzzleRetry, val);
+    _touchSettings();
+  }
+
+  void setShowPossibleMoves(bool val) {
+    state = state.copyWith(showPossibleMoves: val);
+    _prefs.setBool(_kShowPossibleMoves, val);
+    _touchSettings();
+  }
+
+  void setFastMoves(bool val) {
+    state = state.copyWith(fastMoves: val);
+    _prefs.setBool(_kFastMoves, val);
+    _touchSettings();
+  }
+
+  void setZenMode(bool val) {
+    state = state.copyWith(zenMode: val);
+    _prefs.setBool(_kZenMode, val);
+    _touchSettings();
+  }
+
+  void setColorBlindMode(bool val) {
+    state = state.copyWith(colorBlindMode: val);
+    _prefs.setBool(_kColorBlind, val);
+    _touchSettings();
+  }
+
+  void setAutoCoachEnabled(bool val) {
+    state = state.copyWith(autoCoachEnabled: val);
+    _prefs.setBool(_kAutoCoach, val);
+    _touchSettings();
+  }
+
+  void setCloudAiCoachEnabled(bool val) {
+    state = state.copyWith(cloudAiCoachEnabled: val);
+    _prefs.setBool(_kCloudAiCoach, val);
     _touchSettings();
   }
 
@@ -1342,9 +1439,10 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _prefs.setString(_kMistakeCards, jsonEncode(map));
   }
 
-  void savePlacementResult({required int score}) {
+  void savePlacementResult({required int score, int? explicitElo}) {
     final clamped = score.clamp(0, kProficiencyQuestions.length);
-    final estElo = PlacementTestHelper.estimateElo(clamped);
+    final estElo = explicitElo?.clamp(450, 2500) ??
+        PlacementTestHelper.estimateElo(clamped);
     final act = _recordTodayActivity(state);
     final nextXp = state.xp + 40;
     state = state.copyWith(
@@ -1365,6 +1463,23 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _prefs.setString(_kPlacementCompletedAt, nowUtc);
     _prefs.setString(_kTrainingPlanUpdatedAt, nowUtc);
     _prefs.setInt(_kXp, nextXp);
+    _markDirty();
+  }
+
+  /// Persists the player's verified Elo from Lichess / Chess.com so the Snake
+  /// Path and 90-day roadmap start at their true level (skipping beginner basics).
+  void saveOnlineCalibrationElo(int elo) {
+    final clamped = elo.clamp(400, 3500);
+    final nowUtc = DateTime.now().toUtc().toIso8601String();
+    state = state.copyWith(
+      placementCompleted: true,
+      placementEstimatedElo: clamped,
+      pendingSyncDirty: true,
+    );
+    _prefs.setBool(_kPlacementDone, true);
+    _prefs.setInt(_kPlacementElo, clamped);
+    _prefs.setString(_kPlacementCompletedAt, nowUtc);
+    _prefs.setString(_kTrainingPlanUpdatedAt, nowUtc);
     _markDirty();
   }
 
@@ -1423,7 +1538,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
       updatedAtIso: normalizeUtcIso(game.updatedAtIso, fallback: nowUtc),
     );
     final updated = [stamped, ...state.savedGames.where((g) => g.id != game.id)];
-    final trimmed = updated.take(40).toList();
+    final trimmed = updated.take(60).toList();
     final nextXp = state.xp + 15;
     final act = _recordTodayActivity(state);
     state = state.copyWith(
@@ -1440,6 +1555,43 @@ class UserStatsNotifier extends Notifier<UserStats> {
       trimmed.map((g) => jsonEncode(g.toJson())).toList(),
     );
     _prefs.setInt(_kXp, nextXp);
+    _markDirty();
+  }
+
+  /// Atomically merges a batch of imported online games (Lichess / Chess.com)
+  /// without inflating XP or writing SharedPreferences per game.
+  void saveImportedGamesBatch(List<SavedGame> imported) {
+    if (imported.isEmpty) return;
+    final nowUtc = DateTime.now().toUtc().toIso8601String();
+    final byId = <String, SavedGame>{
+      for (final existing in state.savedGames) existing.id: existing,
+    };
+    for (final game in imported) {
+      if (game.id.isEmpty || game.pgn.trim().isEmpty) continue;
+      byId[game.id] = SavedGame(
+        id: game.id,
+        title: game.title,
+        white: game.white,
+        black: game.black,
+        result: game.result,
+        pgn: game.pgn,
+        playedAtIso: normalizeUtcIso(game.playedAtIso, fallback: nowUtc),
+        mode: normalizeGameModeWire(game.mode),
+        moveCount: game.moveCount,
+        updatedAtIso: normalizeUtcIso(game.updatedAtIso, fallback: nowUtc),
+      );
+    }
+    final merged = byId.values.toList()
+      ..sort((a, b) => b.playedAtIso.compareTo(a.playedAtIso));
+    final trimmed = merged.take(60).toList();
+    state = state.copyWith(
+      savedGames: trimmed,
+      pendingSyncDirty: true,
+    );
+    _prefs.setStringList(
+      _kGames,
+      trimmed.map((g) => jsonEncode(g.toJson())).toList(),
+    );
     _markDirty();
   }
 

@@ -338,11 +338,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(OpeningsScreen), findsOneWidget);
 
-      // Switch to Repertoire tab and Flash Mode tab
-      await tester.tap(find.text('ترسانتي'));
+      // Switch to Course (Repertoire) tab and Drill (Flash Mode) tab
+      await tester.tap(find.text('الدورة'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('فلاش (تكرار متباعد)'));
+      await tester.tap(find.text('تمرين'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('ابدأ جلسة الفلاش'));

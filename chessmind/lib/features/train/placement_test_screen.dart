@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:chessground/chessground.dart';
@@ -11,9 +12,16 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
+import '../../core/widgets/lotus_components.dart';
+import '../account/auto_blunder_service.dart';
+import '../account/chess_accounts_service.dart';
 import 'placement_and_roadmap.dart';
 
-/// 5-position calibrated Placement Test (`550 + score * 220` Elo).
+/// Complete 10-step Diagnostic Placement Assessment:
+/// 1) Background & Playing Style questionnaire
+/// 2-9) 8 Multi-Domain Chess Positions (Tactics, Openings, Defense, Endgames)
+/// 10) Integrated Diagnosis Card (Level, Stage, Strengths, Weaknesses, Coach Decision)
+///     -> enters `/train` cleanly via `context.go('/train')` (never black screens!).
 class PlacementTestScreen extends ConsumerStatefulWidget {
   const PlacementTestScreen({super.key});
 
@@ -23,13 +31,21 @@ class PlacementTestScreen extends ConsumerStatefulWidget {
 }
 
 class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
+  // Phase 0: Style & Experience | Phase 1: Interactive Positions | Phase 2: Integrated Diagnosis
+  int _phase = 0;
+  PlayerExperienceBand _experience = PlayerExperienceBand.casual;
+  PlayerPlayStyle _style = PlayerPlayStyle.balanced;
+
   int _index = 0;
-  int _score = 0;
+  final Map<String, bool> _results = {};
   bool _answered = false;
   bool _correct = false;
   bool _showHint = false;
   late Position _pos;
+  late Side _initialTurn;
   Move? _lastMove;
+
+  PlacementDiagnosis? _diagnosis;
 
   @override
   void initState() {
@@ -46,6 +62,7 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
     _showHint = false;
     _lastMove = null;
     _pos = Chess.fromSetup(Setup.parseFen(kProficiencyQuestions[idx].fen));
+    _initialTurn = _pos.turn;
   }
 
   void _onMove(Move move) {
@@ -63,8 +80,57 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
       _lastMove = norm;
       _answered = true;
       _correct = isRight;
-      if (isRight) _score++;
+      _results[_q.id] = isRight;
     });
+  }
+
+  Future<void> _finishAndDiagnose() async {
+    final diag = PlacementTestHelper.evaluateAssessment(
+      experience: _experience,
+      style: _style,
+      positionResults: _results,
+    );
+    ref.read(userStatsProvider.notifier).savePlacementResult(
+          score: diag.correctCount,
+          explicitElo: diag.estimatedElo,
+        );
+    ref
+        .read(settingsProvider.notifier)
+        .setPreferredFocus(diag.weakestCategory.focusKey);
+
+    // Seed an initial personalized CoachStudyDigest so Guided Chain immediately matches!
+    final digest = CoachStudyDigest(
+      analyzedGamesCount: 0,
+      mistakesCount: math.max(0, diag.totalPositions - diag.correctCount),
+      primaryTheme: diag.weakestCategory.digestTheme,
+      createdAtIso: DateTime.now().toUtc().toIso8601String(),
+    );
+    await ref.read(sharedPreferencesProvider).setString(
+          'coach_latest_digest_json',
+          jsonEncode(digest.toJson()),
+        );
+    ref.invalidate(accountSyncProvider);
+
+    if (!mounted) return;
+    setState(() {
+      _diagnosis = diag;
+      _phase = 2;
+    });
+  }
+
+  void _handleSafeExit() {
+    if (context.canPop()) {
+      context.pop();
+    } else if (ref.read(settingsProvider).hasCompletedOnboarding) {
+      context.go('/train');
+    } else {
+      context.go('/onboarding');
+    }
+  }
+
+  void _enterGuidedApp() {
+    ref.read(settingsProvider.notifier).completeOnboarding();
+    context.go('/train');
   }
 
   @override
@@ -72,14 +138,158 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
     final settings = ref.watch(settingsProvider);
     final isAr = settings.isArabic;
     final s = AppStrings.of(isAr);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
 
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleSafeExit();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: _handleSafeExit,
+          ),
+          title: Text(
+            _phase == 2
+                ? (isAr ? 'نتيجة التشخيص المخصّص' : 'Your Diagnostic Result')
+                : (isAr
+                    ? 'اختبار تحديد المستوى والأسلوب'
+                    : 'Level & Style Assessment'),
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+          ),
+        ),
+        body: SafeArea(
+          child: switch (_phase) {
+            0 => _buildStylePhase(isAr, theme, muted),
+            2 => _buildDiagnosisPhase(isAr, theme, isDark, muted),
+            _ => _buildBoardTestPhase(settings, isAr, s, theme, muted),
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStylePhase(bool isAr, ThemeData theme, Color muted) {
+    final isDark = theme.brightness == Brightness.dark;
+    return WideReadingColumn(
+      maxWidth: 640,
+      horizontalPadding: 20,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(0, 12, 0, 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LinearProgressIndicator(
+              value: 0.1,
+              minHeight: 7,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              isAr
+                  ? 'أخبرنا عن خبرتك وأسلوبك قبل المواقف الـ 8'
+                  : 'Tell us your background & style before 8 live positions',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              isAr
+                  ? 'سنحلّل إجاباتك مع المواقف التفاعلية لنحدّد مرحلتك ومزاياك ونقاط ضعفك وخطة تدريبك بدقة.'
+                  : 'We combine your background with 8 board tests across openings, tactics, defense & endgames to build your exact plan.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: muted,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 18),
+            LotusSectionHeader(
+              title: isAr ? '1. ما مدى خبرتك الحالية؟' : '1. Current chess experience',
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final band in PlayerExperienceBand.values)
+                  ChoiceChip(
+                    selected: _experience == band,
+                    onSelected: (_) => setState(() => _experience = band),
+                    label: Text('${band.label(isAr)} (~${band.baseElo})'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            LotusSectionHeader(
+              title: isAr ? '2. ما الأسلوب الأقرب لطريقة لعبك؟' : '2. Preferred playing style',
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final st in PlayerPlayStyle.values)
+                  ChoiceChip(
+                    selected: _style == st,
+                    onSelected: (_) => setState(() => _style = st),
+                    label: Text(st.label(isAr)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: (isDark
+                        ? AppColors.darkSurfaceElevated
+                        : AppColors.lightSurfaceElevated)
+                    .withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                isAr
+                    ? 'الاختبار يشمل 8 مواقف قصيرة (تكتيك، افتتاحيات، دفاع، ونهايات) — وبعدها يُعرض تشخيصك الكامل وتدخل خطتك مباشرة.'
+                    : 'Includes 8 short positions (Tactics, Openings, Defense, Endgames) followed by your full diagnosis & guided plan.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: muted,
+                  height: 1.4,
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: () => setState(() => _phase = 1),
+              icon: const Icon(Icons.play_arrow_rounded, size: 20),
+              label: Text(
+                isAr
+                    ? 'ابدأ المواقف الـ 8 الآن'
+                    : 'Start 8 Interactive Positions',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBoardTestPhase(
+    AppSettings settings,
+    bool isAr,
+    AppStrings s,
+    ThemeData theme,
+    Color muted,
+  ) {
     final gameData = GameData(
-      playerSide: _answered ? PlayerSide.none : PlayerSide.white,
+      playerSide: _answered
+          ? PlayerSide.none
+          : (_pos.turn == Side.white ? PlayerSide.white : PlayerSide.black),
       sideToMove: _pos.turn,
       validMoves: _answered ? const {} : makeLegalMoves(_pos),
       fen: _pos.fen,
-      kingSquareInCheck:
-          _pos.isCheck ? _pos.board.kingOf(_pos.turn) : null,
+      kingSquareInCheck: _pos.isCheck ? _pos.board.kingOf(_pos.turn) : null,
       lastMove: _lastMove,
     );
 
@@ -91,151 +301,275 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
       }
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          isAr ? 'اختبار تحديد المستوى (5 مواقف)' : 'Placement Test (5 Positions)',
-          style: const TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final boardSize = math
-                .min(constraints.maxWidth - 24, constraints.maxHeight * 0.46)
-                .clamp(200.0, 420.0);
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boardSize = math
+            .min(constraints.maxWidth - 24, constraints.maxHeight * 0.45)
+            .clamp(200.0, 420.0);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LinearProgressIndicator(
+                    value: (1 + _index + (_answered ? 1 : 0)) /
+                        (kProficiencyQuestions.length + 1),
+                    minHeight: 7,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
                     children: [
-                      LinearProgressIndicator(
-                        value: (_index + (_answered ? 1 : 0)) /
-                            kProficiencyQuestions.length,
-                        minHeight: 7,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        _q.title(isAr),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
+                      Expanded(
+                        child: Text(
+                          _q.title(isAr),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15.5,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _q.prompt(isAr),
-                        style: TextStyle(color: Theme.of(context).hintColor),
-                      ),
-                      const SizedBox(height: 12),
-                      Center(
-                        child: ChessBoardWrapper(
-                          size: boardSize,
-                          gameData: gameData,
-                          orientation: Side.white,
-                          boardTheme: settings.boardTheme,
-                          pieceSet: settings.pieceSet,
-                          showCoordinates: settings.showCoordinates,
-                          shapes: shapes,
-                          onMove: (m, {viaDragAndDrop}) => _onMove(m),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          _q.category.label(isAr),
+                          style: const TextStyle(fontSize: 11),
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      if (_showHint || _answered)
-                        Card(
-                          color: (_answered
-                                  ? (_correct
-                                      ? AppColors.emerald
-                                      : AppColors.coral)
-                                  : AppColors.sky)
-                              .withValues(alpha: 0.14),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Text(
-                              _answered
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _q.prompt(isAr),
+                    style: TextStyle(color: muted, fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: ChessBoardWrapper(
+                      size: boardSize,
+                      gameData: gameData,
+                      orientation: _initialTurn,
+                      boardTheme: settings.boardTheme,
+                      pieceSet: settings.pieceSet,
+                      showCoordinates: settings.showCoordinates,
+                      shapes: shapes,
+                      onMove: (m, {viaDragAndDrop}) => _onMove(m),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_showHint || _answered)
+                    Card(
+                      color: (_answered
+                              ? (_correct ? AppColors.emerald : AppColors.coral)
+                              : AppColors.sky)
+                          .withValues(alpha: 0.14),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          _answered
+                              ? (_correct
                                   ? _q.explanation(isAr)
-                                  : _q.hint(isAr),
-                              style: const TextStyle(fontSize: 13.5),
+                                  : (isAr
+                                      ? 'إجابة غير موفقة — الفكرة الصحيحة: ${_q.explanation(true)}'
+                                      : 'Not quite — best continuation: ${_q.explanation(false)}'))
+                              : _q.hint(isAr),
+                          style: const TextStyle(fontSize: 13.5, height: 1.45),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      if (!_answered) ...[
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => setState(() => _showHint = true),
+                            icon: const Icon(Icons.lightbulb_outline, size: 18),
+                            label: Text(s.hint),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextButton(
+                            onPressed: () {
+                              setState(() {
+                                _answered = true;
+                                _correct = false;
+                                _results[_q.id] = false;
+                              });
+                            },
+                            child: Text(isAr ? 'لا أعرف' : 'Skip'),
+                          ),
+                        ),
+                      ],
+                      if (_answered)
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () {
+                              if (_index < kProficiencyQuestions.length - 1) {
+                                setState(() => _loadQuestion(_index + 1));
+                              } else {
+                                _finishAndDiagnose();
+                              }
+                            },
+                            icon: Icon(
+                              _index < kProficiencyQuestions.length - 1
+                                  ? Icons.arrow_forward_rounded
+                                  : Icons.auto_awesome_rounded,
+                              size: 19,
+                            ),
+                            label: Text(
+                              _index < kProficiencyQuestions.length - 1
+                                  ? (isAr ? 'الموقف التالي' : 'Next Position')
+                                  : (isAr
+                                      ? 'تحليل نتيجتي وبناء خطتي'
+                                      : 'Analyze Result & Build Plan'),
                             ),
                           ),
                         ),
-                      const SizedBox(height: 12),
-                      Row(
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDiagnosisPhase(
+    bool isAr,
+    ThemeData theme,
+    bool isDark,
+    Color muted,
+  ) {
+    final diag = _diagnosis!;
+    return WideReadingColumn(
+      maxWidth: 640,
+      horizontalPadding: 20,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(0, 14, 0, 36),
+        children: [
+          LotusElevatedCard(
+            padding: const EdgeInsets.all(20),
+            radius: 22,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: AppColors.emerald.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: const Icon(
+                        Icons.analytics_rounded,
+                        color: AppColors.emerald,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (!_answered) ...[
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () =>
-                                    setState(() => _showHint = true),
-                                icon: const Icon(Icons.lightbulb_outline),
-                                label: Text(s.hint),
-                              ),
+                          Text(
+                            isAr
+                                ? 'مستواك المعاير: Elo ${diag.estimatedElo}'
+                                : 'Calibrated Level: Elo ${diag.estimatedElo}',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
                             ),
-                            const SizedBox(width: 8),
-                          ],
-                          Expanded(
-                            flex: 2,
-                            child: FilledButton(
-                              onPressed: !_answered
-                                  ? null
-                                  : () {
-                                      if (_index <
-                                          kProficiencyQuestions.length - 1) {
-                                        setState(() => _loadQuestion(_index + 1));
-                                      } else {
-                                        ref
-                                            .read(userStatsProvider.notifier)
-                                            .savePlacementResult(score: _score);
-                                        final est =
-                                            PlacementTestHelper.estimateElo(
-                                          _score,
-                                        );
-                                        showDialog<void>(
-                                          context: context,
-                                          builder: (ctx) => AlertDialog(
-                                            title: Text(
-                                              isAr
-                                                  ? 'نتيجة تحديد المستوى'
-                                                  : 'Placement Result',
-                                            ),
-                                            content: Text(
-                                              isAr
-                                                  ? 'أجبت على $_score / 5 بشكل صحيح.\nتصنيفك المبدئي: ~$est Elo'
-                                                  : 'You scored $_score / 5.\nEstimated Elo: ~$est',
-                                            ),
-                                            actions: [
-                                              FilledButton(
-                                                onPressed: () {
-                                                  Navigator.of(ctx).pop();
-                                                  Navigator.of(context).pop();
-                                                },
-                                                child: Text(s.confirm),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                      }
-                                    },
-                              child: Text(
-                                _index < kProficiencyQuestions.length - 1
-                                    ? (isAr ? 'التالي' : 'Next')
-                                    : (isAr ? 'عرض النتيجة' : 'Finish Test'),
-                              ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isAr
+                                ? 'المرحلة ${diag.recommendedStage} من 14 • ${diag.correctCount}/${diag.totalPositions} صحيحة • ${diag.style.label(true)}'
+                                : 'Stage ${diag.recommendedStage} of 14 • ${diag.correctCount}/${diag.totalPositions} solved • ${diag.style.label(false)}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: muted,
                             ),
                           ),
                         ],
                       ),
-                    ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Divider(height: 1),
+                const SizedBox(height: 14),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.check_circle_rounded,
+                      color: AppColors.emerald,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        diag.strengthNote(isAr),
+                        style: theme.textTheme.bodyMedium?.copyWith(height: 1.4),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: AppColors.amber,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        diag.weaknessNote(isAr),
+                        style: theme.textTheme.bodyMedium?.copyWith(height: 1.4),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: (isDark
+                            ? AppColors.darkSurfaceElevated
+                            : AppColors.lightSurfaceElevated)
+                        .withValues(alpha: 0.75),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    diag.coachDecision(isAr),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      height: 1.45,
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
-        ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: _enterGuidedApp,
+            icon: const Icon(Icons.play_arrow_rounded, size: 22),
+            label: Text(
+              isAr ? 'ابدأ خطتي المتكاملة الآن' : 'Enter My Guided Plan Now',
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -451,18 +785,14 @@ class _StageCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 stage.subtitle(isAr),
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Theme.of(context).hintColor,
-                ),
+                style: TextStyle(color: Theme.of(context).hintColor),
               ),
               const SizedBox(height: 6),
               Text(
                 stage.goals(isAr),
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: completed ? AppColors.emerald : AppColors.sky,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],

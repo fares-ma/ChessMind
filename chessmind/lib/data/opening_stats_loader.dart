@@ -1,11 +1,13 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io' show gzip;
-import 'dart:isolate';
+import '../core/platform/platform_compat.dart';
 import 'dart:typed_data';
 
+import 'package:dartchess/dartchess.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'binary_opening_book.dart';
 
 const String _openingStatsAssetPath = 'assets/data/opening_stats_cc0.tsv.gz';
 const String _openingShardAssetPrefix = 'assets/data/opening_shards';
@@ -172,6 +174,8 @@ class OpeningStatsDatabase {
   final Map<String, OpeningPositionStats> _byPosition;
   final LinkedHashMap<int, Map<String, OpeningPositionStats>> _shardCache =
       LinkedHashMap<int, Map<String, OpeningPositionStats>>();
+  final LinkedHashMap<String, OpeningPositionStats> _binaryBookCache =
+      LinkedHashMap<String, OpeningPositionStats>();
   final Map<int, Future<Map<String, OpeningPositionStats>>> _inFlightShards =
       <int, Future<Map<String, OpeningPositionStats>>>{};
 
@@ -186,11 +190,37 @@ class OpeningStatsDatabase {
       .where((m) => m.isNotEmpty)
       .toList(growable: false);
 
-  /// Synchronous lookup checking core plies (0..5) and any already-cached
-  /// deep shard (plies 2..18). Zero allocations/IO on hit.
+  static String? _fenFromUciPrefix(List<String> normalized) {
+    try {
+      Position pos = Chess.initial;
+      for (final uci in normalized) {
+        final mv = Move.parse(uci);
+        if (mv == null) return null;
+        final norm = mv is NormalMove ? pos.normalizeMove(mv) : mv;
+        if (!pos.isLegal(norm)) return null;
+        pos = pos.playUnchecked(norm);
+      }
+      return pos.fen;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _putBinaryCache(String key, OpeningPositionStats val) {
+    _binaryBookCache.remove(key);
+    _binaryBookCache[key] = val;
+    while (_binaryBookCache.length > 128) {
+      _binaryBookCache.remove(_binaryBookCache.keys.first);
+    }
+  }
+
+  /// Synchronous lookup checking binary-book LRU hits, core plies (0..5), and
+  /// any already-cached deep shard (plies 2..18). Zero allocations/IO on hit.
   OpeningPositionStats? statsForPrefix(List<String> uciMoves) {
     final normalized = _normalizeMoves(uciMoves);
     final key = normalized.join(' ');
+    final bookHit = _binaryBookCache[key];
+    if (bookHit != null) return bookHit;
     if (normalized.length >= 2) {
       final shardIdx = openingShardForMoves(normalized);
       final cachedShard = _shardCache[shardIdx];
@@ -203,13 +233,32 @@ class OpeningStatsDatabase {
     return _byPosition[key];
   }
 
-  /// Asynchronous lookup supporting deep lines up to ply 18 via lazy isolate
-  /// decompression of `assets/data/opening_shards/s_XX.tsv.gz`.
+  /// Asynchronous lookup supporting ~983,404 distinct positions (2,021,371 Elo-banded
+  /// rows) via zero-RAM O(log N) `CMBOOK1` binary search, falling back cleanly
+  /// to lazy gzipped shards and core startup stats on Web/tests.
   Future<OpeningPositionStats?> statsForPrefixAsync(
-    List<String> uciMoves,
-  ) async {
+    List<String> uciMoves, {
+    String? fen,
+  }) async {
     final normalized = _normalizeMoves(uciMoves);
     final key = normalized.join(' ');
+
+    final cachedBook = _binaryBookCache[key];
+    if (cachedBook != null) return cachedBook;
+
+    final targetFen = (fen != null && fen.trim().isNotEmpty)
+        ? fen.trim()
+        : _fenFromUciPrefix(normalized);
+    if (targetFen != null) {
+      final bookStats = await BinaryOpeningBook.instance.lookupByFen(
+        targetFen,
+        positionKey: key,
+      );
+      if (bookStats != null && bookStats.moves.isNotEmpty) {
+        _putBinaryCache(key, bookStats);
+        return bookStats;
+      }
+    }
 
     if (normalized.length < 2) {
       return _byPosition[key];
@@ -260,7 +309,7 @@ class OpeningStatsDatabase {
         data.offsetInBytes,
         data.lengthInBytes,
       );
-      return await Isolate.run(() => decodePositionMap(bytes));
+      return await runCompute(() => decodePositionMap(bytes));
     } catch (_) {
       return const <String, OpeningPositionStats>{};
     }
@@ -279,7 +328,7 @@ class OpeningStatsDatabase {
         data.offsetInBytes,
         data.lengthInBytes,
       );
-      final decoded = await Isolate.run(() => decodePositionMap(bytes));
+      final decoded = await runCompute(() => decodePositionMap(bytes));
       return decoded.isNotEmpty ? OpeningStatsDatabase._(decoded) : starterFallback;
     } catch (_) {
       return starterFallback;
@@ -288,7 +337,7 @@ class OpeningStatsDatabase {
 
   /// Decodes a gzipped stats TSV buffer into an immutable position map.
   static Map<String, OpeningPositionStats> decodePositionMap(Uint8List gzBytes) {
-    final rawBytes = gzip.decode(gzBytes);
+    final rawBytes = gzipDecodeBytes(gzBytes);
     final tsv = utf8.decode(rawBytes);
     final grouped = <String, List<OpeningMoveStat>>{};
 

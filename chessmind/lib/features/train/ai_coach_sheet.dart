@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/services/external_ai_coach_service.dart';
+import '../../core/services/local_chess_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -74,43 +75,51 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
             question: question,
           );
       if (!mounted) return;
-      setState(() {
-        _loading = false;
-        if (reply.success) {
+      if (reply.success) {
+        setState(() {
+          _loading = false;
           _replyText = reply.text;
           _providerTag = settings.aiProvider.label(isAr);
-        } else {
-          _errorText = reply.errorMessage;
-          _serviceUnavailableWarning = true;
-        }
-      });
-      return;
+        });
+        return;
+      }
+      // Fall back smoothly to 100% offline Stockfish + Rust coach if offline!
     }
 
-    // Default zero-config Managed SovereignEG (`SovereignEG/Qwen3.8-27B-FP8`) proxy on chess.digitbox.tech
-    final api = ref.read(chessMindApiClientProvider);
-    final res = await api.askAiCoach(
-      fen: widget.positionContext.fen,
-      question: question,
-      lastMove: widget.positionContext.playedSan,
-      bestMove: widget.positionContext.bestMoveSan,
-      evalText: widget.positionContext.evaluationText,
-      isArabic: isAr,
-    );
+    if (settings.useCloudServer || settings.cloudAiCoachEnabled) {
+      final api = ref.read(chessMindApiClientProvider);
+      await api.ensureSession();
+      final res = await api.askAiCoach(
+        fen: widget.positionContext.fen,
+        question: question,
+        lastMove: widget.positionContext.playedSan,
+        bestMove: widget.positionContext.bestMoveSan,
+        evalText: widget.positionContext.evaluationText,
+        isArabic: isAr,
+      );
+      if (!mounted) return;
+      if (res.success && res.data != null) {
+        final shortModel = res.data!.model.split('/').last;
+        setState(() {
+          _loading = false;
+          _replyText = res.data!.answer;
+          _providerTag = shortModel.isEmpty ? 'Qwen3.8' : shortModel;
+        });
+        return;
+      }
+    }
+
+    // 100% Local Offline Coach powered by native Stockfish Multi-PV + Rust bitboard motifs
+    final localReply = await ref.read(localChessCoachProvider).askOffline(
+          context: widget.positionContext,
+          question: question,
+          isArabic: isAr,
+        );
     if (!mounted) return;
     setState(() {
       _loading = false;
-      if (res.success && res.data != null) {
-        _replyText = res.data!.answer;
-        final shortModel = res.data!.model.split('/').last;
-        _providerTag = shortModel.isEmpty ? 'Qwen3.8' : shortModel;
-      } else {
-        _serviceUnavailableWarning = true;
-        _errorText = res.error?.message ??
-            (isAr
-                ? 'المدرب الذكي الافتراضي خارج الخدمة حالياً. يمكنك تبديل الموديل أو إضافة مفتاح AI خاص بك من الإعدادات.'
-                : 'Default AI Coach is currently out of service. You can switch the model or add your own AI API key in Settings.');
-      }
+      _replyText = localReply.answer;
+      _providerTag = localReply.engineBadge;
     });
   }
 
@@ -125,7 +134,11 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
     final badgeText = _providerTag ??
         (hasPersonalByok
             ? settings.aiProvider.label(isAr)
-            : (isAr ? 'المدرب الذكي • Qwen3.8' : 'AI Coach • Qwen3.8'));
+            : ((settings.useCloudServer || settings.cloudAiCoachEnabled)
+                ? (isAr ? 'المدرب الذكي • Qwen3.8' : 'AI Coach • Qwen3.8')
+                : (isAr
+                    ? 'مدرب محلي • Stockfish + Rust'
+                    : 'Local Coach • Stockfish + Rust')));
 
     final content = Container(
       decoration: BoxDecoration(

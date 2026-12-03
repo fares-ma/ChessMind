@@ -1,20 +1,24 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../network/chessmind_api_client.dart';
+import '../storage/app_storage.dart';
 
-/// Hybrid 7-piece Syzygy endgame tablebase client:
+/// 7-piece Syzygy endgame tablebase client:
 /// 1) Rejects > 7-piece positions cleanly.
-/// 2) Queries `/v1/syzygy/probe` on ChessMind server when configured.
-/// 3) Falls back to public `https://tablebase.lichess.ovh/standard?fen=...`.
+/// 2) Queries public `https://tablebase.lichess.ovh/standard?fen=...` directly (or optional server if enabled).
 class SyzygyTablebaseService {
-  SyzygyTablebaseService(this._apiClient);
+  SyzygyTablebaseService(
+    this._apiClient, {
+    bool Function()? isCloudServerEnabled,
+  }) : _isCloudServerEnabled = isCloudServerEnabled ?? (() => false);
 
   final ChessMindApiClient _apiClient;
+  final bool Function() _isCloudServerEnabled;
   final LinkedHashMap<String, ApiSyzygyProbeResponse> _cache =
       LinkedHashMap<String, ApiSyzygyProbeResponse>();
 
@@ -38,7 +42,7 @@ class SyzygyTablebaseService {
       return cached;
     }
 
-    if (_apiClient.isConfigured) {
+    if (_isCloudServerEnabled() && _apiClient.isConfigured) {
       final apiRes = await _apiClient.probeSyzygy(cleanFen);
       if (apiRes.success && apiRes.data != null) {
         _putCache(cleanFen, apiRes.data!);
@@ -61,21 +65,15 @@ class SyzygyTablebaseService {
   }
 
   Future<ApiSyzygyProbeResponse?> _probeLichessTablebase(String fen) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 5);
     try {
       final uri = Uri.parse(
         'https://tablebase.lichess.ovh/standard?fen=${Uri.encodeQueryComponent(fen)}',
       );
-      final req = await client.getUrl(uri).timeout(const Duration(seconds: 5));
-      req.headers.set(HttpHeaders.userAgentHeader, 'ChessMind-Flutter/6.0');
-      final resp = await req.close().timeout(const Duration(seconds: 5));
-      if (resp.statusCode != 200) {
-        await resp.drain<void>();
-        return null;
-      }
-      final body = await utf8.decoder.bind(resp).join();
-      final decoded = jsonDecode(body);
+      final resp = await http
+          .get(uri, headers: const {'User-Agent': 'ChessMind-Flutter/6.0'})
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode != 200) return null;
+      final decoded = jsonDecode(resp.body);
       if (decoded is! Map<String, dynamic>) return null;
 
       final moves = <ApiSyzygyMove>[];
@@ -106,12 +104,13 @@ class SyzygyTablebaseService {
       );
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 }
 
 final syzygyTablebaseProvider = Provider<SyzygyTablebaseService>((ref) {
-  return SyzygyTablebaseService(ref.watch(chessMindApiClientProvider));
+  return SyzygyTablebaseService(
+    ref.watch(chessMindApiClientProvider),
+    isCloudServerEnabled: () => ref.read(settingsProvider).useCloudServer,
+  );
 });

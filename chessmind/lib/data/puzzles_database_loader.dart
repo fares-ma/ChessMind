@@ -1,7 +1,6 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io' show gzip;
-import 'dart:isolate';
+import '../core/platform/platform_compat.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -342,7 +341,7 @@ class PuzzlesDatabase {
         }
       } catch (_) {}
 
-      return await Isolate.run(
+      return await runCompute(
         () => _decodeAndBuild(
           bytes,
           manifestTotalUnique: manifestUnique,
@@ -470,7 +469,7 @@ class PuzzlesDatabase {
         data.offsetInBytes,
         data.lengthInBytes,
       );
-      final cc0Shard = await Isolate.run(() => decodeShardBytes(bytes));
+      final cc0Shard = await runCompute(() => decodeShardBytes(bytes));
       final curated = _byTheme[rawTheme] ?? const <ChessPuzzle>[];
       final seen = <String>{for (final p in cc0Shard) p.id};
       final merged = <ChessPuzzle>[
@@ -486,7 +485,7 @@ class PuzzlesDatabase {
 
 /// Decodes a gzipped puzzle TSV shard into a pure list of [ChessPuzzle]s.
 List<ChessPuzzle> decodeShardBytes(Uint8List gzBytes) {
-  final rawBytes = gzip.decode(gzBytes);
+  final rawBytes = gzipDecodeBytes(gzBytes);
   final tsv = utf8.decode(rawBytes);
   final out = <ChessPuzzle>[];
   final seenIds = <String>{};

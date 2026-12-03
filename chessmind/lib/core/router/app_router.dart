@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/account/account_hub_screen.dart';
+import '../../features/account/chess_accounts_service.dart';
+import '../../features/account/coach_report_screen.dart';
 import '../../features/auth/onboarding_and_auth_screen.dart';
-import '../../features/home/home_screen.dart';
 import '../../features/learn/learn_hub_screen.dart';
 import '../../features/openings/opening_tree_screen.dart';
 import '../../features/play/play_screen.dart';
@@ -18,11 +20,10 @@ import '../../features/train/flash_positions_screen.dart';
 import '../../features/train/mistake_flashcards_screen.dart';
 import '../../features/train/placement_test_screen.dart';
 import '../../features/train/playout_and_position_lab_screen.dart';
-import '../l10n/app_strings.dart';
+import '../../features/train/train_home_screen.dart';
 import '../storage/app_storage.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_widgets.dart';
-import '../widgets/responsive_layout.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final settings = ref.read(settingsProvider);
@@ -31,15 +32,35 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       !settings.hasCompletedOnboarding && stats.xp == 0 && stats.savedGames.isEmpty;
 
   return GoRouter(
-    initialLocation: startAtOnboarding ? '/onboarding' : '/home',
+    initialLocation: startAtOnboarding ? '/onboarding' : '/train',
     routes: [
+      GoRoute(
+        path: '/home',
+        redirect: (_, _) => '/train',
+      ),
+      GoRoute(
+        path: '/review',
+        redirect: (_, _) => '/games',
+      ),
       GoRoute(
         path: '/onboarding',
         builder: (_, _) => const OnboardingScreen(),
       ),
       GoRoute(
         path: '/account',
+        builder: (_, _) => const AccountHubScreen(),
+      ),
+      GoRoute(
+        path: '/coach-report',
+        builder: (_, _) => const CoachReportScreen(),
+      ),
+      GoRoute(
+        path: '/account-auth',
         builder: (_, _) => const AccountAuthScreen(),
+      ),
+      GoRoute(
+        path: '/puzzles',
+        builder: (_, _) => const PuzzlesScreen(),
       ),
       GoRoute(
         path: '/flash-positions',
@@ -49,6 +70,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/opening-tree',
         builder: (_, _) => const OpeningTreeScreen(),
       ),
+      // True Lotus 3-Tab Navigation Shell:
+      // 0: المسار (Learn / Snake Path) | 1: اللعب (Play) | 2: المباريات (Games)
+      // Profile / Account sits cleanly as a circular avatar button in the top bar.
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return _MainShell(navigationShell: navigationShell);
@@ -57,16 +81,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/home',
-                builder: (_, _) => const HomeScreen(),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/learn',
-                builder: (_, _) => const LearnHubScreen(),
+                path: '/train',
+                builder: (_, _) => const TrainHomeScreen(),
               ),
             ],
           ),
@@ -81,20 +97,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/puzzles',
-                builder: (_, _) => const PuzzlesScreen(),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/review',
+                path: '/games',
                 builder: (_, _) => const ReviewScreen(),
               ),
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/learn',
+        builder: (_, _) => const LearnHubScreen(),
       ),
       GoRoute(
         path: '/profile',
@@ -163,56 +175,80 @@ class _MainShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
-    final s = AppStrings.of(settings.isArabic);
-    final width = MediaQuery.sizeOf(context).width;
-    final isTablet = ResponsiveLayout.isTablet(width);
-    final isExpanded = ResponsiveLayout.isExpandedTablet(width);
+    final isAr = settings.isArabic;
 
-    if (isTablet) {
+    ref.listen<AccountSyncState>(accountSyncProvider, (prev, next) {
+      if ((prev?.isSyncing ?? false) &&
+          !next.isSyncing &&
+          next.newlyAddedCount > 0 &&
+          context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 3),
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                isAr
+                    ? 'تمت مزامنة ${next.newlyAddedCount} مباراة جديدة تلقائياً ✓'
+                    : 'Auto-synced ${next.newlyAddedCount} new games ✓',
+              ),
+            ),
+          );
+      }
+    });
+
+    final width = MediaQuery.sizeOf(context).width;
+    final useSlimRail = width >= 720;
+
+    final tabLabels = isAr
+        ? const ['تعلّم', 'العب', 'مباريات']
+        : const ['Learn', 'Play', 'Games'];
+
+    const tabIcons = [
+      (Icons.route_outlined, Icons.route_rounded),
+      (Icons.sports_esports_outlined, Icons.sports_esports_rounded),
+      (Icons.history_rounded, Icons.history_rounded),
+    ];
+
+    if (useSlimRail) {
       return Scaffold(
         body: SafeArea(
           child: Row(
             children: [
               NavigationRail(
+                minWidth: 76,
                 selectedIndex: navigationShell.currentIndex,
-                extended: isExpanded,
-                labelType: isExpanded
-                    ? NavigationRailLabelType.none
-                    : NavigationRailLabelType.all,
+                extended: false,
+                labelType: NavigationRailLabelType.all,
+                groupAlignment: -0.6,
                 onDestinationSelected: _onSelectBranch,
                 leading: const Padding(
-                  padding: EdgeInsets.only(top: 8, bottom: 8),
-                  child: ChessMindBrandLogo(size: 38),
+                  padding: EdgeInsets.only(top: 12, bottom: 18),
+                  child: ChessMindBrandLogo(size: 34),
                 ),
-                destinations: [
-                  NavigationRailDestination(
-                    icon: const Icon(Icons.home_outlined),
-                    selectedIcon: const Icon(Icons.home_rounded),
-                    label: Text(s.navHome),
+                trailing: Expanded(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: IconButton(
+                        tooltip: isAr ? 'الحساب والإعدادات' : 'Account & Settings',
+                        onPressed: () => context.push('/account'),
+                        icon: const Icon(Icons.person_outline_rounded),
+                      ),
+                    ),
                   ),
-                  NavigationRailDestination(
-                    icon: const Icon(Icons.school_outlined),
-                    selectedIcon: const Icon(Icons.school_rounded),
-                    label: Text(s.navLearn),
-                  ),
-                  NavigationRailDestination(
-                    icon: const Icon(Icons.sports_esports_outlined),
-                    selectedIcon: const Icon(Icons.sports_esports_rounded),
-                    label: Text(s.navPlay),
-                  ),
-                  NavigationRailDestination(
-                    icon: const Icon(Icons.extension_outlined),
-                    selectedIcon: const Icon(Icons.extension_rounded),
-                    label: Text(s.navPuzzles),
-                  ),
-                  NavigationRailDestination(
-                    icon: const Icon(Icons.analytics_outlined),
-                    selectedIcon: const Icon(Icons.analytics_rounded),
-                    label: Text(s.navReview),
-                  ),
-                ],
+                ),
+                destinations: List.generate(3, (i) {
+                  return NavigationRailDestination(
+                    icon: Icon(tabIcons[i].$1),
+                    selectedIcon: Icon(tabIcons[i].$2),
+                    label: Text(tabLabels[i]),
+                  );
+                }),
               ),
-              const VerticalDivider(width: 1, thickness: 1),
+              const VerticalDivider(width: 0.7, thickness: 0.7),
               Expanded(child: navigationShell),
             ],
           ),
@@ -220,66 +256,41 @@ class _MainShell extends ConsumerWidget {
       );
     }
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 76),
-              child: navigationShell,
+      body: navigationShell,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: (isDark ? AppColors.darkBg : AppColors.lightSurface)
+              .withValues(alpha: 0.96),
+          border: Border(
+            top: BorderSide(
+              color: (isDark ? AppColors.darkBorder : AppColors.lightBorder)
+                  .withValues(alpha: 0.8),
+              width: 0.6,
             ),
           ),
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 8,
-            child: SafeArea(
-              top: false,
-              child: FloatingNavBarContainer(
-                enableGlass: !settings.reduceVisualEffects,
-                child: NavigationBar(
-                  selectedIndex: navigationShell.currentIndex,
-                  onDestinationSelected: _onSelectBranch,
-                  destinations: [
-                    NavigationDestination(
-                      icon: const Icon(Icons.home_outlined),
-                      selectedIcon: const Icon(Icons.home_rounded),
-                      label: s.navHome,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.school_outlined),
-                      selectedIcon: const Icon(Icons.school_rounded),
-                      label: s.navLearn,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.sports_esports_outlined),
-                      selectedIcon: const Icon(Icons.sports_esports_rounded),
-                      label: s.navPlay,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.extension_outlined),
-                      selectedIcon: const Icon(Icons.extension_rounded),
-                      label: s.navPuzzles,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.analytics_outlined),
-                      selectedIcon: const Icon(Icons.analytics_rounded),
-                      label: s.navReview,
-                    ),
-                  ],
-                ),
-              ),
-            ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: NavigationBar(
+            selectedIndex: navigationShell.currentIndex,
+            onDestinationSelected: _onSelectBranch,
+            destinations: List.generate(3, (i) {
+              return NavigationDestination(
+                icon: Icon(tabIcons[i].$1),
+                selectedIcon: Icon(tabIcons[i].$2),
+                label: tabLabels[i],
+              );
+            }),
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// Hybrid Adaptive iOS floating pill container:
-/// Uses subtle Apple glass blur when [enableGlass] is true, and zero-GPU flat
-/// translucency when Ultra Performance Mode is enabled on weak tablets.
+/// Preserved exported helper widget for backward test compatibility.
 class FloatingNavBarContainer extends StatelessWidget {
   const FloatingNavBarContainer({
     super.key,
@@ -294,13 +305,14 @@ class FloatingNavBarContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = (isDark ? AppColors.darkSurface : AppColors.lightSurface)
-        .withValues(alpha: enableGlass ? (isDark ? 0.78 : 0.84) : 0.97);
+        .withValues(alpha: enableGlass ? (isDark ? 0.82 : 0.88) : 0.97);
     final inner = DecoratedBox(
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: (isDark ? Colors.white : Colors.black).withValues(alpha: isDark ? 0.12 : 0.08),
+          color: (isDark ? AppColors.darkBorder : AppColors.lightBorder)
+              .withValues(alpha: 0.8),
           width: 0.6,
         ),
       ),
@@ -309,13 +321,13 @@ class FloatingNavBarContainer extends StatelessWidget {
 
     if (!enableGlass) {
       return ClipRRect(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
         child: inner,
       );
     }
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: BorderRadius.circular(22),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
         child: inner,

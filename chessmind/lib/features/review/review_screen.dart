@@ -6,6 +6,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/audio/voice_coach_service.dart';
 import '../../core/engine/chess_engine_service.dart';
@@ -17,14 +18,21 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/chess_eval_bar.dart';
+import '../../core/widgets/lotus_components.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../../data/eco_database_loader.dart';
+import '../../data/openings_data.dart';
 import '../../data/sample_games_data.dart';
+import '../account/chess_accounts_service.dart';
+import '../account/connect_accounts_sheet.dart';
+import '../account/player_calibration_service.dart';
+import '../openings/openings_controller.dart';
 import '../train/ai_coach_sheet.dart';
 import '../train/mistake_flashcards_service.dart';
 import '../train/playout_and_position_lab_screen.dart';
 import 'game_review_service.dart';
 import 'move_explainer_service.dart';
+import 'online_analytics_service.dart';
 import 'online_import_service.dart';
 
 class ReviewScreen extends ConsumerStatefulWidget {
@@ -53,6 +61,125 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   int _multiPvDepth = 0;
   List<_MultiPvDisplayLine> _multiPvLines = const [];
   int _multiPvToken = 0;
+  bool _showAdvancedAnalysis = false;
+
+  // Interactive Lotus "Show why / أظهر السبب" refutation stepper state
+  List<String> _showWhyMovesUci = const [];
+  int _showWhyCursor = 0;
+  bool _showWhyLoading = false;
+  int _showWhyToken = 0;
+
+  bool get _inShowWhy => _showWhyMovesUci.isNotEmpty;
+
+  void _exitShowWhy() {
+    if (_showWhyMovesUci.isEmpty && !_showWhyLoading) return;
+    _showWhyToken++;
+    setState(() {
+      _showWhyMovesUci = const [];
+      _showWhyCursor = 0;
+      _showWhyLoading = false;
+    });
+  }
+
+  Future<void> _startShowWhy(AnalyzedMove move) async {
+    final token = ++_showWhyToken;
+    if (move.evalAfter.pv.length >= 2) {
+      setState(() {
+        _showWhyMovesUci = move.evalAfter.pv.take(4).toList(growable: false);
+        _showWhyCursor = 1;
+        _showWhyLoading = false;
+      });
+      return;
+    }
+    setState(() => _showWhyLoading = true);
+    try {
+      final engine = ref.read(chessEngineProvider);
+      final eval = await engine.evaluate(
+        move.fenAfter,
+        depth: engine.isNativeStockfish ? 10 : 2,
+        moveTimeMs: engine.isNativeStockfish ? 260 : null,
+      );
+      if (!mounted || token != _showWhyToken) return;
+      final pv = eval.pv.isNotEmpty
+          ? eval.pv.take(4).toList(growable: false)
+          : (eval.bestMoveUci != null ? [eval.bestMoveUci!] : const <String>[]);
+      setState(() {
+        _showWhyMovesUci = pv;
+        _showWhyCursor = pv.isNotEmpty ? 1 : 0;
+        _showWhyLoading = false;
+      });
+    } catch (_) {
+      if (mounted && token == _showWhyToken) {
+        setState(() => _showWhyLoading = false);
+      }
+    }
+  }
+
+  /// Checks whether the game followed or deviated from any line in the player's
+  /// learned opening repertoire ("Your Theory" / "You deviated from what you learned").
+  ({String status, String? lineName, String? expectedSan})? _checkRepertoireDeviation(
+    GameReviewReport report,
+    AnalyzedMove move,
+    List<OpeningLine> repertoire,
+    bool isAr,
+  ) {
+    if (repertoire.isEmpty || move.ply > 16) return null;
+    final prefixUci = report.moves
+        .take(move.ply - 1)
+        .map((m) => m.uci)
+        .toList(growable: false);
+    for (final line in repertoire) {
+      if (line.movesUci.length < move.ply) continue;
+      var matchesPrefix = true;
+      for (var i = 0; i < prefixUci.length; i++) {
+        if (line.movesUci[i] != prefixUci[i]) {
+          matchesPrefix = false;
+          break;
+        }
+      }
+      if (!matchesPrefix) continue;
+      final expectedUci = line.movesUci[move.ply - 1];
+      if (expectedUci == move.uci) {
+        return (status: 'theory', lineName: line.name(isAr), expectedSan: move.san);
+      }
+      if (move.moverSide == line.side) {
+        String expSan = expectedUci;
+        try {
+          final p = Chess.fromSetup(Setup.parseFen(move.fenBefore));
+          final m = Move.parse(expectedUci);
+          if (m != null && p.isLegal(m)) {
+            expSan = p.makeSan(m).$2;
+          }
+        } catch (_) {}
+        return (status: 'deviated', lineName: line.name(isAr), expectedSan: expSan);
+      }
+    }
+    return null;
+  }
+
+  static ({int? opening, int? middlegame, int? endgame}) _computePhaseAccuracies(
+    GameReviewReport report,
+  ) {
+    double? avgFor(Iterable<AnalyzedMove> moves) {
+      final list = moves.toList(growable: false);
+      if (list.isEmpty) return null;
+      var sum = 0.0;
+      for (final m in list) {
+        final loss = m.centipawnLoss.clamp(0, 600);
+        sum += (100.0 * math.exp(-0.0038 * loss)).clamp(0.0, 100.0);
+      }
+      return sum / list.length;
+    }
+
+    final op = avgFor(report.moves.where((m) => m.ply <= 16));
+    final mid = avgFor(report.moves.where((m) => m.ply > 16 && m.ply <= 40));
+    final end = avgFor(report.moves.where((m) => m.ply > 40));
+    return (
+      opening: op?.round(),
+      middlegame: mid?.round(),
+      endgame: end?.round(),
+    );
+  }
 
   @override
   void initState() {
@@ -248,7 +375,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final isAr = settings.isArabic;
     final review = ref.watch(reviewControllerProvider);
     final ctrl = ref.read(reviewControllerProvider.notifier);
-    final ecoDb = EcoDatabase.fallback;
+    final ecoDb = ref.watch(ecoDatabaseProvider).value ?? EcoDatabase.fallback;
 
     ref.listen<ReviewState>(reviewControllerProvider, (prev, next) {
       if (!next.isAnalyzing &&
@@ -286,11 +413,19 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         }
       }
 
-      if (next.report != null &&
+      if (_showAdvancedAnalysis &&
+          next.report != null &&
           !next.isAnalyzing &&
           (!identical(prev?.report, next.report) ||
               next.selectedPly != prev?.selectedPly)) {
         _loadMultiPv(next.displayedPosition, ref.read(settingsProvider));
+      }
+
+      if (next.selectedPly != prev?.selectedPly ||
+          !identical(prev?.report, next.report)) {
+        if (_inShowWhy || _showWhyLoading) {
+          _exitShowWhy();
+        }
       }
 
       if (next.selectedPly != prev?.selectedPly) {
@@ -320,8 +455,33 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     });
 
     final report = review.report;
-    final pos = review.displayedPosition;
+    final basePos = review.displayedPosition;
     final currentMove = review.currentMove;
+    final repertoireLines = ref.watch(
+      openingsControllerProvider.select((o) => o.repertoireLines),
+    );
+    final repertoireMatch = (report != null && currentMove != null)
+        ? _checkRepertoireDeviation(report, currentMove, repertoireLines, isAr)
+        : null;
+
+    // Advance board position when actively stepping through "Show why / أظهر السبب"
+    Position pos = basePos;
+    Move? showWhyLastMove;
+    if (_inShowWhy && currentMove != null) {
+      try {
+        Position cur = Chess.fromSetup(Setup.parseFen(currentMove.fenAfter));
+        for (var i = 0; i < _showWhyCursor && i < _showWhyMovesUci.length; i++) {
+          final mv = Move.parse(_showWhyMovesUci[i]);
+          if (mv == null) break;
+          final norm = mv is NormalMove ? cur.normalizeMove(mv) : mv;
+          if (!cur.isLegal(norm)) break;
+          cur = cur.playUnchecked(norm);
+          showWhyLastMove = norm;
+        }
+        pos = cur;
+      } catch (_) {}
+    }
+
     final openingLabel = _extractOpeningLabel(
       review.pgnInput,
       report: report,
@@ -333,7 +493,15 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final shapes = <Shape>{};
     final annotations = <Square, Annotation>{};
 
-    if (currentMove != null) {
+    if (_inShowWhy && showWhyLastMove is NormalMove) {
+      shapes.add(
+        Arrow(
+          color: AppColors.coral,
+          orig: showWhyLastMove.from,
+          dest: showWhyLastMove.to,
+        ),
+      );
+    } else if (currentMove != null) {
       if (currentMove.move is NormalMove) {
         final nm = currentMove.move as NormalMove;
         annotations[nm.to] = Annotation(
@@ -365,20 +533,37 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: (report != null || review.isAnalyzing)
+            ? IconButton(
+                tooltip: isAr ? 'العودة للمباريات' : 'Back to Games',
+                onPressed: () {
+                  _exitShowWhy();
+                  ctrl.clearReport();
+                },
+                icon: const Icon(Icons.arrow_back_rounded),
+              )
+            : null,
         title: Text(
-          s.navReview,
-          style: const TextStyle(fontWeight: FontWeight.w700),
+          isAr ? 'مباريات' : 'Games',
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
         ),
         actions: [
+          if (report != null) ...[
+            IconButton(
+              tooltip: s.importPgn,
+              onPressed: () => _openImportDialog(context, review, s, isAr),
+              icon: const Icon(Icons.upload_file_outlined),
+            ),
+            IconButton(
+              tooltip: s.flip,
+              onPressed: ctrl.flipBoard,
+              icon: const Icon(Icons.swap_vert_rounded),
+            ),
+          ],
           IconButton(
-            tooltip: s.importPgn,
-            onPressed: () => _openImportDialog(context, review, s, isAr),
-            icon: const Icon(Icons.upload_file_outlined),
-          ),
-          IconButton(
-            tooltip: s.flip,
-            onPressed: ctrl.flipBoard,
-            icon: const Icon(Icons.swap_vert_rounded),
+            tooltip: isAr ? 'الملف الشخصي' : 'Profile',
+            onPressed: () => context.push('/account'),
+            icon: const Icon(Icons.person_outline_rounded),
           ),
         ],
       ),
@@ -388,10 +573,17 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 s: s,
                 isAr: isAr,
                 errorKey: review.errorKey,
+                savedGames: ref.watch(userStatsProvider).savedGames,
+                lichessUser: settings.lichessUsername,
+                chessComUser: settings.chessComUsername,
+                isSyncing: ref.watch(accountSyncProvider).isSyncing,
                 masterGames: ref.watch(masterGamesDatabaseProvider).value ??
                     kSampleMasterGames,
                 onAnalyzeSample: (pgn) => ctrl.analyzePgn(pgn),
                 onOpenImport: () => _openImportDialog(context, review, s, isAr),
+                onConnectAccounts: () => ConnectAccountsSheet.show(context),
+                onSyncNow: () =>
+                    ref.read(accountSyncProvider.notifier).syncNow(maxGames: 50),
               )
             : LayoutBuilder(
                 builder: (context, constraints) {
@@ -451,7 +643,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     ),
                   );
 
-                  Widget buildSummaryCard(GameReviewReport r) => Card(
+                  Widget buildSummaryCard(GameReviewReport r) {
+                    final phases = _computePhaseAccuracies(r);
+                    return Card(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -490,6 +684,40 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               ),
                             ],
                           ),
+                          if (phases.opening != null ||
+                              phases.middlegame != null ||
+                              phases.endgame != null) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                if (phases.opening != null)
+                                  Expanded(
+                                    child: _PhaseAccuracyChip(
+                                      label: isAr ? 'الافتتاحية' : 'Opening',
+                                      pct: phases.opening!,
+                                    ),
+                                  ),
+                                if (phases.middlegame != null) ...[
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: _PhaseAccuracyChip(
+                                      label: isAr ? 'وسط اللعب' : 'Middlegame',
+                                      pct: phases.middlegame!,
+                                    ),
+                                  ),
+                                ],
+                                if (phases.endgame != null) ...[
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: _PhaseAccuracyChip(
+                                      label: isAr ? 'نهاية اللعب' : 'Endgame',
+                                      pct: phases.endgame!,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
                           if (openingLabel != null ||
                               mistakes.isNotEmpty) ...[
                             const SizedBox(height: 8),
@@ -558,6 +786,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                       ),
                     ),
                   );
+                  }
 
                   Widget buildBoardWithEval() => Directionality(
                     textDirection: TextDirection.ltr,
@@ -699,6 +928,166 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     }).toList(),
                   );
 
+                  Widget buildAdvancedToggleCard(Position curPos) =>
+                      LotusElevatedCard(
+                        onTap: () {
+                          final next = !_showAdvancedAnalysis;
+                          setState(() => _showAdvancedAnalysis = next);
+                          if (next) {
+                            _loadMultiPv(curPos, settings, force: true);
+                          }
+                        },
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        radius: 14,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              size: 18,
+                              color: _showAdvancedAnalysis
+                                  ? AppColors.emerald
+                                  : Theme.of(context).hintColor,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isAr
+                                        ? 'تفاصيل متقدمة (للمتعمقين)'
+                                        : 'Advanced Analysis Details',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    isAr
+                                        ? 'مخطط التقييم، خطوط Stockfish، مختبر FEN، وقائمة النقلات'
+                                        : 'Eval graph, Stockfish Multi-PV lines, Position Lab & move list',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Theme.of(context).hintColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              _showAdvancedAnalysis
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                              size: 20,
+                            ),
+                          ],
+                        ),
+                      );
+
+                  Widget buildKeyMomentsBar(GameReviewReport rep) {
+                    final criticalMoves = rep.moves
+                        .where(
+                          (m) =>
+                              m.classification == MoveClassification.blunder ||
+                              m.classification == MoveClassification.mistake ||
+                              m.classification == MoveClassification.inaccuracy,
+                        )
+                        .toList(growable: false);
+                    if (criticalMoves.isEmpty) return const SizedBox.shrink();
+                    final nextCritical = criticalMoves.firstWhere(
+                      (m) => m.ply > review.selectedPly,
+                      orElse: () => criticalMoves.first,
+                    );
+                    final isFirstBeforeAny = review.selectedPly == 0;
+                    return LotusElevatedCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.crisis_alert_rounded,
+                            color: AppColors.amber,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isAr
+                                  ? 'اللحظات الحاسمة: ${criticalMoves.length} أخطاء للانتباه'
+                                  : 'Key Moments: ${criticalMoves.length} mistakes to review',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonalIcon(
+                            onPressed: () {
+                              _exitShowWhy();
+                              ctrl.selectPly(nextCritical.ply);
+                            },
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: const Icon(Icons.skip_next_rounded, size: 16),
+                            label: Text(
+                              isFirstBeforeAny
+                                  ? (isAr ? 'أول خطأ' : 'First Mistake')
+                                  : (isAr ? 'الخطأ التالي' : 'Next Mistake'),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  Widget buildAskAiRow(Position curPos) => Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () {
+                            final ev = review.currentEval;
+                            final evTxt = ev.mateIn != null
+                                ? '#${ev.mateIn}'
+                                : (ev.centipawns != null
+                                    ? (ev.centipawns! / 100.0).toStringAsFixed(1)
+                                    : null);
+                            AiCoachSheet.show(
+                              context,
+                              positionContext: AiCoachPositionContext(
+                                fen: curPos.fen,
+                                playedSan: currentMove?.san,
+                                bestMoveSan: currentMove?.bestMoveUci,
+                                evaluationText: evTxt,
+                                isArabic: isAr,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                          label: Text(
+                            isAr ? 'اسأل المدرب الذكي عن هذه النقلة' : 'Ask AI Coach about this move',
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+
                   if (isSplit) {
                     return Row(
                       children: [
@@ -737,7 +1126,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               if (report != null) ...[
                                 buildSummaryCard(report),
                                 const SizedBox(height: 8),
-                                buildEvalChartCard(report),
+                                buildKeyMomentsBar(report),
                                 const SizedBox(height: 8),
                               ],
                               if (currentMove != null &&
@@ -746,8 +1135,21 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   move: currentMove,
                                   explanation: currentExplanation,
                                   s: s,
+                                  isAr: isAr,
                                   isSpeaking: _isSpeaking,
                                   voiceEnabled: settings.voiceCoachEnabled,
+                                  inShowWhy: _inShowWhy,
+                                  showWhyLoading: _showWhyLoading,
+                                  showWhyStep: _showWhyCursor,
+                                  showWhyTotal: _showWhyMovesUci.length,
+                                  repertoireMatch: repertoireMatch,
+                                  onStartShowWhy: () =>
+                                      _startShowWhy(currentMove),
+                                  onShowWhyNext: _showWhyCursor <
+                                          _showWhyMovesUci.length
+                                      ? () => setState(() => _showWhyCursor++)
+                                      : null,
+                                  onExitShowWhy: _exitShowWhy,
                                   onToggleSpeak: () {
                                     if (_isSpeaking) {
                                       _stopSpeaking();
@@ -762,93 +1164,73 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                 const SizedBox(height: 8),
                               ],
                               if (report != null && !review.isAnalyzing) ...[
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    OutlinedButton.icon(
-                                      onPressed: () {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute<void>(
-                                            builder: (_) => PlayoutScreen(
-                                              initialFen: pos.fen,
+                                buildAskAiRow(pos),
+                                const SizedBox(height: 10),
+                                buildAdvancedToggleCard(pos),
+                                if (_showAdvancedAnalysis) ...[
+                                  const SizedBox(height: 10),
+                                  buildEvalChartCard(report),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      OutlinedButton.icon(
+                                        onPressed: () {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => PlayoutScreen(
+                                                initialFen: pos.fen,
+                                              ),
                                             ),
-                                          ),
-                                        );
-                                      },
-                                      icon: const Icon(
-                                        Icons.psychology_alt_rounded,
-                                        size: 18,
+                                          );
+                                        },
+                                        icon: const Icon(
+                                          Icons.psychology_alt_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          isAr ? 'اعرض السبب / Playout' : 'Show Why / Playout',
+                                        ),
                                       ),
-                                      label: Text(
-                                        isAr ? 'اعرض السبب / Playout' : 'Show Why / Playout',
-                                      ),
-                                    ),
-                                    OutlinedButton.icon(
-                                      onPressed: () {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute<void>(
-                                            builder: (_) =>
-                                                PositionAnalyzerScreen(
-                                              initialFen: pos.fen,
+                                      OutlinedButton.icon(
+                                        onPressed: () {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  PositionAnalyzerScreen(
+                                                initialFen: pos.fen,
+                                              ),
                                             ),
-                                          ),
-                                        );
-                                      },
-                                      icon: const Icon(
-                                        Icons.biotech_rounded,
-                                        size: 18,
+                                          );
+                                        },
+                                        icon: const Icon(
+                                          Icons.biotech_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          isAr ? 'مختبر FEN' : 'Position Lab',
+                                        ),
                                       ),
-                                      label: Text(
-                                        isAr ? 'مختبر FEN' : 'Position Lab',
-                                      ),
-                                    ),
-                                    FilledButton.tonalIcon(
-                                      onPressed: () {
-                                        final ev = review.currentEval;
-                                        final evTxt = ev.mateIn != null
-                                            ? '#${ev.mateIn}'
-                                            : (ev.centipawns != null
-                                                ? (ev.centipawns! / 100.0).toStringAsFixed(1)
-                                                : null);
-                                        AiCoachSheet.show(
-                                          context,
-                                          positionContext:
-                                              AiCoachPositionContext(
-                                            fen: pos.fen,
-                                            playedSan: currentMove?.san,
-                                            bestMoveSan: currentMove?.bestMoveUci,
-                                            evaluationText: evTxt,
-                                            isArabic: isAr,
-                                          ),
-                                        );
-                                      },
-                                      icon: const Icon(
-                                        Icons.auto_awesome_rounded,
-                                        size: 18,
-                                      ),
-                                      label: Text(
-                                        isAr ? 'اسأل AI' : 'Ask AI',
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                _MultiPvEngineCard(
-                                  s: s,
-                                  isLoading: _multiPvLoading,
-                                  isCloud: _multiPvIsCloud,
-                                  depth: _multiPvDepth,
-                                  lines: _multiPvLines,
-                                  onRefresh: () => _loadMultiPv(
-                                    pos,
-                                    settings,
-                                    force: true,
+                                    ],
                                   ),
-                                ),
-                                const SizedBox(height: 8),
+                                  const SizedBox(height: 8),
+                                  _MultiPvEngineCard(
+                                    s: s,
+                                    isLoading: _multiPvLoading,
+                                    isCloud: _multiPvIsCloud,
+                                    depth: _multiPvDepth,
+                                    lines: _multiPvLines,
+                                    onRefresh: () => _loadMultiPv(
+                                      pos,
+                                      settings,
+                                      force: true,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  buildMoveChips(report),
+                                ],
                               ],
-                              if (report != null) buildMoveChips(report),
                             ],
                           ),
                         ),
@@ -868,16 +1250,34 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         if (report != null) ...[
                           buildSummaryCard(report),
                           const SizedBox(height: 8),
+                          buildKeyMomentsBar(report),
+                          const SizedBox(height: 8),
                         ],
                         Center(child: buildBoardWithEval()),
                         const SizedBox(height: 8),
+                        if (report != null) ...[
+                          buildPlaybackRow(report),
+                          const SizedBox(height: 8),
+                        ],
                         if (currentMove != null && currentExplanation != null)
                           _CoachExplanationCard(
                             move: currentMove,
                             explanation: currentExplanation,
                             s: s,
+                            isAr: isAr,
                             isSpeaking: _isSpeaking,
                             voiceEnabled: settings.voiceCoachEnabled,
+                            inShowWhy: _inShowWhy,
+                            showWhyLoading: _showWhyLoading,
+                            showWhyStep: _showWhyCursor,
+                            showWhyTotal: _showWhyMovesUci.length,
+                            repertoireMatch: repertoireMatch,
+                            onStartShowWhy: () => _startShowWhy(currentMove),
+                            onShowWhyNext:
+                                _showWhyCursor < _showWhyMovesUci.length
+                                    ? () => setState(() => _showWhyCursor++)
+                                    : null,
+                            onExitShowWhy: _exitShowWhy,
                             onToggleSpeak: () {
                               if (_isSpeaking) {
                                 _stopSpeaking();
@@ -891,26 +1291,28 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           ),
                         if (report != null && !review.isAnalyzing) ...[
                           const SizedBox(height: 8),
-                          _MultiPvEngineCard(
-                            s: s,
-                            isLoading: _multiPvLoading,
-                            isCloud: _multiPvIsCloud,
-                            depth: _multiPvDepth,
-                            lines: _multiPvLines,
-                            onRefresh: () => _loadMultiPv(
-                              pos,
-                              settings,
-                              force: true,
+                          buildAskAiRow(pos),
+                          const SizedBox(height: 10),
+                          buildAdvancedToggleCard(pos),
+                          if (_showAdvancedAnalysis) ...[
+                            const SizedBox(height: 10),
+                            buildEvalChartCard(report),
+                            const SizedBox(height: 8),
+                            _MultiPvEngineCard(
+                              s: s,
+                              isLoading: _multiPvLoading,
+                              isCloud: _multiPvIsCloud,
+                              depth: _multiPvDepth,
+                              lines: _multiPvLines,
+                              onRefresh: () => _loadMultiPv(
+                                pos,
+                                settings,
+                                force: true,
+                              ),
                             ),
-                          ),
-                        ],
-                        if (report != null) ...[
-                          const SizedBox(height: 8),
-                          buildPlaybackRow(report),
-                          const SizedBox(height: 8),
-                          buildEvalChartCard(report),
-                          const SizedBox(height: 8),
-                          buildMoveChips(report),
+                            const SizedBox(height: 8),
+                            buildMoveChips(report),
+                          ],
                         ],
                       ],
                     ),
@@ -957,27 +1359,97 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   }
 }
 
+class _PhaseAccuracyChip extends StatelessWidget {
+  const _PhaseAccuracyChip({required this.label, required this.pct});
+
+  final String label;
+  final int pct;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = pct >= 85
+        ? AppColors.emerald
+        : (pct >= 68 ? AppColors.amber : AppColors.coral);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: color.withValues(alpha: 0.30)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).hintColor,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            '$pct%',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CoachExplanationCard extends StatelessWidget {
   const _CoachExplanationCard({
     required this.move,
     required this.explanation,
     required this.s,
+    required this.isAr,
     required this.isSpeaking,
     required this.voiceEnabled,
+    required this.inShowWhy,
+    required this.showWhyLoading,
+    required this.showWhyStep,
+    required this.showWhyTotal,
+    required this.repertoireMatch,
+    required this.onStartShowWhy,
+    required this.onShowWhyNext,
+    required this.onExitShowWhy,
     required this.onToggleSpeak,
   });
 
   final AnalyzedMove move;
   final String explanation;
   final AppStrings s;
+  final bool isAr;
   final bool isSpeaking;
   final bool voiceEnabled;
+  final bool inShowWhy;
+  final bool showWhyLoading;
+  final int showWhyStep;
+  final int showWhyTotal;
+  final ({String status, String? lineName, String? expectedSan})? repertoireMatch;
+  final VoidCallback onStartShowWhy;
+  final VoidCallback? onShowWhyNext;
+  final VoidCallback onExitShowWhy;
   final VoidCallback onToggleSpeak;
 
   @override
   Widget build(BuildContext context) {
     final cls = move.classification;
     final bestSan = _computeBestSan(move);
+    final isMistakeOrBlunder = cls == MoveClassification.inaccuracy ||
+        cls == MoveClassification.mistake ||
+        cls == MoveClassification.blunder;
 
     return Card(
       shape: RoundedRectangleBorder(
@@ -1004,28 +1476,32 @@ class _CoachExplanationCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: cls.color.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '${move.san} — ${s.classificationLabel(cls.key)}',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: cls.color,
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cls.color.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${move.san} — ${s.classificationLabel(cls.key)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: cls.color,
+                      ),
                     ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 6),
                 if (bestSan != null)
                   Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    padding: const EdgeInsetsDirectional.only(end: 4),
                     child: Text(
                       '${s.bestMoveLabel}: $bestSan',
                       style: const TextStyle(
@@ -1049,6 +1525,35 @@ class _CoachExplanationCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (repertoireMatch != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (repertoireMatch!.status == 'theory'
+                          ? AppColors.emerald
+                          : AppColors.amber)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  repertoireMatch!.status == 'theory'
+                      ? (isAr
+                          ? '✓ نظريتك (${repertoireMatch!.lineName ?? ''})'
+                          : '✓ Your Theory (${repertoireMatch!.lineName ?? ''})')
+                      : (isAr
+                          ? 'لقد خرجت عمّا تعلّمته — المحفوظ كان ${repertoireMatch!.expectedSan}'
+                          : 'You deviated from what you learned — saved move: ${repertoireMatch!.expectedSan}'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: repertoireMatch!.status == 'theory'
+                        ? AppColors.emerald
+                        : AppColors.amber,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 6),
             Text(
               explanation,
@@ -1057,6 +1562,46 @@ class _CoachExplanationCard extends StatelessWidget {
                     fontWeight: FontWeight.w500,
                   ),
             ),
+            if (isMistakeOrBlunder || inShowWhy) ...[
+              const SizedBox(height: 10),
+              if (inShowWhy)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (onShowWhyNext != null)
+                      FilledButton.tonalIcon(
+                        onPressed: onShowWhyNext,
+                        icon: const Icon(Icons.skip_next_rounded, size: 17),
+                        label: Text(
+                          isAr
+                              ? 'أظهر النقلة التالية ($showWhyStep/$showWhyTotal)'
+                              : 'Show next move ($showWhyStep/$showWhyTotal)',
+                        ),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: onExitShowWhy,
+                      icon: const Icon(Icons.undo_rounded, size: 16),
+                      label: Text(
+                        isAr ? 'ارجع وأكمل.' : 'Go back and continue.',
+                      ),
+                    ),
+                  ],
+                )
+              else
+                FilledButton.tonalIcon(
+                  onPressed: showWhyLoading ? null : onStartShowWhy,
+                  icon: showWhyLoading
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.visibility_outlined, size: 17),
+                  label: Text(isAr ? 'أظهر السبب' : 'Show why'),
+                ),
+            ],
           ],
         ),
       ),
@@ -2245,106 +2790,649 @@ class OnlineAnalyticsPanel extends StatelessWidget {
   }
 }
 
-class _EmptyReviewPrompt extends StatelessWidget {
+class _EmptyReviewPrompt extends StatefulWidget {
   const _EmptyReviewPrompt({
     required this.s,
     required this.isAr,
     required this.errorKey,
+    required this.savedGames,
+    required this.lichessUser,
+    required this.chessComUser,
+    required this.isSyncing,
     required this.masterGames,
     required this.onAnalyzeSample,
     required this.onOpenImport,
+    required this.onConnectAccounts,
+    required this.onSyncNow,
   });
 
   final AppStrings s;
   final bool isAr;
   final String? errorKey;
+  final List<SavedGame> savedGames;
+  final String lichessUser;
+  final String chessComUser;
+  final bool isSyncing;
   final List<SampleMasterGame> masterGames;
   final ValueChanged<String> onAnalyzeSample;
   final VoidCallback onOpenImport;
+  final VoidCallback onConnectAccounts;
+  final Future<int> Function() onSyncNow;
+
+  @override
+  State<_EmptyReviewPrompt> createState() => _EmptyReviewPromptState();
+}
+
+class _EmptyReviewPromptState extends State<_EmptyReviewPrompt> {
+  String _resultFilter = 'all'; // 'all' | 'won' | 'lost' | 'draw'
+  String _platformFilter = 'all'; // 'all' | 'lichess' | 'chesscom'
+  String _sortBy = 'latest'; // 'latest' | 'longest'
+
+  String _classifyOutcome(SavedGame g, Set<String> handles) {
+    final res = g.result.trim();
+    if (res == '1/2-1/2') return 'draw';
+    if (handles.isEmpty) {
+      if (res == '1-0') return 'won';
+      if (res == '0-1') return 'lost';
+      return 'draw';
+    }
+    final isW = handles.contains(g.white.trim().toLowerCase());
+    final isB = handles.contains(g.black.trim().toLowerCase());
+    if (isW && !isB) return res == '1-0' ? 'won' : (res == '0-1' ? 'lost' : 'draw');
+    if (isB && !isW) return res == '0-1' ? 'won' : (res == '1-0' ? 'lost' : 'draw');
+    return 'draw';
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ResponsiveContentBox(
-      maxWidth: 820,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-      children: [
-        if (errorKey != null) ...[
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.coral.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(12),
+    final s = widget.s;
+    final isAr = widget.isAr;
+    final savedGames = widget.savedGames;
+    final lichessUser = widget.lichessUser;
+    final chessComUser = widget.chessComUser;
+    final isSyncing = widget.isSyncing;
+    final masterGames = widget.masterGames;
+    final errorKey = widget.errorKey;
+    final onAnalyzeSample = widget.onAnalyzeSample;
+    final onOpenImport = widget.onOpenImport;
+    final onConnectAccounts = widget.onConnectAccounts;
+    final onSyncNow = widget.onSyncNow;
+
+    final hasConnected =
+        lichessUser.trim().isNotEmpty || chessComUser.trim().isNotEmpty;
+    final linkedSummary = [
+      if (lichessUser.trim().isNotEmpty) 'Lichess: ${lichessUser.trim()}',
+      if (chessComUser.trim().isNotEmpty) 'Chess.com: ${chessComUser.trim()}',
+    ].join(' • ');
+
+    final handles = <String>{
+      if (lichessUser.trim().isNotEmpty) lichessUser.trim().toLowerCase(),
+      if (chessComUser.trim().isNotEmpty) chessComUser.trim().toLowerCase(),
+    };
+    final filteredGames = savedGames.where((g) {
+      if (_platformFilter == 'lichess' && g.mode != 'lichess') return false;
+      if (_platformFilter == 'chesscom' &&
+          g.mode != 'chess.com' &&
+          g.mode != 'chesscom') {
+        return false;
+      }
+      if (_resultFilter != 'all' && _classifyOutcome(g, handles) != _resultFilter) {
+        return false;
+      }
+      return true;
+    }).toList();
+    if (_sortBy == 'longest') {
+      filteredGames.sort((a, b) => b.moveCount.compareTo(a.moveCount));
+    }
+
+    // Local Overall Analysis (Rivals & Best Wins computed offline via Rust/Dart)
+    OnlineBatchAnalytics? batchAnalytics;
+    final primaryHandle = lichessUser.trim().isNotEmpty
+        ? lichessUser.trim()
+        : chessComUser.trim();
+    if (primaryHandle.isNotEmpty && savedGames.isNotEmpty) {
+      final allLinkedLower = <String>{
+        if (lichessUser.trim().isNotEmpty) lichessUser.trim().toLowerCase(),
+        if (chessComUser.trim().isNotEmpty) chessComUser.trim().toLowerCase(),
+      };
+      final mapped = savedGames.take(60).map((g) {
+        final opMatch = RegExp(r'\[Opening\s+"([^"]+)"\]').firstMatch(g.pgn);
+        final wElo = int.tryParse(
+          RegExp(r'\[WhiteElo\s+"(\d+)"\]').firstMatch(g.pgn)?.group(1) ?? '',
+        );
+        final bElo = int.tryParse(
+          RegExp(r'\[BlackElo\s+"(\d+)"\]').firstMatch(g.pgn)?.group(1) ?? '',
+        );
+        final normWhite = allLinkedLower.contains(g.white.trim().toLowerCase())
+            ? primaryHandle
+            : g.white;
+        final normBlack = allLinkedLower.contains(g.black.trim().toLowerCase())
+            ? primaryHandle
+            : g.black;
+        return OnlineImportedGame(
+          id: g.id,
+          source: g.mode,
+          white: normWhite,
+          black: normBlack,
+          whiteRating: wElo,
+          blackRating: bElo,
+          result: g.result,
+          timeClass: 'rapid',
+          openingName: opMatch?.group(1),
+          playedAtIso: g.playedAtIso,
+          pgn: g.pgn,
+          moveCount: g.moveCount,
+        );
+      }).toList(growable: false);
+      batchAnalytics = OnlineAnalyticsService.analyzeImportedGames(
+        mapped,
+        username: primaryHandle,
+      );
+    }
+
+    return WideReadingColumn(
+      maxWidth: 760,
+      horizontalPadding: 20,
+      child: RefreshIndicator(
+        onRefresh: () async {
+          await onSyncNow();
+        },
+        child: ListView(
+          padding: const EdgeInsets.only(top: 10, bottom: 36),
+          children: [
+            if (errorKey != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.coral.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  s.invalidPgn,
+                  style: const TextStyle(
+                    color: AppColors.coral,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+
+            if (!hasConnected)
+              LotusFocusCard(
+                eyebrow: isAr ? 'مزامنة تلقائية' : 'AUTO SYNC',
+                title: isAr
+                    ? 'اربط حساب Lichess أو Chess.com'
+                    : 'Connect Lichess or Chess.com',
+                subtitle: isAr
+                    ? 'سجّل الدخول مباشرة لجلب آخر 50 مباراة وتحليل أخطائك بضغطة واحدة.'
+                    : 'Sign in directly to pull your last 50 games and review mistakes in one tap.',
+                ctaLabel: isAr
+                    ? 'تسجيل الدخول وربط الحساب'
+                    : 'Sign In & Connect Account',
+                icon: Icons.login_rounded,
+                onPressed: onConnectAccounts,
+              )
+            else
+              LotusElevatedCard(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.check_circle_rounded,
+                      size: 20,
+                      color: AppColors.emerald,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            linkedSummary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isSyncing
+                                ? (isAr
+                                    ? 'جارٍ تحديث مبارياتك تلقائياً...'
+                                    : 'Auto-syncing your latest games...')
+                                : (isAr
+                                    ? 'المزامنة التلقائية مفعّلة عند فتح التطبيق ✓'
+                                    : 'Auto-sync active on app launch ✓'),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context).hintColor,
+                                  fontSize: 11.5,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: isAr ? 'تحديث الآن' : 'Refresh now',
+                      onPressed: isSyncing ? null : () => onSyncNow(),
+                      icon: isSyncing
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 19),
+                    ),
+                    IconButton(
+                      tooltip: isAr ? 'إدارة الحسابات' : 'Manage Accounts',
+                      onPressed: onConnectAccounts,
+                      icon: const Icon(Icons.tune_rounded, size: 19),
+                    ),
+                  ],
+                ),
+              ),
+
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: onOpenImport,
+              icon: const Icon(Icons.upload_file_outlined, size: 18),
+              label: Text(s.importPgn),
             ),
-            child: Text(
-              s.invalidPgn,
-              style: const TextStyle(
-                color: AppColors.coral,
-                fontWeight: FontWeight.w700,
+
+            // Lotus Smart Summary Card computed from synced Chess.com / Lichess games
+            Builder(
+              builder: (context) {
+                final summary = PlayerCalibrationService.analyzeSavedGames(
+                  savedGames,
+                  usernames: {lichessUser, chessComUser},
+                );
+                if (summary == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: _SyncedGamesInsightCard(
+                    summary: summary,
+                    isAr: isAr,
+                    onTrainOpenings: () => context.push('/openings'),
+                    onDrillMistakes: () => context.push('/flashcards'),
+                  ),
+                );
+              },
+            ),
+
+            if (batchAnalytics != null &&
+                (batchAnalytics.bestWins.isNotEmpty ||
+                    batchAnalytics.rivals.isNotEmpty ||
+                    batchAnalytics.longestWinStreak >= 2)) ...[
+              const SizedBox(height: 14),
+              LotusElevatedCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      isAr ? 'تحليل المباراة وأبرز الأرقام' : 'Overall Game Analysis',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            '${batchAnalytics.wins} ${isAr ? 'فوز' : 'W'} • ${batchAnalytics.draws} ${isAr ? 'تعادل' : 'D'} • ${batchAnalytics.losses} ${isAr ? 'خسارة' : 'L'} (${batchAnalytics.winRatePct.round()}%)',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (batchAnalytics.longestWinStreak >= 2)
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              '${isAr ? 'أطول سلسلة انتصارات' : 'Longest Win Streak'}: ${batchAnalytics.longestWinStreak}',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (batchAnalytics.bestWins.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '${isAr ? 'أفضل الانتصارات' : 'Best Wins'}: ${batchAnalytics.bestWins.first['opponent']} (${batchAnalytics.bestWins.first['opponent_elo']})',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.emerald,
+                        ),
+                      ),
+                    ],
+                    if (batchAnalytics.rivals.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${isAr ? 'منافسوك' : 'Your Rivals'}: ${batchAnalytics.rivals.take(2).map((r) => '${r['opponent']} (${r['wins']}W-${r['losses']}L)').join(' • ')}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).hintColor,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+
+            if (savedGames.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              LotusSectionHeader(
+                title: isAr
+                    ? 'مبارياتك (${filteredGames.length}/${savedGames.length})'
+                    : 'Your Games (${filteredGames.length}/${savedGames.length})',
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  children: [
+                    for (final item in [
+                      ('all', isAr ? 'الكل' : 'All'),
+                      ('won', isAr ? 'فوز' : 'Won'),
+                      ('lost', isAr ? 'خسارة' : 'Lost'),
+                      ('draw', isAr ? 'تعادل' : 'Draw'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(item.$2, style: const TextStyle(fontSize: 12)),
+                          selected: _resultFilter == item.$1,
+                          onSelected: (_) =>
+                              setState(() => _resultFilter = item.$1),
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        _platformFilter == 'all'
+                            ? (isAr ? 'المنصة: الكل' : 'Platform: All')
+                            : (_platformFilter == 'lichess'
+                                ? 'Lichess'
+                                : 'Chess.com'),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      selected: _platformFilter != 'all',
+                      onSelected: (_) => setState(() {
+                        _platformFilter = switch (_platformFilter) {
+                          'all' => 'lichess',
+                          'lichess' => 'chesscom',
+                          _ => 'all',
+                        };
+                      }),
+                    ),
+                    const SizedBox(width: 4),
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        _sortBy == 'latest'
+                            ? (isAr ? 'فرز: الأحدث' : 'Sort: Latest')
+                            : (isAr ? 'فرز: الأطول' : 'Sort: Longest'),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      selected: _sortBy != 'latest',
+                      onSelected: (_) => setState(
+                        () => _sortBy = _sortBy == 'latest' ? 'longest' : 'latest',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (filteredGames.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    isAr
+                        ? 'لا توجد مباريات مطابقة لهذا الفلتر بعد'
+                        : 'No games for this filter yet',
+                    style: TextStyle(color: Theme.of(context).hintColor),
+                  ),
+                )
+              else
+                LotusGroupedList(
+                  children: filteredGames.take(50).map((g) {
+                    final isChessCom =
+                        g.mode == 'chess.com' || g.mode == 'chesscom';
+                    return LotusListRow(
+                      icon: g.mode == 'lichess'
+                          ? Icons.public_rounded
+                          : (isChessCom
+                              ? Icons.grid_view_rounded
+                              : Icons.sports_esports_outlined),
+                      title: g.title,
+                      subtitle: '${g.result} • ${g.moveCount} ${s.movesLabel}',
+                      trailingText: isAr ? 'تحليل' : 'Review',
+                      onTap: () => onAnalyzeSample(g.pgn),
+                    );
+                  }).toList(),
+                ),
+            ],
+
+            const SizedBox(height: 24),
+            LotusSectionHeader(title: s.loadSampleGame),
+            LotusGroupedList(
+              children: masterGames.take(10).map((g) {
+                return LotusListRow(
+                  icon: Icons.history_edu_outlined,
+                  title: g.title(isAr),
+                  subtitle: g.subtitle(isAr),
+                  onTap: () => onAnalyzeSample(g.pgn),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SyncedGamesInsightCard extends StatelessWidget {
+  const _SyncedGamesInsightCard({
+    required this.summary,
+    required this.isAr,
+    required this.onTrainOpenings,
+    required this.onDrillMistakes,
+  });
+
+  final SyncedGamesSummary summary;
+  final bool isAr;
+  final VoidCallback onTrainOpenings;
+  final VoidCallback onDrillMistakes;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final total = math.max(1, summary.totalGames);
+    final winFlex = math.max(0, (summary.wins * 100 / total).round());
+    final drawFlex = math.max(0, (summary.draws * 100 / total).round());
+    final lossFlex = math.max(0, 100 - winFlex - drawFlex);
+
+    return LotusElevatedCard(
+      padding: const EdgeInsets.all(16),
+      radius: 18,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.insights_rounded,
+                size: 18,
+                color: AppColors.emerald,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isAr
+                      ? 'ملخّص أدائك (${summary.totalGames} مباراة)'
+                      : 'Performance Summary (${summary.totalGames} games)',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.emerald.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  isAr ? 'فوز ${summary.winRate}%' : '${summary.winRate}% Win',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.emerald,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // W / D / L sleek proportion bar
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: SizedBox(
+              height: 6,
+              child: Row(
+                children: [
+                  if (winFlex > 0)
+                    Expanded(
+                      flex: winFlex,
+                      child: Container(color: AppColors.emerald),
+                    ),
+                  if (drawFlex > 0)
+                    Expanded(
+                      flex: drawFlex,
+                      child: Container(
+                        color: muted.withValues(alpha: 0.45),
+                      ),
+                    ),
+                  if (lossFlex > 0)
+                    Expanded(
+                      flex: lossFlex,
+                      child: Container(
+                        color: AppColors.coral.withValues(alpha: 0.75),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
-        ],
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          const SizedBox(height: 8),
+          Text(
+            isAr
+                ? '${summary.wins} فوز • ${summary.draws} تعادل • ${summary.losses} خسارة  |  الأبيض ${summary.whiteWinRate}% • الأسود ${summary.blackWinRate}%'
+                : '${summary.wins}W • ${summary.draws}D • ${summary.losses}L  |  White ${summary.whiteWinRate}% • Black ${summary.blackWinRate}%',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: muted,
+              fontSize: 11.5,
+            ),
+          ),
+          if (summary.strongestOpening != null ||
+              summary.weakestOpening != null) ...[
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 10),
+          ],
+          if (summary.strongestOpening != null)
+            Row(
               children: [
                 const Icon(
-                  Icons.analytics_rounded,
-                  size: 40,
+                  Icons.trending_up_rounded,
+                  size: 16,
                   color: AppColors.emerald,
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  s.navReview,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                ),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: onOpenImport,
-                  icon: const Icon(Icons.upload_file_rounded),
-                  label: Text(s.importPgn),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    isAr
+                        ? 'أقوى افتتاح: ${summary.strongestOpening!.name} (${summary.strongestOpening!.winRate}% • ${summary.strongestOpening!.games})'
+                        : 'Strongest: ${summary.strongestOpening!.name} (${summary.strongestOpening!.winRate}% • ${summary.strongestOpening!.games}g)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Text(
-          s.loadSampleGame,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-        ),
-        const SizedBox(height: 10),
-        ...masterGames.map(
-          (g) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Card(
-              child: ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0x26F59E0B),
-                  child: Icon(Icons.auto_awesome, color: AppColors.amber),
+          if (summary.weakestOpening != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(
+                  Icons.trending_down_rounded,
+                  size: 16,
+                  color: AppColors.amber,
                 ),
-                title: Text(
-                  g.title(isAr),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    isAr
+                        ? 'يحتاج تدريب: ${summary.weakestOpening!.name} (${summary.weakestOpening!.winRate}% • ${summary.weakestOpening!.games})'
+                        : 'Focus area: ${summary.weakestOpening!.name} (${summary.weakestOpening!.winRate}% • ${summary.weakestOpening!.games}g)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
-                subtitle: Text(g.subtitle(isAr)),
-                trailing: const Icon(Icons.play_arrow_rounded),
-                onTap: () => onAnalyzeSample(g.pgn),
-              ),
+              ],
             ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: onTrainOpenings,
+                  icon: const Icon(Icons.menu_book_outlined, size: 16),
+                  label: Text(
+                    isAr ? 'الافتتاحيات' : 'Openings',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onDrillMistakes,
+                  icon: const Icon(Icons.style_outlined, size: 16),
+                  label: Text(
+                    isAr ? 'أخطائي' : 'Mistakes',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-      ],
-    ),
+        ],
+      ),
     );
   }
 }

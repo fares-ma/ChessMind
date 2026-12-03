@@ -361,8 +361,8 @@ def build_local_sqlite_db() -> None:
         """
     )
 
-    # 1) Load puzzles from ChessMindMaui/src/ChessMind.Core/Resources/puzzles_cc0.tsv.gz
-    puz_gz = ROOT / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "puzzles_cc0.tsv.gz"
+    # 1) Load puzzles from shared/content/puzzles_cc0.tsv.gz + chessmind/assets/data/puzzles/*.tsv.gz
+    puz_gz = SHARED / "content" / "puzzles_cc0.tsv.gz"
     seen_puz: set[str] = set()
     puz_rows = []
     theme_rows = []
@@ -404,7 +404,7 @@ def build_local_sqlite_db() -> None:
                     if isinstance(v, str):
                         ar_map[k.strip().lower()] = v.strip()
 
-    stats_gz = ROOT / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "opening_stats_cc0.tsv.gz"
+    stats_gz = SHARED / "content" / "opening_stats_cc0.tsv.gz"
     stats_by_fen4: dict[str, tuple[int, int, int, int, str]] = {}
     if stats_gz.exists():
         with gzip.open(stats_gz, "rt", encoding="utf-8") as f:
@@ -419,7 +419,7 @@ def build_local_sqlite_db() -> None:
                     except ValueError:
                         pass
 
-    eco_gz = ROOT / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "eco_openings.tsv.gz"
+    eco_gz = SHARED / "content" / "eco_openings.tsv.gz"
     eco_rows = []
     if eco_gz.exists():
         import chess

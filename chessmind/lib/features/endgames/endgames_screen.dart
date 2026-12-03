@@ -189,8 +189,10 @@ class EndgamesScreen extends ConsumerWidget {
                                   onTap: () {
                                     Navigator.of(context).push(
                                       MaterialPageRoute<void>(
-                                        builder: (_) =>
-                                            EndgamePlayScreen(drill: drill),
+                                        builder: (_) => EndgamePlayScreen(
+                                          drill: drill,
+                                          allDrills: drillsList,
+                                        ),
                                       ),
                                     );
                                   },
@@ -214,9 +216,14 @@ class EndgamesScreen extends ConsumerWidget {
 }
 
 class EndgamePlayScreen extends ConsumerStatefulWidget {
-  const EndgamePlayScreen({super.key, required this.drill});
+  const EndgamePlayScreen({
+    super.key,
+    required this.drill,
+    this.allDrills = kEndgameDrills,
+  });
 
   final EndgameDrill drill;
+  final List<EndgameDrill> allDrills;
 
   @override
   ConsumerState<EndgamePlayScreen> createState() => _EndgamePlayScreenState();
@@ -225,6 +232,14 @@ class EndgamePlayScreen extends ConsumerStatefulWidget {
 class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   late EndgameDrill _drill;
   late Position _position;
+  Position? _posBeforeMistake;
+  Move? _recommendedBeforeMistake;
+  List<String> _showWhyMovesUci = const [];
+  int _showWhyCursor = 0;
+  bool _inShowWhy = false;
+  bool _mistakeWarning = false;
+  int _playerMovesCount = 0;
+  static const int _drawSurviveTargetMoves = 25;
   Move? _lastMove;
   Move? _hintMove;
   bool _thinking = false;
@@ -243,6 +258,13 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     _sessionToken++;
     _drill = drill;
     _position = Chess.fromSetup(Setup.parseFen(drill.fen));
+    _posBeforeMistake = null;
+    _recommendedBeforeMistake = null;
+    _showWhyMovesUci = const [];
+    _showWhyCursor = 0;
+    _inShowWhy = false;
+    _mistakeWarning = false;
+    _playerMovesCount = 0;
     _lastMove = null;
     _hintMove = null;
     _thinking = false;
@@ -253,16 +275,83 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     }
   }
 
+  Position get _displayedPosition {
+    if (!_inShowWhy || _showWhyMovesUci.isEmpty) return _position;
+    Position cur = _position;
+    for (var i = 0; i < _showWhyCursor && i < _showWhyMovesUci.length; i++) {
+      final m = Move.parse(_showWhyMovesUci[i]);
+      if (m == null) break;
+      final norm = m is NormalMove ? cur.normalizeMove(m) : m;
+      if (!cur.isLegal(norm)) break;
+      cur = cur.playUnchecked(norm);
+    }
+    return cur;
+  }
+
+  Future<void> _startShowWhy() async {
+    if (_thinking) return;
+    final token = _sessionToken;
+    setState(() => _thinking = true);
+    try {
+      final engine = ref.read(chessEngineProvider);
+      final eval = await engine.evaluate(
+        _position.fen,
+        depth: engine.isNativeStockfish ? 10 : 2,
+        moveTimeMs: engine.isNativeStockfish ? 260 : null,
+      );
+      if (!mounted || token != _sessionToken) return;
+      final pv = eval.pv.isNotEmpty
+          ? eval.pv.take(4).toList(growable: false)
+          : (eval.bestMoveUci != null ? [eval.bestMoveUci!] : const <String>[]);
+      setState(() {
+        _showWhyMovesUci = pv;
+        _showWhyCursor = pv.isNotEmpty ? 1 : 0;
+        _inShowWhy = pv.isNotEmpty;
+      });
+    } finally {
+      if (mounted && token == _sessionToken) {
+        setState(() => _thinking = false);
+      }
+    }
+  }
+
+  void _goBackAndContinueAfterMistake() {
+    if (_posBeforeMistake == null) {
+      setState(() {
+        _inShowWhy = false;
+        _mistakeWarning = false;
+      });
+      return;
+    }
+    setState(() {
+      _position = _posBeforeMistake!;
+      _hintMove = _recommendedBeforeMistake;
+      _posBeforeMistake = null;
+      _recommendedBeforeMistake = null;
+      _inShowWhy = false;
+      _showWhyMovesUci = const [];
+      _showWhyCursor = 0;
+      _mistakeWarning = false;
+      _playerMovesCount = math.max(0, _playerMovesCount - 1);
+      _lastMove = null;
+    });
+  }
+
   Future<void> _onUserMove(Move move) async {
-    if (_thinking || _resultBanner != null) return;
+    if (_thinking || _resultBanner != null || _inShowWhy) return;
     if (_position.turn != _drill.playerSide || !_position.isLegal(move)) return;
 
+    final prevPos = _position;
     final norm = move is NormalMove ? _position.normalizeMove(move) : move;
     final nextPos = _position.playUnchecked(norm);
+    final nextMoves = _playerMovesCount + 1;
+
     setState(() {
       _position = nextPos;
       _lastMove = norm;
       _hintMove = null;
+      _mistakeWarning = false;
+      _playerMovesCount = nextMoves;
     });
 
     final settings = ref.read(settingsProvider);
@@ -273,6 +362,56 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     );
 
     if (_checkCompletion(nextPos)) return;
+
+    // Lotus Endgame Pro: Draw survival goal ("This is a draw. Try to survive 25 moves!")
+    if (_drill.goal == EndgameGoal.draw && nextMoves >= _drawSurviveTargetMoves) {
+      final isAr = settings.isArabic;
+      _succeeded = true;
+      _resultBanner = isAr
+          ? 'رائع! صمدت $_drawSurviveTargetMoves نقلة وانتزعت التعادل!'
+          : 'Well done! Survived $_drawSurviveTargetMoves moves to hold the draw!';
+      ref.read(userStatsProvider.notifier).markEndgameMastered(_drill.id);
+      ref.read(soundServiceProvider).play(
+        ChessSoundType.correct,
+        soundEnabled: settings.soundEnabled,
+        hapticsEnabled: settings.hapticsEnabled,
+      );
+      setState(() {});
+      return;
+    }
+
+    // Check for tactical/positional blunder so player gets Lotus "Show why" + undo option
+    final token = _sessionToken;
+    try {
+      final engine = ref.read(chessEngineProvider);
+      if (engine.isNativeStockfish) {
+        final evBefore = await engine.evaluate(
+          prevPos.fen,
+          depth: 8,
+          moveTimeMs: 120,
+        );
+        final evAfter = await engine.evaluate(
+          nextPos.fen,
+          depth: 8,
+          moveTimeMs: 120,
+        );
+        if (!mounted || token != _sessionToken) return;
+        final bCp = evBefore.effectiveCentipawns();
+        final aCp = evAfter.effectiveCentipawns();
+        final loss = _drill.playerSide == Side.white ? (bCp - aCp) : (aCp - bCp);
+        if (loss >= 220 && evBefore.bestMoveUci != norm.uci) {
+          setState(() {
+            _posBeforeMistake = prevPos;
+            _recommendedBeforeMistake = evBefore.bestMoveUci != null
+                ? Move.parse(evBefore.bestMoveUci!)
+                : null;
+            _mistakeWarning = true;
+          });
+          return;
+        }
+      }
+    } catch (_) {}
+
     await _playEngineReply();
   }
 
@@ -451,6 +590,12 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   }
 
   Widget _buildObjectiveCard(AppStrings s, bool isAr) {
+    final goalHeader = _drill.goal == EndgameGoal.draw
+        ? (isAr
+            ? 'الوضع تعادل. حاول الصمود لـ $_drawSurviveTargetMoves نقلة! ($_playerMovesCount/$_drawSurviveTargetMoves)'
+            : 'This is a draw. Try to survive $_drawSurviveTargetMoves moves! ($_playerMovesCount/$_drawSurviveTargetMoves)')
+        : '${isAr ? 'العب من أجل الفوز!' : 'Play to win!'} • ${_drill.goalText(isAr)}';
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -458,7 +603,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${s.objective}: ${_drill.goalText(isAr)}',
+              goalHeader,
               style: const TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 13.5,
@@ -472,6 +617,106 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
                   color: AppColors.amber,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (_mistakeWarning && !_inShowWhy && _resultBanner == null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.orange.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppColors.orange.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      isAr
+                          ? 'نقلتك الأخيرة كانت خطأ. يمكنك رؤية السبب أو الرجوع ولعب النقلة الموصى بها.'
+                          : 'Your last move was a mistake. See why or go back and play the recommended move.',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.orange,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: _startShowWhy,
+                          icon: const Icon(Icons.visibility_outlined, size: 16),
+                          label: Text(isAr ? 'أظهر السبب' : 'Show why'),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _goBackAndContinueAfterMistake,
+                          icon: const Icon(Icons.undo_rounded, size: 16),
+                          label: Text(
+                            isAr ? 'ارجع وأكمل اللعب.' : 'Go back and continue playing.',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (_inShowWhy) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.coral.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppColors.coral.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      isAr
+                          ? 'أظهر السبب ($_showWhyCursor/${_showWhyMovesUci.length}) — شاهد كيف يعاقب المحرك الخطأ'
+                          : 'Show why ($_showWhyCursor/${_showWhyMovesUci.length}) — click through to understand the mistake',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.coral,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (_showWhyCursor < _showWhyMovesUci.length)
+                          FilledButton.tonalIcon(
+                            onPressed: () =>
+                                setState(() => _showWhyCursor++),
+                            icon: const Icon(Icons.skip_next_rounded, size: 16),
+                            label: Text(
+                              isAr ? 'أظهر النقلة التالية' : 'Show next move',
+                            ),
+                          ),
+                        FilledButton.icon(
+                          onPressed: _goBackAndContinueAfterMistake,
+                          icon: const Icon(Icons.undo_rounded, size: 16),
+                          label: Text(
+                            isAr ? 'ارجع وأكمل اللعب.' : 'Go back and continue playing.',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -508,6 +753,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     required Set<Shape> shapes,
     required double boardSize,
   }) {
+    final pos = _displayedPosition;
     return ChessBoardWrapper(
       size: boardSize,
       orientation: _drill.playerSide,
@@ -517,17 +763,17 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       shapes: shapes,
       onMove: (move, {viaDragAndDrop}) => _onUserMove(move),
       gameData: GameData(
-        fen: _position.fen,
-        playerSide: (_thinking || _resultBanner != null)
+        fen: pos.fen,
+        playerSide: (_thinking || _resultBanner != null || _inShowWhy || _mistakeWarning)
             ? PlayerSide.none
             : (_drill.playerSide == Side.white
                   ? PlayerSide.white
                   : PlayerSide.black),
-        sideToMove: _position.turn,
-        validMoves: makeLegalMoves(_position),
-        lastMove: _lastMove,
-        kingSquareInCheck: _position.isCheck
-            ? _position.board.kingOf(_position.turn)
+        sideToMove: pos.turn,
+        validMoves: makeLegalMoves(pos),
+        lastMove: _inShowWhy ? null : _lastMove,
+        kingSquareInCheck: pos.isCheck
+            ? pos.board.kingOf(pos.turn)
             : null,
       ),
     );
@@ -564,11 +810,11 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           child: FilledButton.icon(
             onPressed: () {
               if (_succeeded) {
-                final curIdx = kEndgameDrills.indexWhere(
-                  (d) => d.id == _drill.id,
-                );
-                final next =
-                    kEndgameDrills[(curIdx + 1) % kEndgameDrills.length];
+                final pool = widget.allDrills.isNotEmpty
+                    ? widget.allDrills
+                    : kEndgameDrills;
+                final curIdx = pool.indexWhere((d) => d.id == _drill.id);
+                final next = pool[(curIdx + 1) % pool.length];
                 setState(() => _loadDrill(next));
               } else {
                 setState(() => _loadDrill(_drill));
@@ -579,7 +825,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
               size: 18,
             ),
             label: Text(
-              _succeeded ? s.nextDrill : s.restartDrill,
+              _succeeded ? s.nextDrill : (s.isArabic ? 'إعادة' : 'Retry'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

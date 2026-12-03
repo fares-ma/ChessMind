@@ -208,7 +208,7 @@ void main() {
       }, _RealHttpOverrides());
     });
 
-    testWidgets('Fresh install auto-launches 4-step Onboarding with Apple Obsidian Blue theme', (tester) async {
+    testWidgets('Fresh install opens Pure Lotus Onboarding with Lotus Monochrome theme', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -227,9 +227,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(AppAccentTheme.values.first, AppAccentTheme.appleObsidian);
-      expect(find.text('أهلاً بك في عقل الشطرنج'), findsOneWidget);
-      expect(find.text('التالي'), findsOneWidget);
+      expect(AppAccentTheme.values.first, AppAccentTheme.lotusMonochrome);
+      expect(
+        find.text('ابدأ من مستواك الحقيقي، لا من الصفر.'),
+        findsOneWidget,
+      );
+      expect(find.text('أنا مبتدئ (المرحلة 1)'), findsOneWidget);
     });
   });
 }

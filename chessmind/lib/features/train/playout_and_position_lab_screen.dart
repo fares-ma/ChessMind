@@ -220,15 +220,17 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
       _statusText = null;
     }
 
-    // Engine reply (try /v1/engine/playout when configured, else local engine)
+    // Engine reply: instant local Stockfish move by default; optional remote server only if enabled
     String? replyUci;
-    final api = ref.read(chessMindApiClientProvider);
-    if (api.isConfigured) {
-      final apiRes = await api.getPlayoutMove(nextPos.fen, skillLevel: 16);
-      if (apiRes.success &&
-          apiRes.data != null &&
-          apiRes.data!.moveUci.isNotEmpty) {
-        replyUci = apiRes.data!.moveUci;
+    if (settings.useCloudServer) {
+      final api = ref.read(chessMindApiClientProvider);
+      if (api.isConfigured) {
+        final apiRes = await api.getPlayoutMove(nextPos.fen, skillLevel: 16);
+        if (apiRes.success &&
+            apiRes.data != null &&
+            apiRes.data!.moveUci.isNotEmpty) {
+          replyUci = apiRes.data!.moveUci;
+        }
       }
     }
     replyUci ??= afterEval.bestMoveUci;

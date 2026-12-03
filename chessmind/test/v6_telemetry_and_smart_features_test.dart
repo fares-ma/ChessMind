@@ -39,7 +39,7 @@ void main() {
       expect(PlacementTestHelper.estimateElo(0), 550);
       expect(PlacementTestHelper.estimateElo(3), 1210);
       expect(PlacementTestHelper.estimateElo(5), 1650);
-      expect(PlacementTestHelper.estimateElo(99), 1650);
+      expect(PlacementTestHelper.estimateElo(99), 1950);
 
       final proj = SkillCalibrator.computeEloProjection(
         currentElo: 1210,
@@ -243,10 +243,10 @@ void main() {
       expect(await reminder.scheduleDaily(hour: 25, isArabic: true), isTrue);
     });
 
-    test('Telemetry Studio palette & /v1/sync preserves local UserStats on 403', () async {
-      expect(AppColors.darkBg.toARGB32(), 0xFF000000);
-      expect(AppColors.lightBg.toARGB32(), 0xFFF2F2F7);
-      expect(AppColors.emerald.toARGB32(), 0xFF10B981);
+    test('Pure Lotus monochrome palette & /v1/sync preserves local UserStats on 403', () async {
+      expect(AppColors.darkBg.toARGB32(), 0xFF121316);
+      expect(AppColors.lightBg.toARGB32(), 0xFFF5F5F7);
+      expect(AppColors.emerald.toARGB32(), 0xFF22C55E);
       expect(AppColors.sky.toARGB32(), 0xFF38BDF8);
 
       await HttpOverrides.runWithHttpOverrides(() async {

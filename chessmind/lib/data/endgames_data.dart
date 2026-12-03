@@ -1,6 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
+import '../core/platform/platform_compat.dart';
 
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -909,7 +908,7 @@ const kEndgameDrills = <EndgameDrill>[
 ];
 
 List<EndgameDrill> _decodeEndgamesGz(Uint8List gzBytes) {
-  final bytes = gzip.decode(gzBytes);
+  final bytes = gzipDecodeBytes(gzBytes);
   final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
   final rawItems = decoded['items'] as List<dynamic>? ?? const [];
   final drills = <EndgameDrill>[];
@@ -951,7 +950,7 @@ final endgamesDatabaseProvider = FutureProvider<List<EndgameDrill>>((ref) async 
     );
     final drills = kIsWeb
         ? _decodeEndgamesGz(gzBytes)
-        : await Isolate.run(() => _decodeEndgamesGz(gzBytes));
+        : await runCompute(() => _decodeEndgamesGz(gzBytes));
     if (drills.length >= 60) return drills;
   } catch (_) {}
   return kEndgameDrills;

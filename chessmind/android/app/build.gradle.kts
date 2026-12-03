@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -17,7 +19,7 @@ android {
     defaultConfig {
         applicationId = "com.chessmind.chessmind"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 35
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
@@ -31,25 +33,36 @@ android {
             val targetPlatforms = (project.findProperty("target-platform")?.toString() ?: "")
                 .split(",")
                 .map { it.trim() }
-            val includeArmv7 = targetPlatforms.contains("android-arm") ||
-                project.findProperty("includeArmv7")?.toString()?.toBoolean() == true
+                .filter { it.isNotEmpty() }
+            val arm64Only = project.findProperty("arm64Only")?.toString()?.toBoolean() == true ||
+                (targetPlatforms.isNotEmpty() && !targetPlatforms.contains("android-arm"))
             val excludedLibs = mutableListOf(
-                "**/libmultistockfish_chess.so",
                 "**/libmultistockfish_variant.so",
                 "lib/x86_64/**",
                 "lib/x86/**"
             )
-            if (!includeArmv7) {
+            if (arm64Only) {
                 excludedLibs += "lib/armeabi-v7a/**"
             }
             excludes += excludedLibs
         }
     }
 
-    val releaseKeystoreFile = file("chessmind-release.jks")
-    val releaseStorePass = System.getenv("CHESSMIND_STORE_PASS")
-    val releaseKeyAlias = System.getenv("CHESSMIND_KEY_ALIAS") ?: "chessmind"
-    val releaseKeyPass = System.getenv("CHESSMIND_KEY_PASS")
+    val keyPropsFile = rootProject.file("key.properties")
+    val keyProps = Properties().apply {
+        if (keyPropsFile.exists()) {
+            keyPropsFile.inputStream().use { load(it) }
+        }
+    }
+    val releaseKeystoreFile = file(
+        keyProps.getProperty("storeFile") ?: "chessmind-release.jks"
+    )
+    val releaseStorePass =
+        System.getenv("CHESSMIND_STORE_PASS") ?: keyProps.getProperty("storePassword")
+    val releaseKeyAlias =
+        System.getenv("CHESSMIND_KEY_ALIAS") ?: keyProps.getProperty("keyAlias") ?: "chessmind"
+    val releaseKeyPass =
+        System.getenv("CHESSMIND_KEY_PASS") ?: keyProps.getProperty("keyPassword")
     val hasReleaseSigning =
         releaseKeystoreFile.exists() &&
             !releaseStorePass.isNullOrBlank() &&
@@ -62,6 +75,9 @@ android {
                 storePassword = releaseStorePass
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

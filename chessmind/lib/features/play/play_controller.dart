@@ -274,14 +274,29 @@ class PlayController extends Notifier<PlayState> {
   Timer? _clockTimer;
   int _sessionToken = 0;
 
+  /// Picks the bot whose Elo rating is closest to [playerElo].
+  static BotLevel closestBotForElo(int playerElo) {
+    var best = kBotLevels[2];
+    var bestDiff = (best.elo - playerElo).abs();
+    for (final bot in kBotLevels) {
+      final diff = (bot.elo - playerElo).abs();
+      if (diff < bestDiff) {
+        best = bot;
+        bestDiff = diff;
+      }
+    }
+    return best;
+  }
+
   @override
   PlayState build() {
     ref.onDispose(() {
       _clockTimer?.cancel();
     });
+    final stats = ref.read(userStatsProvider);
     return _createFreshState(
       playerSide: Side.white,
-      botLevel: kBotLevels[2],
+      botLevel: closestBotForElo(stats.effectiveElo),
       isLocalTwoPlayer: false,
       timeControl: TimeControlOption.unlimited,
     );
@@ -426,9 +441,22 @@ class PlayController extends Notifier<PlayState> {
 
     await _applyMove(move);
 
-    // Fire-and-forget live Rust Move Coach analysis in Coaching Mode
     final playedRecord = state.history.isNotEmpty ? state.history.last : null;
-    if (playedRecord != null && ref.read(settingsProvider).isCoachingMode) {
+    final runCoachAfter =
+        playedRecord != null && ref.read(settingsProvider).isCoachingMode;
+
+    // 1. Run bot reply FIRST without contending with Coach evaluations on Stockfish!
+    if (!state.isGameOver &&
+        !state.isLocalTwoPlayer &&
+        state.position.turn != state.playerSide) {
+      await _requestEngineMove();
+    } else if (!state.isGameOver) {
+      _refreshLiveEvaluation();
+    }
+
+    // 2. Run lightweight Coach move evaluation AFTER the bot settles so the
+    //    board is immediately unlocked and responsive for the user's next turn.
+    if (runCoachAfter && !state.isGameOver) {
       unawaited(
         _evaluateUserMoveForCoach(
           fenBefore: fenBefore,
@@ -440,14 +468,6 @@ class PlayController extends Notifier<PlayState> {
           evalBefore: evalBefore,
         ),
       );
-    }
-
-    if (!state.isGameOver &&
-        !state.isLocalTwoPlayer &&
-        state.position.turn != state.playerSide) {
-      await _requestEngineMove();
-    } else if (!state.isGameOver) {
-      _refreshLiveEvaluation();
     }
   }
 
@@ -650,41 +670,50 @@ class PlayController extends Notifier<PlayState> {
 
   Future<void> _requestEngineMove() async {
     final token = _sessionToken;
+    const targetCadenceMs = 320;
+    final sw = Stopwatch()..start();
     state = state.copyWith(isEngineThinking: true);
 
     try {
+      Move? chosenMove;
       if (state.history.length < 10) {
-        final bookMove = _pickHumanBookMove(
+        chosenMove = _pickHumanBookMove(
           state.position,
           state.history,
           state.botLevel,
         );
-        if (bookMove != null) {
-          await Future<void>.delayed(const Duration(milliseconds: 260));
-          if (token != _sessionToken || state.isGameOver) {
-            if (token == _sessionToken) {
-              state = state.copyWith(isEngineThinking: false);
-            }
-            return;
+      }
+
+      if (chosenMove == null) {
+        final engine = ref.read(chessEngineProvider);
+        final bestUci = await engine.chooseBotMove(
+          state.position.fen,
+          state.botLevel,
+        );
+        if (bestUci != null) {
+          final parsed = Move.parse(bestUci);
+          if (parsed != null && state.position.isLegal(parsed)) {
+            chosenMove = parsed;
           }
-          await _applyMove(bookMove);
-          return;
         }
       }
 
-      final engine = ref.read(chessEngineProvider);
-      final bestUci = await engine.chooseBotMove(state.position.fen, state.botLevel);
+      // Enforce a steady, Lotus-balanced 320ms minimum response cadence so moves
+      // never teleport abruptly in openings or feel erratic.
+      final remainingMs = targetCadenceMs - sw.elapsedMilliseconds;
+      if (remainingMs > 0) {
+        await Future<void>.delayed(Duration(milliseconds: remainingMs));
+      }
+
       if (token != _sessionToken || state.isGameOver) {
         if (token == _sessionToken) {
           state = state.copyWith(isEngineThinking: false);
         }
         return;
       }
-      if (bestUci != null) {
-        final move = Move.parse(bestUci);
-        if (move != null && state.position.isLegal(move)) {
-          await _applyMove(move);
-        }
+
+      if (chosenMove != null && state.position.isLegal(chosenMove)) {
+        await _applyMove(chosenMove);
       }
     } finally {
       if (token == _sessionToken) {

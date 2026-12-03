@@ -1,6 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
+import '../core/platform/platform_compat.dart';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -370,7 +369,7 @@ const kSampleMasterGames = <SampleMasterGame>[
 ];
 
 List<SampleMasterGame> _decodeMasterGamesGz(Uint8List gzBytes) {
-  final bytes = gzip.decode(gzBytes);
+  final bytes = gzipDecodeBytes(gzBytes);
   final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
   final rawItems = decoded['items'] as List<dynamic>? ?? const [];
   final games = <SampleMasterGame>[];
@@ -406,7 +405,7 @@ final masterGamesDatabaseProvider =
     );
     final games = kIsWeb
         ? _decodeMasterGamesGz(gzBytes)
-        : await Isolate.run(() => _decodeMasterGamesGz(gzBytes));
+        : await runCompute(() => _decodeMasterGamesGz(gzBytes));
     if (games.length >= 17) return games;
   } catch (_) {}
   return kSampleMasterGames;

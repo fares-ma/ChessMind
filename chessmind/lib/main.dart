@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:chessground/chessground.dart';
 import 'package:flutter/foundation.dart';
@@ -12,10 +12,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/l10n/app_strings.dart';
 import 'core/native/chessmind_rust_bridge.dart';
 import 'core/network/chessmind_api_client.dart';
+import 'core/platform/platform_compat.dart';
 import 'core/router/app_router.dart';
+import 'core/services/daily_reminder_service.dart';
 import 'core/storage/app_storage.dart';
 import 'core/storage/local_chess_db.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/live_preview_frame.dart';
+import 'data/binary_opening_book.dart';
+import 'data/lotus_courses_loader.dart';
+import 'features/account/chess_accounts_service.dart';
+import 'features/puzzles/daily_puzzle_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,18 +47,30 @@ class ChessMindApp extends ConsumerStatefulWidget {
 
 class _ChessMindAppState extends ConsumerState<ChessMindApp>
     with WidgetsBindingObserver {
+  StreamSubscription<String>? _notifRouteSub;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _notifRouteSub = ref
+        .read(dailyReminderServiceProvider)
+        .notificationRoutes
+        .listen(_navigateNotificationRoute);
     // Low-spec tablet discipline:
     // NEVER spawn Stockfish at startup! Only preload lightweight piece SVGs,
-    // native Android SoundPool SFX, Rust O(1) position cache, local SQLite handle,
-    // and silently provision a zero-config Guest Session with chess.digitbox.tech.
+    // native Android SoundPool SFX, Rust O(1) position cache, and local SQLite handle.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _bootstrapLightweightServices();
     });
+  }
+
+  void _navigateNotificationRoute(String route) {
+    if (!mounted || route.trim().isEmpty) return;
+    try {
+      ref.read(appRouterProvider).push(route.trim());
+    } catch (_) {}
   }
 
   Future<void> _bootstrapLightweightServices() async {
@@ -71,26 +90,55 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
       ref.read(soundServiceProvider).preloadCoreSfx().ignore();
     } catch (_) {}
 
-    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isWindows)) {
+    if (!kIsWeb && (isAndroidPlatform || isIosPlatform || isWindowsPlatform)) {
       try {
         final dir = await getApplicationSupportDirectory();
         final cacheFile = p.join(dir.path, 'chessmind_pos_cache.bin');
         ChessMindRustBridge.instance.openPositionCache(cacheFile);
       } catch (_) {}
       LocalChessDb.instance.open().ignore();
+      BinaryOpeningBook.instance.open().ignore();
     }
 
-    // Zero-config direct server connection (auto-provisions Guest Session silently if offline/new)
-    try {
-      final api = ref.read(chessMindApiClientProvider);
-      final ok = await api.ensureSession();
-      if (ok && mounted) {
-        final stats = ref.read(userStatsProvider);
-        if (stats.pendingSyncDirty || (stats.lastSyncIso ?? '').isEmpty) {
-          ref.read(userStatsProvider.notifier).syncNow().ignore();
+    // Pre-warm 14-stage course curriculum & daily puzzle silently so opening
+    // the Snake Path or Daily Puzzle takes 0ms.
+    if (!isFlutterTestEnv && mounted) {
+      ref.read(lotusCoursesDatabaseProvider.future).ignore();
+      ref.read(dailyPuzzleProvider.future).ignore();
+    }
+
+    // Automatic smart sync of linked Lichess / Chess.com games on cold launch
+    // (fetches 50 games on first-ever sync, then latest 10 automatically).
+    if (mounted) {
+      ref
+          .read(accountSyncProvider.notifier)
+          .syncIfStale(minInterval: Duration.zero)
+          .ignore();
+      ref
+          .read(dailyReminderServiceProvider)
+          .consumePendingNotificationRoute()
+          .then((route) {
+            if (route != null && route.isNotEmpty) {
+              _navigateNotificationRoute(route);
+            }
+          })
+          .ignore();
+    }
+
+    // Optional cloud server sync (only when explicitly enabled in Advanced Settings;
+    // 100% Local-First Autonomous Mode runs with zero server calls by default).
+    if (mounted && ref.read(settingsProvider).useCloudServer) {
+      try {
+        final api = ref.read(chessMindApiClientProvider);
+        final ok = await api.ensureSession();
+        if (ok && mounted) {
+          final stats = ref.read(userStatsProvider);
+          if (stats.pendingSyncDirty || (stats.lastSyncIso ?? '').isEmpty) {
+            ref.read(userStatsProvider.notifier).syncNow().ignore();
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
   }
 
   @override
@@ -98,11 +146,26 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       ChessMindRustBridge.instance.flushPositionCache();
+    } else if (state == AppLifecycleState.resumed && mounted) {
+      // Automatically pull new Chess.com / Lichess games whenever the player returns.
+      ref
+          .read(accountSyncProvider.notifier)
+          .syncIfStale(
+            minInterval: const Duration(minutes: 5),
+          )
+          .ignore();
+      if (ref.read(settingsProvider).useCloudServer) {
+        final stats = ref.read(userStatsProvider);
+        if (stats.pendingSyncDirty) {
+          ref.read(userStatsProvider.notifier).syncNow().ignore();
+        }
+      }
     }
   }
 
   @override
   void dispose() {
+    _notifRouteSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     ChessMindRustBridge.instance.flushPositionCache();
     super.dispose();
@@ -128,6 +191,9 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
       darkTheme: AppTheme.dark(accent: settings.accentTheme),
       themeMode: settings.themeMode,
       routerConfig: router,
+      builder: (context, child) => LivePreviewFrame(
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

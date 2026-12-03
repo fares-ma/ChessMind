@@ -853,7 +853,7 @@ def main() -> int:
     lotus_apk = args.lotus_apk or (root / "reference" / "Lotus+Chess+–+Trainer_4.0.6_APKPure" / "com.lotuschess.app.apk")
     flutter_puzzles_dir = args.flutter_puzzles_dir or (root / "chessmind" / "assets" / "data" / "puzzles")
     flutter_cc0 = args.flutter_cc0 or (root / "chessmind" / "assets" / "data" / "puzzles_cc0.tsv.gz")
-    eco_gz = args.eco_gz or (root / "ChessMindMaui" / "src" / "ChessMind.Core" / "Resources" / "eco_openings.tsv.gz")
+    eco_gz = args.eco_gz or (root / "shared" / "content" / "eco_openings.tsv.gz")
     ar_openings_gz = args.arabic_openings_gz or (root / "shared" / "content" / "arabic_openings.json.gz")
     shards_dir = args.opening_shards_dir or (root / "chessmind" / "assets" / "data" / "opening_shards")
 

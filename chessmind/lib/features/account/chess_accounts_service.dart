@@ -1,0 +1,711 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/engine/chess_engine_service.dart';
+import '../../core/platform/platform_compat.dart';
+import '../../core/services/daily_reminder_service.dart';
+import '../../core/storage/app_storage.dart';
+import '../review/online_import_service.dart';
+import 'auto_blunder_service.dart';
+import 'player_calibration_service.dart';
+
+/// Native deep-link bridge capturing `chessmind://auth/lichess?code=...`
+/// callbacks from Android `MainActivity` / iOS `AppDelegate` so Lichess OAuth completes automatically.
+class OAuthDeepLinkBridge {
+  OAuthDeepLinkBridge._() {
+    if (!kIsWeb) {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onCallback' && call.arguments is String) {
+          final uri = (call.arguments as String).trim();
+          if (uri.isNotEmpty) {
+            _controller.add(uri);
+          }
+        }
+      });
+    }
+  }
+
+  static final OAuthDeepLinkBridge instance = OAuthDeepLinkBridge._();
+  static const MethodChannel _channel =
+      MethodChannel('com.chessmind.chessmind/oauth');
+  final StreamController<String> _controller =
+      StreamController<String>.broadcast();
+
+  Stream<String> get callbacks => _controller.stream;
+
+  Future<String?> consumePendingCallback() async {
+    if (kIsWeb) return null;
+    try {
+      final uri = await _channel.invokeMethod<String>('consumePendingCallback');
+      return (uri != null && uri.trim().isNotEmpty) ? uri.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class LichessPkceSession {
+  const LichessPkceSession({
+    required this.codeVerifier,
+    required this.codeChallenge,
+    required this.state,
+    required this.redirectUri,
+    required this.authorizeUri,
+  });
+
+  final String codeVerifier;
+  final String codeChallenge;
+  final String state;
+  final String redirectUri;
+  final Uri authorizeUri;
+}
+
+class VerifiedChessProfile {
+  const VerifiedChessProfile({
+    required this.platform,
+    required this.username,
+    this.title,
+    this.avatarUrl,
+    this.rapidRating,
+    this.blitzRating,
+    this.bulletRating,
+    this.gamesCount,
+  });
+
+  final String platform; // 'lichess' | 'chesscom'
+  final String username;
+  final String? title;
+  final String? avatarUrl;
+  final int? rapidRating;
+  final int? blitzRating;
+  final int? bulletRating;
+  final int? gamesCount;
+
+  int? get bestRating {
+    final vals = [rapidRating, blitzRating, bulletRating].whereType<int>().toList();
+    if (vals.isEmpty) return null;
+    vals.sort((a, b) => b.compareTo(a));
+    return vals.first;
+  }
+}
+
+class AccountSyncState {
+  const AccountSyncState({
+    this.isSyncing = false,
+    this.lastSyncedCount = 0,
+    this.newlyAddedCount = 0,
+    this.accumulatedNewGamesCount = 0,
+    this.lastSyncedPlatform,
+    this.lastSyncedAt,
+    this.latestDigest,
+    this.errorMessage,
+  });
+
+  final bool isSyncing;
+  final int lastSyncedCount;
+  final int newlyAddedCount;
+  final int accumulatedNewGamesCount;
+  final String? lastSyncedPlatform;
+  final DateTime? lastSyncedAt;
+  final CoachStudyDigest? latestDigest;
+  final String? errorMessage;
+
+  AccountSyncState copyWith({
+    bool? isSyncing,
+    int? lastSyncedCount,
+    int? newlyAddedCount,
+    int? accumulatedNewGamesCount,
+    String? lastSyncedPlatform,
+    DateTime? lastSyncedAt,
+    CoachStudyDigest? latestDigest,
+    String? errorMessage,
+    bool clearError = false,
+  }) => AccountSyncState(
+    isSyncing: isSyncing ?? this.isSyncing,
+    lastSyncedCount: lastSyncedCount ?? this.lastSyncedCount,
+    newlyAddedCount: newlyAddedCount ?? this.newlyAddedCount,
+    accumulatedNewGamesCount:
+        accumulatedNewGamesCount ?? this.accumulatedNewGamesCount,
+    lastSyncedPlatform: lastSyncedPlatform ?? this.lastSyncedPlatform,
+    lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+    latestDigest: latestDigest ?? this.latestDigest,
+    errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+  );
+}
+
+/// Real Lichess OAuth 2.0 PKCE + Chess.com Live API + Smart Sync:
+/// - First-time sync fetches the player's last 50 games for complete calibration & analytics.
+/// - Every subsequent app launch/resume automatically fetches the last 10 games.
+/// - Accumulates new games (1, 2, or 3+ even across long time intervals) and once 3+
+///   new games complete, analyzes blunders/missed tactics and triggers an actionable
+///   study notification + Home Study Digest.
+class ChessAccountsService {
+  static const String lichessClientId = 'chessmind.digitbox.tech';
+  static const String mobileRedirectUri = 'chessmind://auth/lichess';
+  static const Duration _timeout = Duration(seconds: 12);
+  static const String _ua = 'ChessMind/8.3 (+https://chess.digitbox.tech)';
+
+  static final Uri chessComLoginUri = Uri.parse(
+    'https://www.chess.com/login_and_go?returnUrl=https%3A%2F%2Fwww.chess.com%2Fhome',
+  );
+
+  /// Generates an RFC 7636 PKCE SHA-256 session for Lichess OAuth 2.0.
+  static LichessPkceSession createLichessPkceSession({String? redirectUri}) {
+    final rng = math.Random.secure();
+    final verifierBytes = List<int>.generate(48, (_) => rng.nextInt(256));
+    final verifier = base64UrlEncode(verifierBytes).replaceAll('=', '');
+    final challengeBytes = sha256.convert(ascii.encode(verifier)).bytes;
+    final challenge = base64UrlEncode(challengeBytes).replaceAll('=', '');
+
+    final stateBytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final state = base64UrlEncode(stateBytes).replaceAll('=', '');
+
+    final effectiveRedirect =
+        redirectUri ??
+        (kIsWeb ? 'https://chess.digitbox.tech/auth/lichess' : mobileRedirectUri);
+
+    final authorizeUri = Uri.https('lichess.org', '/oauth', {
+      'response_type': 'code',
+      'client_id': lichessClientId,
+      'redirect_uri': effectiveRedirect,
+      'code_challenge_method': 'S256',
+      'code_challenge': challenge,
+      'scope': 'preference:read',
+      'state': state,
+    });
+
+    return LichessPkceSession(
+      codeVerifier: verifier,
+      codeChallenge: challenge,
+      state: state,
+      redirectUri: effectiveRedirect,
+      authorizeUri: authorizeUri,
+    );
+  }
+
+  /// Launches the Lichess OAuth 2.0 consent page in an in-app browser / Custom Tab.
+  Future<bool> launchLichessOAuth(LichessPkceSession session) async {
+    return launchUrl(
+      session.authorizeUri,
+      mode: kIsWeb
+          ? LaunchMode.externalApplication
+          : LaunchMode.inAppBrowserView,
+    );
+  }
+
+  /// Launches Chess.com sign-in in an in-app browser / Custom Tab.
+  Future<bool> launchChessComLogin() async {
+    return launchUrl(
+      chessComLoginUri,
+      mode: kIsWeb
+          ? LaunchMode.externalApplication
+          : LaunchMode.inAppBrowserView,
+    );
+  }
+
+  /// Extracts an OAuth `code` from either a raw code string or a full redirect callback URL.
+  static String? extractCodeFromInput(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('chessmind://') || trimmed.startsWith('http')) {
+      final uri = Uri.tryParse(trimmed);
+      final code = uri?.queryParameters['code']?.trim();
+      if (code != null && code.isNotEmpty) return code;
+    }
+    return trimmed;
+  }
+
+  /// Exchanges a Lichess OAuth 2.0 PKCE authorization code for an access token,
+  /// then fetches `/api/account` to retrieve the official username & ratings.
+  Future<({String token, VerifiedChessProfile profile})?> exchangeLichessCode({
+    required LichessPkceSession session,
+    required String codeOrUrl,
+  }) async {
+    final code = extractCodeFromInput(codeOrUrl);
+    if (code == null || code.isEmpty) return null;
+
+    final tokenResp = await http
+        .post(
+          Uri.https('lichess.org', '/api/token'),
+          headers: const {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Accept': 'application/json',
+            'User-Agent': _ua,
+          },
+          body: {
+            'grant_type': 'authorization_code',
+            'code': code,
+            'code_verifier': session.codeVerifier,
+            'redirect_uri': session.redirectUri,
+            'client_id': lichessClientId,
+          },
+        )
+        .timeout(_timeout);
+
+    if (tokenResp.statusCode < 200 || tokenResp.statusCode >= 300) {
+      return null;
+    }
+    final tokenJson = jsonDecode(tokenResp.body);
+    if (tokenJson is! Map<String, dynamic>) return null;
+    final token = (tokenJson['access_token'] as String? ?? '').trim();
+    if (token.isEmpty) return null;
+
+    final profile = await fetchLichessAccountByToken(token);
+    if (profile == null) return null;
+    return (token: token, profile: profile);
+  }
+
+  /// Fetches the authenticated Lichess user via OAuth Bearer token (`GET /api/account`).
+  Future<VerifiedChessProfile?> fetchLichessAccountByToken(String token) async {
+    final clean = token.trim();
+    if (clean.isEmpty) return null;
+    final resp = await http
+        .get(
+          Uri.https('lichess.org', '/api/account'),
+          headers: {
+            'Authorization': 'Bearer $clean',
+            'Accept': 'application/json',
+            'User-Agent': _ua,
+          },
+        )
+        .timeout(_timeout);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
+    return _parseLichessUserJson(resp.body);
+  }
+
+  /// Verifies a Lichess username live (`GET /api/user/<username>`).
+  Future<VerifiedChessProfile?> verifyLichessProfile(String username) async {
+    final clean = username.trim();
+    if (clean.isEmpty) return null;
+    final resp = await http
+        .get(
+          Uri.https('lichess.org', '/api/user/${Uri.encodeComponent(clean)}'),
+          headers: kIsWeb
+              ? const {'Accept': 'application/json'}
+              : const {'Accept': 'application/json', 'User-Agent': _ua},
+        )
+        .timeout(_timeout);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
+    return _parseLichessUserJson(resp.body);
+  }
+
+  /// Verifies a Chess.com username live (`GET /pub/player/<user>` + `/stats`).
+  Future<VerifiedChessProfile?> verifyChessComProfile(String username) async {
+    final clean = username.trim().toLowerCase();
+    if (clean.isEmpty) return null;
+
+    final webSafeHeaders = kIsWeb
+        ? null
+        : const {'Accept': 'application/json', 'User-Agent': _ua};
+
+    final playerResp = await http
+        .get(
+          Uri.https('api.chess.com', '/pub/player/${Uri.encodeComponent(clean)}'),
+          headers: webSafeHeaders,
+        )
+        .timeout(_timeout);
+    if (playerResp.statusCode < 200 || playerResp.statusCode >= 300) {
+      return null;
+    }
+    final playerJson = jsonDecode(playerResp.body);
+    if (playerJson is! Map<String, dynamic>) return null;
+
+    int? rapid;
+    int? blitz;
+    int? bullet;
+    try {
+      final statsResp = await http
+          .get(
+            Uri.https(
+              'api.chess.com',
+              '/pub/player/${Uri.encodeComponent(clean)}/stats',
+            ),
+            headers: webSafeHeaders,
+          )
+          .timeout(_timeout);
+      if (statsResp.statusCode >= 200 && statsResp.statusCode < 300) {
+        final statsJson = jsonDecode(statsResp.body);
+        if (statsJson is Map<String, dynamic>) {
+          rapid = ((statsJson['chess_rapid'] as Map?)?['last'] as Map?)?['rating']
+              as int?;
+          blitz = ((statsJson['chess_blitz'] as Map?)?['last'] as Map?)?['rating']
+              as int?;
+          bullet =
+              ((statsJson['chess_bullet'] as Map?)?['last'] as Map?)?['rating']
+                  as int?;
+        }
+      }
+    } catch (_) {}
+
+    return VerifiedChessProfile(
+      platform: 'chesscom',
+      username: (playerJson['username'] as String? ?? clean).trim(),
+      title: (playerJson['title'] as String?)?.trim(),
+      avatarUrl: (playerJson['avatar'] as String?)?.trim(),
+      rapidRating: rapid,
+      blitzRating: blitz,
+      bulletRating: bullet,
+    );
+  }
+
+  static VerifiedChessProfile? _parseLichessUserJson(String body) {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) return null;
+    final username = (decoded['username'] as String? ?? '').trim();
+    if (username.isEmpty) return null;
+    final perfs = decoded['perfs'] as Map<String, dynamic>? ?? const {};
+    int? ratingOf(String k) => ((perfs[k] as Map?)?['rating'] as num?)?.toInt();
+    final countMap = decoded['count'] as Map<String, dynamic>?;
+
+    return VerifiedChessProfile(
+      platform: 'lichess',
+      username: username,
+      title: (decoded['title'] as String?)?.trim(),
+      rapidRating: ratingOf('rapid'),
+      blitzRating: ratingOf('blitz'),
+      bulletRating: ratingOf('bullet'),
+      gamesCount: (countMap?['all'] as num?)?.toInt(),
+    );
+  }
+}
+
+class AccountSyncNotifier extends Notifier<AccountSyncState> {
+  static const String _kPendingDigestIds = 'coach_pending_game_ids';
+  static const String _kNotifiedIdsCsv = 'coach_notified_game_ids_csv';
+  static const String _kLatestDigestJson = 'coach_latest_digest_json';
+
+  static const int initialSyncGameLimit = 50;
+  static const int incrementalSyncGameLimit = 10;
+  static const int digestGameThreshold = 3;
+
+  DateTime? _lastAttemptAt;
+  bool _deepScanRunning = false;
+
+  /// Silently runs a background Stockfish 19 deep blunder scan on the player's
+  /// latest 3 games whenever Auto-Pilot Guided Coach mode is enabled (zero taps!).
+  void _scheduleAutoDeepStockfishScan({
+    required List<SavedGame> games,
+    required Set<String> usernames,
+  }) {
+    if (_deepScanRunning || games.isEmpty) return;
+    if (kIsWeb || isFlutterTestEnv || (!isAndroidPlatform && !isIosPlatform)) {
+      return;
+    }
+    if (!ref.read(settingsProvider).autoCoachEnabled) return;
+    _deepScanRunning = true;
+    Future<void>(() async {
+      try {
+        final engine = ref.read(chessEngineProvider);
+        final deepCards = await AutoBlunderExtractor.extractDeepWithStockfish(
+          games,
+          usernames: usernames,
+          engine: engine,
+          maxGames: 3,
+          maxCards: 6,
+        );
+        if (deepCards.isNotEmpty) {
+          final statsCtrl = ref.read(userStatsProvider.notifier);
+          for (final c in deepCards) {
+            statsCtrl.upsertMistakeCard(c);
+          }
+          final updatedDigest = AutoBlunderExtractor.buildStudyDigest(
+            analyzedGames: games.take(math.min(games.length, 10)).toList(),
+            extractedCards: deepCards,
+            usernames: usernames,
+          );
+          await ref.read(sharedPreferencesProvider).setString(
+                _kLatestDigestJson,
+                jsonEncode(updatedDigest.toJson()),
+              );
+          state = state.copyWith(latestDigest: updatedDigest);
+        }
+      } catch (_) {
+        // Silent best-effort background enrichment
+      } finally {
+        _deepScanRunning = false;
+      }
+    });
+  }
+
+  @override
+  AccountSyncState build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    final pendingIds = prefs.getStringList(_kPendingDigestIds) ?? const <String>[];
+    final savedDigest = CoachStudyDigest.fromJsonString(
+      prefs.getString(_kLatestDigestJson),
+    );
+    return AccountSyncState(
+      accumulatedNewGamesCount: pendingIds.length,
+      latestDigest: savedDigest,
+    );
+  }
+
+  /// Automatically syncs connected Lichess / Chess.com accounts on app launch
+  /// or resume:
+  /// - First-time sync for an account pulls the last 50 games.
+  /// - Subsequent launches/resumes pull the latest 10 games automatically.
+  Future<int> syncIfStale({
+    Duration minInterval = const Duration(minutes: 5),
+    int? maxGames,
+  }) async {
+    final settings = ref.read(settingsProvider);
+    final hasAny = settings.lichessUsername.trim().isNotEmpty ||
+        settings.chessComUsername.trim().isNotEmpty;
+    if (!hasAny || state.isSyncing) return 0;
+
+    final now = DateTime.now();
+    if (_lastAttemptAt != null &&
+        now.difference(_lastAttemptAt!) < minInterval) {
+      return 0;
+    }
+    _lastAttemptAt = now;
+    return syncNow(maxGames: maxGames);
+  }
+
+  /// Smart sync:
+  /// - If [maxGames] is omitted, fetches `50` games on the very first sync for a
+  ///   platform, and `10` games on every subsequent incremental sync!
+  /// - Tracks newly played games (`1`, `2`, `3+`) persistently across sessions;
+  ///   once `>= 3` new games have accumulated, analyzes blunders/tactics, saves
+  ///   a [CoachStudyDigest], and fires a local study notification!
+  Future<int> syncNow({int? maxGames}) async {
+    if (state.isSyncing) return 0;
+    final settings = ref.read(settingsProvider);
+    final prefs = ref.read(sharedPreferencesProvider);
+    final hasLichess = settings.lichessUsername.trim().isNotEmpty;
+    final hasChessCom = settings.chessComUsername.trim().isNotEmpty;
+    if (!hasLichess && !hasChessCom) return 0;
+    _lastAttemptAt = DateTime.now();
+
+    // Ensure periodic Android background game watcher is armed when accounts are linked
+    ref
+        .read(dailyReminderServiceProvider)
+        .configureBackgroundGameWatcher(enabled: true)
+        .ignore();
+
+    final existingSaved = ref.read(userStatsProvider).savedGames;
+    final existingIds = existingSaved.map((g) => g.id).toSet();
+    final hasPriorLichess = existingSaved.any((g) => g.mode == 'lichess');
+    final hasPriorChessCom = existingSaved.any((g) => g.mode == 'chess.com');
+
+    final lichessLimit = maxGames ??
+        (hasPriorLichess ? incrementalSyncGameLimit : initialSyncGameLimit);
+    final chessComLimit = maxGames ??
+        (hasPriorChessCom ? incrementalSyncGameLimit : initialSyncGameLimit);
+    final isInitialBaselineSync =
+        (hasLichess && !hasPriorLichess) || (hasChessCom && !hasPriorChessCom);
+
+    state = state.copyWith(isSyncing: true, clearError: true);
+    final importSvc = ref.read(onlineImportServiceProvider);
+    final statsCtrl = ref.read(userStatsProvider.notifier);
+
+    var syncedTotal = 0;
+    String? lastPlatform;
+    String? errMsg;
+
+    final importedBatch = <SavedGame>[];
+
+    if (hasLichess) {
+      try {
+        final games = await importSvc.fetchLichessGames(
+          settings.lichessUsername,
+          maxGames: lichessLimit,
+          oauthToken: settings.lichessApiToken.isNotEmpty
+              ? settings.lichessApiToken
+              : null,
+        );
+        importedBatch.addAll(games.map((g) => g.toSavedGame()));
+        syncedTotal += games.length;
+        lastPlatform = 'lichess';
+      } catch (e) {
+        errMsg = e.toString();
+      }
+    }
+
+    if (hasChessCom) {
+      try {
+        final games = await importSvc.fetchChessComGames(
+          settings.chessComUsername,
+          maxGames: chessComLimit,
+        );
+        importedBatch.addAll(games.map((g) => g.toSavedGame()));
+        syncedTotal += games.length;
+        lastPlatform = lastPlatform == null ? 'chesscom' : 'both';
+      } catch (e) {
+        errMsg ??= e.toString();
+      }
+    }
+
+    var newlyAdded = 0;
+    var pendingIds = List<String>.from(
+      prefs.getStringList(_kPendingDigestIds) ?? const <String>[],
+    );
+    CoachStudyDigest? updatedDigest = state.latestDigest;
+
+    if (importedBatch.isNotEmpty) {
+      final newGames = importedBatch
+          .where((g) => !existingIds.contains(g.id))
+          .toList(growable: false);
+      newlyAdded = newGames.length;
+      statsCtrl.saveImportedGamesBatch(importedBatch);
+
+      // Keep calibrated Elo fresh from the player's latest rated games.
+      final curStats = ref.read(userStatsProvider);
+      final userHandles = {
+        settings.lichessUsername,
+        settings.chessComUsername,
+      };
+      final summary = PlayerCalibrationService.analyzeSavedGames(
+        curStats.savedGames,
+        usernames: userHandles,
+      );
+      if (summary?.estimatedElo != null &&
+          summary!.estimatedElo != curStats.placementEstimatedElo) {
+        statsCtrl.saveOnlineCalibrationElo(summary.estimatedElo!);
+      }
+
+      // Record all known game IDs into coach_notified_game_ids_csv on initial baseline
+      final notifiedSet = (prefs.getString(_kNotifiedIdsCsv) ?? '')
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+
+      if (isInitialBaselineSync) {
+        notifiedSet.addAll(importedBatch.map((g) => g.id));
+        await prefs.setString(
+          _kNotifiedIdsCsv,
+          notifiedSet.toList().reversed.take(250).join(','),
+        );
+      } else if (newGames.isNotEmpty) {
+        for (final g in newGames) {
+          if (!pendingIds.contains(g.id)) {
+            pendingIds.add(g.id);
+          }
+        }
+      }
+
+      // Extract real missed tactics & blunders from new games (or initial batch)
+      final scanTarget = newGames.isNotEmpty ? newGames : importedBatch;
+      List<dynamic> extractedCards = const [];
+      try {
+        final cards = await AutoBlunderExtractor.extractAsync(
+          scanTarget,
+          usernames: userHandles,
+          maxCards: 6,
+          maxGamesToScan: math.min(scanTarget.length, 10),
+        );
+        extractedCards = cards;
+        for (final card in cards) {
+          statsCtrl.upsertMistakeCard(card);
+        }
+
+        if (isInitialBaselineSync) {
+          updatedDigest = AutoBlunderExtractor.buildStudyDigest(
+            analyzedGames: importedBatch,
+            extractedCards: cards,
+            usernames: userHandles,
+          );
+          await prefs.setString(
+            _kLatestDigestJson,
+            jsonEncode(updatedDigest.toJson()),
+          );
+          _scheduleAutoDeepStockfishScan(
+            games: importedBatch,
+            usernames: userHandles,
+          );
+        }
+      } catch (_) {}
+
+      // When >= 3 new games have accumulated (whether played back-to-back or over days),
+      // run full batch diagnosis across those accumulated games & fire local notification!
+      if (!isInitialBaselineSync && pendingIds.length >= digestGameThreshold) {
+        final pendingSet = pendingIds.toSet();
+        final accumulatedGames = ref
+            .read(userStatsProvider)
+            .savedGames
+            .where((g) => pendingSet.contains(g.id))
+            .toList(growable: false);
+        final targetForDigest =
+            accumulatedGames.isNotEmpty ? accumulatedGames : newGames;
+        final cardsForDigest = await AutoBlunderExtractor.extractAsync(
+          targetForDigest,
+          usernames: userHandles,
+          maxCards: 8,
+          maxGamesToScan: targetForDigest.length,
+        );
+        for (final c in cardsForDigest) {
+          statsCtrl.upsertMistakeCard(c);
+        }
+        updatedDigest = AutoBlunderExtractor.buildStudyDigest(
+          analyzedGames: targetForDigest,
+          extractedCards: cardsForDigest,
+          usernames: userHandles,
+        );
+        await prefs.setString(
+          _kLatestDigestJson,
+          jsonEncode(updatedDigest.toJson()),
+        );
+
+        notifiedSet.addAll(pendingIds);
+        await prefs.setString(
+          _kNotifiedIdsCsv,
+          notifiedSet.toList().reversed.take(250).join(','),
+        );
+        pendingIds = <String>[];
+
+        final isAr = settings.isArabic;
+        ref
+            .read(dailyReminderServiceProvider)
+            .sendCoachAnalysisNotification(
+              title: updatedDigest.notificationTitle(isAr),
+              body: updatedDigest.notificationBody(isAr),
+              route: '/coach-report',
+            )
+            .ignore();
+        _scheduleAutoDeepStockfishScan(
+          games: targetForDigest,
+          usernames: userHandles,
+        );
+      } else if (extractedCards.isEmpty && updatedDigest == null) {
+        updatedDigest = AutoBlunderExtractor.buildStudyDigest(
+          analyzedGames: importedBatch,
+          extractedCards: const [],
+          usernames: userHandles,
+        );
+      }
+
+      await prefs.setStringList(_kPendingDigestIds, pendingIds);
+    }
+
+    state = state.copyWith(
+      isSyncing: false,
+      lastSyncedCount: syncedTotal,
+      newlyAddedCount: newlyAdded,
+      accumulatedNewGamesCount: pendingIds.length,
+      lastSyncedPlatform: lastPlatform,
+      lastSyncedAt: DateTime.now(),
+      latestDigest: updatedDigest,
+      errorMessage: syncedTotal == 0 ? errMsg : null,
+      clearError: syncedTotal > 0,
+    );
+    return syncedTotal;
+  }
+}
+
+final chessAccountsServiceProvider = Provider<ChessAccountsService>(
+  (ref) => ChessAccountsService(),
+);
+
+final accountSyncProvider =
+    NotifierProvider<AccountSyncNotifier, AccountSyncState>(
+      AccountSyncNotifier.new,
+    );

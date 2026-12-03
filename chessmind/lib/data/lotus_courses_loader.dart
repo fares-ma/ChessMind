@@ -1,6 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
+import '../core/platform/platform_compat.dart';
 
 import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
@@ -245,7 +244,7 @@ class LotusCoursesDatabase {
     if (kIsWeb) {
       return _decodeFromGzBytes(arGzBytes, coursesGzBytes);
     }
-    return Isolate.run(() => _decodeFromGzBytes(arGzBytes, coursesGzBytes));
+    return runCompute(() => _decodeFromGzBytes(arGzBytes, coursesGzBytes));
   }
 
   static LotusCoursesDatabase _decodeFromGzBytes(
@@ -255,7 +254,7 @@ class LotusCoursesDatabase {
     final arabicDict = <String, String>{};
     if (arGzBytes != null) {
       try {
-        final arBytes = gzip.decode(arGzBytes);
+        final arBytes = gzipDecodeBytes(arGzBytes);
         final arJson = jsonDecode(utf8.decode(arBytes)) as Map<String, dynamic>;
         final tr = arJson['translations'];
         if (tr is Map<String, dynamic>) {
@@ -271,7 +270,7 @@ class LotusCoursesDatabase {
     final chapters = <LotusCourseChapter>[];
     if (coursesGzBytes != null) {
       try {
-        final cBytes = gzip.decode(coursesGzBytes);
+        final cBytes = gzipDecodeBytes(coursesGzBytes);
         final cJson = jsonDecode(utf8.decode(cBytes)) as Map<String, dynamic>;
         final rawChapters = cJson['chapters'] as List<dynamic>? ?? const [];
 
