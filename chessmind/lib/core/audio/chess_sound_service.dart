@@ -89,10 +89,10 @@ class ChessSoundService {
     required bool soundEnabled,
     required bool hapticsEnabled,
   }) async {
-    if (hapticsEnabled) {
+    if (hapticsEnabled && !isFlutterTestEnv) {
       _triggerHaptic(type);
     }
-    if (!soundEnabled || _disposed) return;
+    if (!soundEnabled || _disposed || isFlutterTestEnv) return;
 
     final assetPath = _sfxAssets[type];
     if (assetPath == null) return;
@@ -109,12 +109,14 @@ class ChessSoundService {
         if (played == true) return;
       }
 
-      // Polyphonic desktop / iOS playback via AssetSource
+      // Polyphonic desktop / iOS / Web playback via AssetSource
       final rel = assetPath.startsWith('assets/')
           ? assetPath.substring('assets/'.length)
           : assetPath;
       final player = _nextPooledPlayer();
-      await player.setPlayerMode(PlayerMode.lowLatency);
+      if (!kIsWeb) {
+        await player.setPlayerMode(PlayerMode.lowLatency);
+      }
       await player.stop();
       await player.play(AssetSource(rel), volume: 0.82);
     } catch (_) {
@@ -122,15 +124,79 @@ class ChessSoundService {
     }
   }
 
-  /// Plays one of the 48 bundled bilingual (AR / EN) neural Voice Coach clips offline.
+  /// All 60 bilingual offline voice clip keys (120 MP3s across AR + EN).
+  static const Set<String> bundledVoiceClips = {
+    'brilliant',
+    'great',
+    'best',
+    'book',
+    'good',
+    'inaccuracy',
+    'mistake',
+    'blunder',
+    'fork',
+    'pin',
+    'skewer',
+    'discovered_attack',
+    'back_rank',
+    'sacrifice',
+    'hanging_piece',
+    'promotion',
+    'checkmate',
+    'welcome_coach',
+    'puzzle_correct',
+    'puzzle_retry',
+    'streak_up',
+    'rank_up',
+    'lesson_complete',
+    'flash_go',
+    'missed_win',
+    'only_move',
+    'double_check',
+    'smothered_mate',
+    'deflection',
+    'trapped_piece',
+    'clearance',
+    'zugzwang',
+    'x_ray',
+    'passed_pawn',
+    'game_start',
+    'check',
+    'castle',
+    'capture_big',
+    'stalemate',
+    'draw',
+    'win',
+    'loss',
+    'low_time',
+    'rematch',
+    'chess960_start',
+    'puzzle_hint',
+    'streak_5',
+    'streak_10',
+    'lesson_start',
+    'daily_complete',
+    'placement_done',
+    'review_great',
+    'review_improve',
+    'endgame_win',
+    'opening_mastered',
+    'friend_challenge',
+    'bot_intro',
+    'good_defense',
+    'center_control',
+    'king_safety',
+  };
+
+  /// Plays one of the 120 bundled bilingual (AR-EG / EN-US) neural Voice Coach clips offline.
   Future<void> playVoiceClip(
     String clipKey, {
     required bool isArabic,
     required bool voiceEnabled,
   }) async {
-    if (!voiceEnabled || _disposed) return;
+    if (!voiceEnabled || _disposed || isFlutterTestEnv) return;
     final cleanKey = clipKey.trim().toLowerCase();
-    if (cleanKey.isEmpty) return;
+    if (cleanKey.isEmpty || !bundledVoiceClips.contains(cleanKey)) return;
 
     try {
       final lang = isArabic ? 'ar' : 'en';

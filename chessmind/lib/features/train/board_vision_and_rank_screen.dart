@@ -120,36 +120,47 @@ class _BoardVisionScreenState extends ConsumerState<BoardVisionScreen> {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, c) {
-            final boardSize = math
-                .min(c.maxWidth - 24, c.maxHeight * 0.48)
-                .clamp(200.0, 420.0);
+            final isPhonePortrait = c.maxWidth < 600;
+            final boardSize = isPhonePortrait
+                ? c.maxWidth
+                : math
+                    .min(c.maxWidth - 24, c.maxHeight * 0.48)
+                    .clamp(200.0, 420.0);
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.symmetric(
+                horizontal: isPhonePortrait ? 0 : 16,
+                vertical: 12,
+              ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 720),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _HudStat(
-                            label: isAr ? 'الوقت' : 'Time',
-                            value: '${_secondsLeft}s',
-                            color: AppColors.sky,
-                          ),
-                          _HudStat(
-                            label: isAr ? 'النقاط' : 'Score',
-                            value: '$_score/$_attempts',
-                            color: AppColors.emerald,
-                          ),
-                          _HudStat(
-                            label: isAr ? 'الأفضل' : 'Best',
-                            value: '${stats.bestVisionScore}',
-                            color: AppColors.amber,
-                          ),
-                        ],
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isPhonePortrait ? 16 : 0,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          children: [
+                            _HudStat(
+                              label: isAr ? 'الوقت' : 'Time',
+                              value: '${_secondsLeft}s',
+                              color: AppColors.sky,
+                            ),
+                            _HudStat(
+                              label: isAr ? 'النقاط' : 'Score',
+                              value: '$_score/$_attempts',
+                              color: AppColors.emerald,
+                            ),
+                            _HudStat(
+                              label: isAr ? 'الأفضل' : 'Best',
+                              value: '${stats.bestVisionScore}',
+                              color: AppColors.amber,
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Center(
@@ -178,6 +189,7 @@ class _BoardVisionScreenState extends ConsumerState<BoardVisionScreen> {
                             children: [
                               ChessBoardWrapper(
                                 size: boardSize,
+                                edgeToEdge: isPhonePortrait,
                                 gameData: GameData(
                                   playerSide: PlayerSide.none,
                                   sideToMove: Side.white,
@@ -227,28 +239,40 @@ class _BoardVisionScreenState extends ConsumerState<BoardVisionScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      SwitchListTile(
-                        title: Text(
-                          isAr
-                              ? 'وضع اللعب الأعمى (إخفاء القطع)'
-                              : 'Blindfold Mode (Hide Pieces)',
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isPhonePortrait ? 16 : 0,
                         ),
-                        value: _hidePieces,
-                        onChanged: (v) {
-                          setState(() => _hidePieces = v);
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setBlindfoldTrainingEnabled(v);
-                        },
-                      ),
-                      const SizedBox(height: 8),
-                      FilledButton.icon(
-                        onPressed: _startRound,
-                        icon: const Icon(Icons.timer_rounded),
-                        label: Text(
-                          _active
-                              ? (isAr ? 'إعادة الجولة' : 'Restart 30s')
-                              : (isAr ? 'ابدأ تحدي 30 ثانية' : 'Start 30s Drill'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SwitchListTile(
+                              title: Text(
+                                isAr
+                                    ? 'وضع اللعب الأعمى (إخفاء القطع)'
+                                    : 'Blindfold Mode (Hide Pieces)',
+                              ),
+                              value: _hidePieces,
+                              onChanged: (v) {
+                                setState(() => _hidePieces = v);
+                                ref
+                                    .read(settingsProvider.notifier)
+                                    .setBlindfoldTrainingEnabled(v);
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              onPressed: _startRound,
+                              icon: const Icon(Icons.timer_rounded),
+                              label: Text(
+                                _active
+                                    ? (isAr ? 'إعادة الجولة' : 'Restart 30s')
+                                    : (isAr
+                                        ? 'ابدأ تحدي 30 ثانية'
+                                        : 'Start 30s Drill'),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -418,35 +442,47 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isAr ? 'اختبار الرتبة (Rank Test)' : 'Rank Test Exam',
+          isAr ? 'اختبار الرتبة' : 'Rank Test Exam',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, c) {
-            final boardSize = math
-                .min(c.maxWidth - 24, c.maxHeight * 0.48)
-                .clamp(200.0, 420.0);
+            final isPhonePortrait = c.maxWidth < 600;
+            final boardSize = isPhonePortrait
+                ? c.maxWidth
+                : math
+                    .min(c.maxWidth - 24, c.maxHeight * 0.48)
+                    .clamp(200.0, 420.0);
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.symmetric(
+                horizontal: isPhonePortrait ? 0 : 16,
+                vertical: 12,
+              ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 720),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        '${_idx + 1}/${_deck.length} • ${isAr ? card.titleAr : card.titleEn}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isPhonePortrait ? 16 : 0,
+                        ),
+                        child: Text(
+                          '${_idx + 1}/${_deck.length} • ${isAr ? card.titleAr : card.titleEn}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),
                       Center(
                         child: ChessBoardWrapper(
                           size: boardSize,
+                          edgeToEdge: isPhonePortrait,
                           gameData: gd,
                           orientation: card.playerSide,
                           boardTheme: settings.boardTheme,

@@ -116,16 +116,20 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final isSplit = ResponsiveLayout.isSplitBoard(constraints);
-            final boardSize = ResponsiveLayout.boardSizeFor(
-              constraints,
-              reservedHorizontal: 24,
-              reservedVertical: 290,
-              maxPhoneSize: 440,
-              maxTabletSize: 580,
-            );
+            final isPhonePortrait = !isSplit && constraints.maxWidth < 600;
+            final boardSize = isPhonePortrait
+                ? constraints.maxWidth
+                : ResponsiveLayout.boardSizeFor(
+                    constraints,
+                    reservedHorizontal: 24,
+                    reservedVertical: 290,
+                    maxPhoneSize: 440,
+                    maxTabletSize: 580,
+                  );
 
             final boardWidget = ChessBoardWrapper(
               size: boardSize,
+              edgeToEdge: isPhonePortrait,
               orientation: _orientation,
               boardTheme: settings.boardTheme,
               pieceSet: settings.pieceSet,
@@ -317,6 +321,21 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
+                      child: treePanel,
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            if (isPhonePortrait) {
+              return Column(
+                children: [
+                  boardWidget,
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
                       child: treePanel,
                     ),
                   ),

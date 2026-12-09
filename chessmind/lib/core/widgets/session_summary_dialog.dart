@@ -5,6 +5,7 @@ import '../audio/chess_sound_service.dart';
 import '../storage/app_storage.dart';
 import '../theme/app_theme.dart';
 import '../../features/profile/ranks_and_badges.dart';
+import 'starburst_celebration.dart';
 
 /// Celebratory post-session summary modal (Lotus / MAUI SessionSummaryPage parity).
 class SessionSummaryDialog extends ConsumerWidget {
@@ -41,17 +42,27 @@ class SessionSummaryDialog extends ConsumerWidget {
     String? subtitleAr,
     String? subtitleEn,
     bool playVoice = true,
+    bool rankedUp = false,
+    bool streakIncreased = false,
   }) async {
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
+    final sfxType = rankedUp
+        ? ChessSoundType.rankUp
+        : (streakIncreased
+            ? ChessSoundType.streak
+            : ChessSoundType.lessonDone);
     await sound.play(
-      ChessSoundType.lessonDone,
+      sfxType,
       soundEnabled: settings.soundEnabled,
       hapticsEnabled: settings.hapticsEnabled,
     );
     if (playVoice && settings.voiceCoachEnabled) {
+      final clipKey = rankedUp
+          ? 'rank_up'
+          : (streakIncreased ? 'streak_up' : 'lesson_complete');
       await sound.playVoiceClip(
-        'lesson_complete',
+        clipKey,
         isArabic: settings.isArabic,
         voiceEnabled: settings.voiceCoachEnabled,
       );
@@ -74,10 +85,15 @@ class SessionSummaryDialog extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isAr = ref.watch(settingsProvider).isArabic;
+    final settings = ref.watch(settingsProvider);
+    final isAr = settings.isArabic;
     final stats = ref.watch(userStatsProvider);
+    final forgivingStreak = stats.effectiveForgivingStreak;
     final rank = rankForXp(stats.xp);
     final progress = progressToNextRank(stats.xp);
+    final accentPrimary = Theme.of(context).colorScheme.primary;
+    final accentDeep =
+        Color.lerp(accentPrimary, Colors.black, 0.22) ?? accentPrimary;
     final acc = accuracyPct ??
         (correctCount != null && totalCount != null && totalCount! > 0
             ? (correctCount! / totalCount!) * 100.0
@@ -92,28 +108,61 @@ class SessionSummaryDialog extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const LinearGradient(
-                    colors: [AppColors.emerald, AppColors.amber],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                ),
-                child: const Icon(
-                  Icons.workspace_premium_rounded,
-                  size: 36,
-                  color: Color(0xFF061E14),
+              SizedBox(
+                width: 124,
+                height: 112,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    StarburstCelebrationOverlay(
+                      enabled: !settings.reduceVisualEffects,
+                      size: 120,
+                      primaryColor: accentPrimary,
+                      secondaryColor: AppColors.amber,
+                    ),
+                    Container(
+                      width: 72,
+                      height: 72,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [accentPrimary, accentDeep],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: accentPrimary.withValues(alpha: 0.35),
+                            blurRadius: 18,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.local_fire_department_rounded,
+                        size: 38,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 6),
+              Text(
+                isAr
+                    ? '$forgivingStreak يوم متتالي'
+                    : '$forgivingStreak Day Streak',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      color: accentPrimary,
+                    ),
+              ),
+              const SizedBox(height: 4),
               Text(
                 isAr ? titleAr : titleEn,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
               ),
@@ -154,13 +203,18 @@ class SessionSummaryDialog extends ConsumerWidget {
                     child: _MetricChip(
                       icon: Icons.local_fire_department_rounded,
                       color: AppColors.orange,
-                      value: '${stats.currentDailyStreak}',
+                      value: '$forgivingStreak',
                       label: isAr ? 'السلسلة' : 'Streak',
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+              _WeeklyStreakDotsRow(
+                dailyActivity: stats.dailyActivity,
+                isAr: isAr,
+              ),
+              const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -172,8 +226,8 @@ class SessionSummaryDialog extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        Icon(rank.icon, size: 18, color: rank.color),
-                        const SizedBox(width: 6),
+                        RankShieldEmblem(rank: rank, size: 32, active: true),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             rank.title(isAr),
@@ -208,6 +262,14 @@ class SessionSummaryDialog extends ConsumerWidget {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accentPrimary,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
                   onPressed: () => Navigator.of(context).pop(),
                   child: Text(isAr ? 'متابعة التدريب' : 'Continue Training'),
                 ),
@@ -215,6 +277,91 @@ class SessionSummaryDialog extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _WeeklyStreakDotsRow extends StatelessWidget {
+  const _WeeklyStreakDotsRow({
+    required this.dailyActivity,
+    required this.isAr,
+  });
+
+  final Map<String, int> dailyActivity;
+  final bool isAr;
+
+  static String _weekdayShort(int weekday, bool isAr) {
+    if (isAr) {
+      return const ['ن', 'ث', 'ر', 'خ', 'ج', 'س', 'ح'][weekday - 1];
+    }
+    return const ['M', 'T', 'W', 'T', 'F', 'S', 'S'][weekday - 1];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final theme = Theme.of(context);
+    final accentPrimary = theme.colorScheme.primary;
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurfaceElevated : const Color(0xFFF6F4F1),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: theme.dividerColor.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        children: List.generate(7, (i) {
+          final day = today.subtract(Duration(days: 6 - i));
+          final active = (dailyActivity[UserStats.dateKey(day)] ?? 0) > 0;
+          final isToday = i == 6;
+          return Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _weekdayShort(day.weekday, isAr),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+                    color: isToday
+                        ? accentPrimary
+                        : theme.hintColor,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: active
+                        ? accentPrimary
+                        : theme.dividerColor.withValues(alpha: 0.25),
+                    border: isToday && !active
+                        ? Border.all(
+                            color: accentPrimary,
+                            width: 1.5,
+                          )
+                        : null,
+                  ),
+                  child: active
+                      ? const Icon(
+                          Icons.check_rounded,
+                          size: 15,
+                          color: Colors.white,
+                        )
+                      : null,
+                ),
+              ],
+            ),
+          );
+        }),
       ),
     );
   }

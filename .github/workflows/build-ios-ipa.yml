@@ -28,6 +28,11 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Enable Big NNUE Asset for iOS Standalone Build
+        working-directory: chessmind
+        run: |
+          python3 -c "p='pubspec.yaml'; s=open(p).read(); open(p,'w').write(s.replace('- path: assets/engine/\n      flavors:\n        - full', '- assets/engine/'))"
+
       - name: Install Flutter Dependencies
         working-directory: chessmind
         run: flutter pub get
@@ -44,7 +49,7 @@ jobs:
 
       - name: Build iOS Release (ARM64, No Codesign)
         working-directory: chessmind
-        run: flutter build ios --release --no-codesign --build-name=8.7.0 --build-number=15
+        run: flutter build ios --release --no-codesign --build-name=8.9.0 --build-number=17
 
       - name: Verify Offline Assets, Native Rust Symbols & Package Unsigned IPA
         working-directory: chessmind/build/ios/iphoneos
@@ -53,15 +58,15 @@ jobs:
           test -f Runner.app/Frameworks/App.framework/flutter_assets/assets/data/chessmind_opening_book.bin.gz
           test -f Runner.app/Frameworks/App.framework/flutter_assets/assets/engine/nn-1a298aa575a0.nnue
           nm Runner.app/Runner | grep -E "cm_abi_version|cm_analyze_move" || true
-          rm -rf Payload ChessMind-v8.7-iPhone-unsigned.ipa
+          rm -rf Payload ChessMind-v8.9-iPhone-unsigned.ipa
           mkdir -p Payload
           cp -r Runner.app Payload/Runner.app
-          zip -r -9 ChessMind-v8.7-iPhone-unsigned.ipa Payload
-          ls -lh ChessMind-v8.7-iPhone-unsigned.ipa
+          zip -r -9 ChessMind-v8.9-iPhone-unsigned.ipa Payload
+          ls -lh ChessMind-v8.9-iPhone-unsigned.ipa
 
       - name: Upload Personal iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChessMind-v8.7-iPhone-unsigned-ipa
-          path: chessmind/build/ios/iphoneos/ChessMind-v8.7-iPhone-unsigned.ipa
+          name: ChessMind-v8.9-iPhone-unsigned-ipa
+          path: chessmind/build/ios/iphoneos/ChessMind-v8.9-iPhone-unsigned.ipa
           retention-days: 30

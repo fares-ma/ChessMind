@@ -1,34 +1,91 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'voice_coach_stub.dart'
+    if (dart.library.js_interop) 'voice_coach_web.dart';
+
 class VoiceCoachService {
   VoiceCoachService({MethodChannel? channel})
-      : _channel = channel ?? const MethodChannel('com.chessmind.chessmind/tts');
+      : _channel = channel ?? const MethodChannel('com.chessmind.chessmind/tts') {
+    if (!kIsWeb) {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onFinished') {
+          _completeActive();
+        }
+        return null;
+      });
+    }
+  }
 
   final MethodChannel _channel;
+  Timer? _autoDoneTimer;
+  VoidCallback? _activeOnFinished;
+
+  void _completeActive() {
+    _autoDoneTimer?.cancel();
+    _autoDoneTimer = null;
+    final cb = _activeOnFinished;
+    _activeOnFinished = null;
+    cb?.call();
+  }
 
   Future<bool> speak(
     String text, {
     required bool isArabic,
     double rate = 0.96,
+    VoidCallback? onFinished,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
-    try {
-      final result = await _channel.invokeMethod<bool>('speak', <String, Object>{
-        'text': trimmed,
-        'lang': isArabic ? 'ar' : 'en-US',
-        'rate': rate.clamp(0.25, 2.0),
-      });
-      return result ?? false;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
+    _autoDoneTimer?.cancel();
+    _activeOnFinished = onFinished;
+
+    bool ok = false;
+    if (kIsWeb) {
+      ok = await speakWebTts(
+        trimmed,
+        isArabic: isArabic,
+        rate: rate,
+        onFinished: _completeActive,
+      );
+    } else {
+      try {
+        final result = await _channel.invokeMethod<bool>('speak', <String, Object>{
+          'text': trimmed,
+          'lang': isArabic ? 'ar-EG' : 'en-US',
+          'rate': rate.clamp(0.25, 2.0),
+        });
+        ok = result ?? false;
+      } on MissingPluginException {
+        ok = false;
+      } on PlatformException {
+        ok = false;
+      }
     }
+
+    if (ok && onFinished != null) {
+      // Safety net in case platform TTS fails to emit onFinished.
+      final estMs = ((trimmed.length / 12.0) * 1000 / rate.clamp(0.5, 2.0))
+          .round()
+          .clamp(1800, 22000);
+      _autoDoneTimer = Timer(Duration(milliseconds: estMs), _completeActive);
+    } else if (!ok) {
+      _activeOnFinished = null;
+    }
+    return ok;
   }
 
   Future<void> stop() async {
+    _autoDoneTimer?.cancel();
+    _autoDoneTimer = null;
+    _activeOnFinished = null;
+    if (kIsWeb) {
+      await stopWebTts();
+      return;
+    }
     try {
       await _channel.invokeMethod<void>('stop');
     } on MissingPluginException {
@@ -39,6 +96,9 @@ class VoiceCoachService {
   }
 
   Future<bool> isAvailable() async {
+    if (kIsWeb) {
+      return isWebTtsAvailable();
+    }
     try {
       final result = await _channel.invokeMethod<bool>('isAvailable');
       return result ?? false;

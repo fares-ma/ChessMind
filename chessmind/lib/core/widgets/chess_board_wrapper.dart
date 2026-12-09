@@ -27,6 +27,7 @@ class ChessBoardWrapper extends StatefulWidget {
     this.onMove,
     this.shapes = const {},
     this.annotations = const {},
+    this.edgeToEdge = false,
   });
 
   final double size;
@@ -41,6 +42,7 @@ class ChessBoardWrapper extends StatefulWidget {
   final void Function(Move, {bool? viaDragAndDrop})? onMove;
   final Set<Shape> shapes;
   final Map<Square, Annotation> annotations;
+  final bool edgeToEdge;
 
   /// Preloads all SVG piece assets for [pieceSet] cleanly without throwing in headless tests.
   static Future<void> preloadPieceSet(
@@ -175,7 +177,8 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper> {
             pieceShiftMethod: PieceShiftMethod.either,
             dragFeedbackScale: 1.45,
             dragFeedbackOffset: const Offset(0, -0.7),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius:
+                widget.edgeToEdge ? BorderRadius.zero : BorderRadius.circular(10),
             boxShadow: const [],
           ),
         ),

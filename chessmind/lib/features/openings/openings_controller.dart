@@ -9,8 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/binary_opening_book.dart';
 import '../../data/eco_database_loader.dart';
+import '../../data/opening_stats_loader.dart';
 import '../../data/openings_data.dart';
+import '../train/mistake_flashcards_service.dart';
+import 'dynamic_opening_course_service.dart';
 
 enum FlashStatus { idle, playing, wrong, completed }
 
@@ -159,6 +163,7 @@ class OpeningsState {
     required this.flashLastMove,
     this.lastSm2IntervalDays,
     this.ecoDatabase,
+    this.preferredMoves = const {},
   });
 
   final int activeSubTab;
@@ -180,6 +185,7 @@ class OpeningsState {
   final Move? flashLastMove;
   final int? lastSm2IntervalDays;
   final EcoDatabase? ecoDatabase;
+  final Map<String, String> preferredMoves;
 
   EcoDatabase get ecoDb => ecoDatabase ?? EcoDatabase.fallback;
 
@@ -310,6 +316,7 @@ class OpeningsState {
     int? lastSm2IntervalDays,
     bool clearLastInterval = false,
     EcoDatabase? ecoDb,
+    Map<String, String>? preferredMoves,
   }) => OpeningsState(
         activeSubTab: activeSubTab ?? this.activeSubTab,
         explorerPos: explorerPos ?? this.explorerPos,
@@ -336,6 +343,7 @@ class OpeningsState {
             ? null
             : (lastSm2IntervalDays ?? this.lastSm2IntervalDays),
         ecoDatabase: ecoDb ?? ecoDatabase,
+        preferredMoves: preferredMoves ?? this.preferredMoves,
       );
 }
 
@@ -343,6 +351,7 @@ class OpeningsController extends Notifier<OpeningsState> {
   static const _kRepertoireKey = 'openings_repertoire_ids';
   static const _kSm2CardsKey = 'openings_sm2_cards';
   static const _kCustomLinesKey = 'openings_custom_lines';
+  static const _kPreferredMovesKey = 'openings_preferred_moves';
 
   static Move _norm(Position pos, Move m) =>
       m is NormalMove ? pos.normalizeMove(m) : m;
@@ -418,6 +427,19 @@ class OpeningsController extends Notifier<OpeningsState> {
       } catch (_) {}
     }
 
+    final preferredMoves = <String, String>{};
+    final rawPreferred = prefs.getString(_kPreferredMovesKey);
+    if (rawPreferred != null && rawPreferred.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawPreferred) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (entry.value is String && (entry.value as String).isNotEmpty) {
+            preferredMoves[entry.key] = entry.value as String;
+          }
+        }
+      } catch (_) {}
+    }
+
     Future.microtask(() {
       try {
         ref
@@ -445,6 +467,7 @@ class OpeningsController extends Notifier<OpeningsState> {
       flashMistakes: 0,
       flashLastMove: null,
       ecoDatabase: initialEcoDb,
+      preferredMoves: preferredMoves,
     );
   }
 
@@ -655,6 +678,80 @@ class OpeningsController extends Notifier<OpeningsState> {
     ref.read(userStatsProvider.notifier).setRepertoireLinesCount(nextRep.length);
   }
 
+  String? preferredMoveForFen(String fen) =>
+      state.preferredMoves[BinaryOpeningBook.normalizeFen4(fen)];
+
+  void setPreferredMove(String fen, String uci) {
+    final fen4 = BinaryOpeningBook.normalizeFen4(fen);
+    final cleanUci = uci.trim().toLowerCase();
+    if (fen4.isEmpty || cleanUci.isEmpty) return;
+    final updated = Map<String, String>.from(state.preferredMoves)
+      ..[fen4] = cleanUci;
+    state = state.copyWith(preferredMoves: updated);
+    _prefs.setString(_kPreferredMovesKey, jsonEncode(updated));
+  }
+
+  void clearPreferredMove(String fen) {
+    final fen4 = BinaryOpeningBook.normalizeFen4(fen);
+    if (!state.preferredMoves.containsKey(fen4)) return;
+    final updated = Map<String, String>.from(state.preferredMoves)..remove(fen4);
+    state = state.copyWith(preferredMoves: updated);
+    _prefs.setString(_kPreferredMovesKey, jsonEncode(updated));
+  }
+
+  /// Generates up to [targetLines] practical training lines from ChessMind's
+  /// offline opening book for the current Explorer line / side / rating band
+  /// and saves non-duplicate branches into the user's repertoire.
+  Future<int> generateDynamicCourse({
+    required String titleEn,
+    String? titleAr,
+    required String eco,
+    required Side side,
+    required List<String> seedMovesUci,
+    OpeningRatingBand band = OpeningRatingBand.all,
+    int targetLines = 30,
+  }) async {
+    final generated = await DynamicOpeningCourseGenerator.generate(
+      titleEn: titleEn,
+      titleAr: titleAr,
+      eco: eco,
+      seedMovesUci: seedMovesUci,
+      playerSide: side,
+      band: band,
+      targetLines: targetLines,
+      preferredMovesByFen4: state.preferredMoves,
+      fallbackDb: ref.read(openingStatsDatabaseProvider).value,
+    );
+    if (generated.isEmpty) return 0;
+
+    final existingSignatures = <String>{
+      for (final l in state.allLines) '${l.side.name}|${l.movesUci.join(' ')}',
+    };
+
+    final added = <OpeningLine>[];
+    for (final line in generated) {
+      final sig = '${line.side.name}|${line.movesUci.join(' ')}';
+      if (existingSignatures.add(sig)) {
+        added.add(line);
+      }
+    }
+    if (added.isEmpty) return 0;
+
+    final nextCustom = [...state.customLines, ...added];
+    final nextRep = [...state.repertoireIds, for (final l in added) l.id];
+    state = state.copyWith(
+      customLines: nextCustom,
+      repertoireIds: nextRep,
+    );
+    _prefs.setString(
+      _kCustomLinesKey,
+      jsonEncode(nextCustom.map((e) => e.toJson()).toList()),
+    );
+    _prefs.setStringList(_kRepertoireKey, nextRep);
+    ref.read(userStatsProvider.notifier).setRepertoireLinesCount(nextRep.length);
+    return added.length;
+  }
+
   // =========================================================================
   // FLASH MODE (SM-2)
   // =========================================================================
@@ -726,6 +823,12 @@ class OpeningsController extends Notifier<OpeningsState> {
         state.flashStatus == FlashStatus.idle) {
       return;
     }
+    final settings = ref.read(settingsProvider);
+    ref.read(soundServiceProvider).play(
+          ChessSoundType.hint,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
     final nextHint = (state.flashHintStep + 1).clamp(1, 2);
     state = state.copyWith(flashHintStep: nextHint);
   }
@@ -792,6 +895,32 @@ class OpeningsController extends Notifier<OpeningsState> {
         soundEnabled: settings.soundEnabled,
         hapticsEnabled: settings.hapticsEnabled,
       );
+      if (expectedNorm != null) {
+        final (_, playedSan) = state.flashPos.makeSan(playedNorm);
+        final (_, bestSan) = state.flashPos.makeSan(expectedNorm);
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        final fenNow = state.flashPos.fen;
+        final key = '${fenNow.trim()}|${expectedNorm.uci.toLowerCase()}';
+        ref.read(userStatsProvider.notifier).upsertMistakeCard(
+              PersonalMistakeCard(
+                id: key,
+                sourceTitle: card.name(settings.isArabic),
+                fen: fenNow,
+                bestMoveUci: expectedNorm.uci,
+                playedUci: playedNorm.uci,
+                playedSan: playedSan,
+                bestSan: bestSan,
+                explanationAr:
+                    'في ${card.nameAr}: النقلة الصحيحة في ترسانتك هي $bestSan بدلاً من $playedSan.',
+                explanationEn:
+                    'In ${card.nameEn}: the repertoire move is $bestSan instead of $playedSan.',
+                centipawnLoss: 150,
+                bucket: MistakeBucket.mistake,
+                addedAtIso: nowIso,
+                updatedAtIso: nowIso,
+              ),
+            );
+      }
       state = state.copyWith(
         flashStatus: FlashStatus.wrong,
         flashMistakes: state.flashMistakes + 1,

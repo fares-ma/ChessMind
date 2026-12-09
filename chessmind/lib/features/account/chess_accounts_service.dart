@@ -211,17 +211,23 @@ class ChessAccountsService {
     );
   }
 
-  /// Extracts an OAuth `code` from either a raw code string or a full redirect callback URL.
-  static String? extractCodeFromInput(String raw) {
+  static ({String code, String? state})? extractAuthParamsFromInput(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
     if (trimmed.startsWith('chessmind://') || trimmed.startsWith('http')) {
       final uri = Uri.tryParse(trimmed);
       final code = uri?.queryParameters['code']?.trim();
-      if (code != null && code.isNotEmpty) return code;
+      final state = uri?.queryParameters['state']?.trim();
+      if (code != null && code.isNotEmpty) {
+        return (code: code, state: state);
+      }
     }
-    return trimmed;
+    return (code: trimmed, state: null);
   }
+
+  /// Extracts an OAuth `code` from either a raw code string or a full redirect callback URL.
+  static String? extractCodeFromInput(String raw) =>
+      extractAuthParamsFromInput(raw)?.code;
 
   /// Exchanges a Lichess OAuth 2.0 PKCE authorization code for an access token,
   /// then fetches `/api/account` to retrieve the official username & ratings.
@@ -229,16 +235,22 @@ class ChessAccountsService {
     required LichessPkceSession session,
     required String codeOrUrl,
   }) async {
-    final code = extractCodeFromInput(codeOrUrl);
-    if (code == null || code.isEmpty) return null;
+    final parsed = extractAuthParamsFromInput(codeOrUrl);
+    if (parsed == null || parsed.code.isEmpty) return null;
+    if (parsed.state != null &&
+        parsed.state!.isNotEmpty &&
+        parsed.state != session.state) {
+      return null;
+    }
+    final code = parsed.code;
 
     final tokenResp = await http
         .post(
           Uri.https('lichess.org', '/api/token'),
-          headers: const {
+          headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Accept': 'application/json',
-            'User-Agent': _ua,
+            if (!kIsWeb) 'User-Agent': _ua,
           },
           body: {
             'grant_type': 'authorization_code',
@@ -273,7 +285,7 @@ class ChessAccountsService {
           headers: {
             'Authorization': 'Bearer $clean',
             'Accept': 'application/json',
-            'User-Agent': _ua,
+            if (!kIsWeb) 'User-Agent': _ua,
           },
         )
         .timeout(_timeout);

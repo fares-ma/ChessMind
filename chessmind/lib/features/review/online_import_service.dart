@@ -64,6 +64,9 @@ class OnlineImportService {
         final decoded = jsonDecode(line);
         if (decoded is! Map<String, dynamic>) continue;
 
+        final variant = (decoded['variant'] as String? ?? 'standard').toLowerCase();
+        if (variant != 'standard') continue;
+
         final pgn = (decoded['pgn'] as String? ?? '').trim();
         if (pgn.isEmpty) continue;
 
@@ -138,6 +141,9 @@ class OnlineImportService {
     for (var i = rawList.length - 1; i >= 0 && games.length < maxGames; i--) {
       final item = rawList[i];
       if (item is! Map<String, dynamic>) continue;
+
+      final rules = (item['rules'] as String? ?? 'chess').toLowerCase();
+      if (rules != 'chess') continue;
 
       final pgn = (item['pgn'] as String? ?? '').trim();
       if (pgn.isEmpty) continue;
@@ -242,16 +248,24 @@ class OnlineImportService {
     if (archiveUrls.isEmpty) return const [];
 
     final collected = <OnlineImportedGame>[];
+    final minArchiveIdx = (archiveUrls.length - 12).clamp(0, archiveUrls.length);
     for (var i = archiveUrls.length - 1;
-        i >= 0 && collected.length < maxGames;
+        i >= minArchiveIdx && collected.length < maxGames;
         i--) {
       final archiveUri = Uri.tryParse(archiveUrls[i]);
       if (archiveUri == null) continue;
-      final archiveBody = await _getText(archiveUri);
-      final remaining = maxGames - collected.length;
-      collected.addAll(
-        parseChessComArchiveJson(archiveBody, maxGames: remaining),
-      );
+      try {
+        final archiveBody = await _getText(archiveUri);
+        final remaining = maxGames - collected.length;
+        collected.addAll(
+          parseChessComArchiveJson(archiveBody, maxGames: remaining),
+        );
+      } catch (e) {
+        if (e.toString().contains('HTTP 429')) {
+          break;
+        }
+        rethrow;
+      }
     }
     return collected;
   }

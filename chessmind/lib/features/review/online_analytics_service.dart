@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -386,8 +387,8 @@ class OnlineAnalyticsService {
     final res = await http
         .get(
           uri,
-          headers: const {
-            'User-Agent': _ua,
+          headers: {
+            if (!kIsWeb) 'User-Agent': _ua,
             'Accept': 'application/json',
           },
         )

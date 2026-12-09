@@ -30,6 +30,9 @@ android {
 
     packaging {
         jniLibs {
+            // Keep extracted .so packaging for Android 15/16 16KB device compatibility
+            // while bundled native libs include 4KB ELF segment alignment.
+            useLegacyPackaging = true
             val targetPlatforms = (project.findProperty("target-platform")?.toString() ?: "")
                 .split(",")
                 .map { it.trim() }
@@ -48,6 +51,21 @@ android {
         }
     }
 
+    flavorDimensions += "edition"
+    buildFeatures {
+        resValues = true
+    }
+    productFlavors {
+        create("full") {
+            dimension = "edition"
+            resValue("string", "app_edition", "full")
+        }
+        create("lite") {
+            dimension = "edition"
+            resValue("string", "app_edition", "lite")
+        }
+    }
+
     val keyPropsFile = rootProject.file("key.properties")
     val keyProps = Properties().apply {
         if (keyPropsFile.exists()) {
@@ -55,7 +73,7 @@ android {
         }
     }
     val releaseKeystoreFile = file(
-        keyProps.getProperty("storeFile") ?: "chessmind-release.jks"
+        keyProps.getProperty("storeFile") ?: "chessmind-v8-release.jks"
     )
     val releaseStorePass =
         System.getenv("CHESSMIND_STORE_PASS") ?: keyProps.getProperty("storePassword")
@@ -82,12 +100,23 @@ android {
         }
     }
 
+    val allowDebugRelease =
+        project.findProperty("allowDebugReleaseSigning")?.toString()?.toBoolean() == true
+    val isReleaseTask = gradle.startParameter.taskNames.any {
+        it.contains("Release", ignoreCase = true)
+    }
+
     buildTypes {
         release {
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                allowDebugRelease -> signingConfigs.getByName("debug")
+                isReleaseTask -> throw org.gradle.api.GradleException(
+                    "Release builds require chessmind-v8-release.jks signing credentials " +
+                        "(configure android/key.properties or CHESSMIND_STORE_PASS/CHESSMIND_KEY_PASS, " +
+                        "or pass -PallowDebugReleaseSigning=true explicitly for local testing)."
+                )
+                else -> signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true

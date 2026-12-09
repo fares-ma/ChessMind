@@ -1,9 +1,12 @@
 import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/audio/voice_coach_service.dart';
+import '../../core/engine/chess960.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/engine/material_balance_helper.dart';
 import '../../core/l10n/app_strings.dart';
@@ -176,9 +179,32 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          isAr ? 'العب' : 'Play',
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              isAr ? 'العب' : 'Play',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
+            ),
+            if (play.isChess960 && play.chess960Position != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '960 #${play.chess960Position}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
         actions: [
           Padding(
@@ -223,6 +249,11 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             ),
           ),
           IconButton(
+            tooltip: isAr ? 'اللعب أونلاين' : 'Online Multiplayer',
+            onPressed: () => context.push('/multiplayer'),
+            icon: const Icon(Icons.public_rounded),
+          ),
+          IconButton(
             tooltip: s.newGame,
             onPressed: () => _openNewGameSheet(context, play, ctrl, s, isAr),
             icon: const Icon(Icons.add_circle_outline_rounded),
@@ -232,6 +263,21 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             icon: const Icon(Icons.more_horiz_rounded),
             onSelected: (choice) {
               switch (choice) {
+                case 'draw':
+                  final agreed = ctrl.offerDraw();
+                  if (!agreed && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          isAr
+                              ? 'رفض البوت عرض التعادل في هذا الموقف'
+                              : 'Opponent declined the draw offer',
+                        ),
+                      ),
+                    );
+                  }
+                case 'rematch':
+                  ctrl.rematch();
                 case 'coach':
                   openAiCoach();
                 case 'flip':
@@ -245,6 +291,26 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               }
             },
             itemBuilder: (_) => [
+              if (!play.isGameOver && play.history.length >= 2)
+                PopupMenuItem(
+                  value: 'draw',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.handshake_outlined, size: 19),
+                    title: Text(isAr ? 'عرض التعادل' : 'Offer Draw'),
+                  ),
+                ),
+              if (play.isGameOver)
+                PopupMenuItem(
+                  value: 'rematch',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.replay_rounded, size: 19),
+                    title: Text(isAr ? 'إعادة المباراة' : 'Rematch'),
+                  ),
+                ),
               PopupMenuItem(
                 value: 'coach',
                 child: ListTile(
@@ -297,8 +363,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final showEval = settings.showEvalBarInPlay && !settings.zenMode;
-            final evalReserve = showEval ? 30.0 : 0.0;
+            final showEval =
+                settings.isCoachingMode && settings.showEvalBarInPlay && !settings.zenMode;
+            final evalReserve = showEval ? 14.0 : 0.0;
             final isSplit = ResponsiveLayout.isSplitBoard(constraints);
             final detectedOpening = play.history.isEmpty
                 ? null
@@ -308,9 +375,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
 
             final boardSize = ResponsiveLayout.boardSizeFor(
               constraints,
-              reservedHorizontal: 24 + evalReserve,
-              reservedVertical: detectedOpening != null ? 256 : 224,
-              maxPhoneSize: 500,
+              reservedHorizontal: isSplit ? (24 + evalReserve) : evalReserve,
+              reservedVertical: detectedOpening != null ? 228 : 196,
+              maxPhoneSize: 540,
               maxTabletSize: 680,
             );
 
@@ -324,13 +391,14 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                       centipawns: play.evaluation?.centipawns,
                       mateIn: play.evaluation?.mateIn,
                       orientationWhiteBottom: play.orientation == Side.white,
-                      width: 22,
+                      width: 10,
                       height: boardSize,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 4),
                   ],
                   ChessBoardWrapper(
                     size: boardSize,
+                    edgeToEdge: !isSplit,
                     orientation: play.orientation,
                     boardTheme: settings.boardTheme,
                     pieceSet: settings.pieceSet,
@@ -598,24 +666,24 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                   ),
                 // Top Player Bar
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: buildTopStrip(),
                 ),
-                const SizedBox(height: 8),
-                // Board + optional Eval Bar
+                const SizedBox(height: 6),
+                // Board + optional slim Eval Bar
                 Expanded(
                   child: Center(child: buildBoardArea()),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 // Bottom Player Bar
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: buildBottomStrip(),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 // Action toolbar
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
                   child: buildToolbar(),
                 ),
               ],
@@ -734,6 +802,11 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
   }
 
   String _outcomeText(PlayState play, AppStrings s) {
+    if (play.isDrawAgreed) {
+      return ref.read(settingsProvider).isArabic
+          ? 'تعادل بالاتفاق'
+          : 'Draw by Agreement';
+    }
     if (play.resignedSide != null) {
       return play.resignedSide == Side.white
           ? s.resignedBlackWins
@@ -797,9 +870,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
           TextButton(
             onPressed: () {
               Navigator.of(ctx).pop();
-              ctrl.startNewGame();
+              ctrl.rematch();
             },
-            child: Text(s.playAgain),
+            child: Text(isAr ? 'إعادة المباراة' : 'Rematch'),
           ),
           FilledButton.icon(
             onPressed: () {
@@ -833,6 +906,8 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
     var sideChoice = 0; // 0: white, 1: black, 2: random
     if (current.playerSide == Side.black) sideChoice = 1;
     var tc = current.timeControl;
+    var variantChoice = current.variant;
+    var spNum = current.chess960Position ?? Chess960.randomNumber();
 
     showModalBottomSheet<void>(
       context: context,
@@ -869,6 +944,46 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                   selected: {isTwoPlayer},
                   onSelectionChanged: (val) =>
                       setSheetState(() => isTwoPlayer = val.first),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  isAr ? 'نمط الشطرنج' : 'Chess Variant',
+                  style: Theme.of(ctx).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SegmentedButton<GameVariant>(
+                        segments: [
+                          ButtonSegment(
+                            value: GameVariant.standard,
+                            label: Text(GameVariant.standard.label(isAr)),
+                          ),
+                          ButtonSegment(
+                            value: GameVariant.chess960,
+                            label: Text(GameVariant.chess960.label(isAr)),
+                          ),
+                        ],
+                        selected: {variantChoice},
+                        onSelectionChanged: (val) {
+                          HapticFeedback.selectionClick();
+                          setSheetState(() => variantChoice = val.first);
+                        },
+                      ),
+                    ),
+                    if (variantChoice == GameVariant.chess960) ...[
+                      const SizedBox(width: 8),
+                      ActionChip(
+                        avatar: const Icon(Icons.casino_outlined, size: 16),
+                        label: Text('#$spNum'),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          setSheetState(() => spNum = Chess960.randomNumber());
+                        },
+                      ),
+                    ],
+                  ],
                 ),
                 if (!isTwoPlayer) ...[
                   const SizedBox(height: 16),
@@ -911,11 +1026,14 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(14),
                               color: selected
-                                  ? AppColors.emerald.withValues(alpha: 0.14)
+                                  ? Theme.of(ctx)
+                                      .colorScheme
+                                      .primary
+                                      .withValues(alpha: 0.14)
                                   : Theme.of(ctx).colorScheme.surface,
                               border: Border.all(
                                 color: selected
-                                    ? AppColors.emerald
+                                    ? Theme.of(ctx).colorScheme.primary
                                     : Theme.of(ctx).dividerColor,
                                 width: selected ? 1.8 : 1,
                               ),
@@ -971,13 +1089,20 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
+                  runSpacing: 6,
                   children: TimeControlOption.values.map((opt) {
+                    final iconData = switch (opt.category) {
+                      'bullet' => Icons.flash_on_rounded,
+                      'blitz' => Icons.bolt_rounded,
+                      'rapid' => Icons.schedule_rounded,
+                      _ => Icons.all_inclusive_rounded,
+                    };
+                    final title = opt == TimeControlOption.unlimited
+                        ? s.unlimited
+                        : '${opt.categoryLabel(isAr).split(' ').first} ${opt.labelEn}';
                     return ChoiceChip(
-                      label: Text(
-                        opt == TimeControlOption.unlimited
-                            ? s.unlimited
-                            : opt.labelEn,
-                      ),
+                      avatar: Icon(iconData, size: 15),
+                      label: Text(title),
                       selected: tc == opt,
                       onSelected: (_) => setSheetState(() => tc = opt),
                     );
@@ -993,10 +1118,27 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                       playerSide: sideChoice == 1 ? Side.black : Side.white,
                       randomSide: sideChoice == 2,
                       timeControl: tc,
+                      variant: variantChoice,
+                      chess960Position: variantChoice == GameVariant.chess960
+                          ? spNum
+                          : null,
                     );
                   },
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text(s.startGame),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    context.push('/multiplayer');
+                  },
+                  icon: const Icon(Icons.public_rounded),
+                  label: Text(
+                    isAr
+                        ? 'اللعب أونلاين ضد صديق أو منافس'
+                        : 'Play Live Online Multiplayer',
+                  ),
                 ),
               ],
             ),
@@ -1035,27 +1177,30 @@ class _PlayerStrip extends StatelessWidget {
         .map((r) => MaterialBalance.glyph(r, isBlackPiece: !isBlackSide))
         .join();
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isActive
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).dividerColor,
-          width: isActive ? 1.4 : 0.6,
-        ),
+        color: isActive
+            ? (isDark ? AppColors.darkSurface : AppColors.lightSurface)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        border: isActive
+            ? Border.all(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                width: 0.75,
+              )
+            : null,
       ),
       child: Row(
         children: [
           Container(
-            width: 24,
-            height: 24,
+            width: 22,
+            height: 22,
             decoration: BoxDecoration(
               color: isBlackSide ? const Color(0xFF1F2937) : const Color(0xFFF3F4F6),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.grey.withValues(alpha: 0.4)),
+              border: Border.all(color: Colors.grey.withValues(alpha: 0.35)),
             ),
           ),
           const SizedBox(width: 10),
@@ -1181,7 +1326,7 @@ class _IsolatedClockPill extends ConsumerWidget {
   }
 }
 
-class _LiveCoachBanner extends StatelessWidget {
+class _LiveCoachBanner extends ConsumerWidget {
   const _LiveCoachBanner({
     required this.feedback,
     required this.isAr,
@@ -1193,7 +1338,7 @@ class _LiveCoachBanner extends StatelessWidget {
   final VoidCallback? onToggleWhy;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isBad = feedback.classification == 'blunder' ||
         feedback.classification == 'mistake' ||
         feedback.classification == 'inaccuracy';
@@ -1216,6 +1361,19 @@ class _LiveCoachBanner extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            tooltip: isAr ? 'استماع للشرح' : 'Listen',
+            onPressed: () {
+              ref.read(voiceCoachProvider).speak(
+                    feedback.message(isAr),
+                    isArabic: isAr,
+                  );
+            },
+            icon: Icon(Icons.volume_up_rounded, size: 18, color: accent),
           ),
           if (onToggleWhy != null) ...[
             const SizedBox(width: 6),

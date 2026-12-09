@@ -960,3 +960,607 @@ def test_guest_and_email_account_lifecycle_and_lossless_merge():
     finally:
         if os.path.exists(db_file):
             os.remove(db_file)
+
+
+def test_dual_edition_release_manifest_and_downloads() -> None:
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    full_apk = db_file + ".full.apk"
+    lite_apk = db_file + ".lite.apk"
+    meta_file = db_file + ".meta.json"
+    try:
+        _seed_test_db(db_file)
+        with open(full_apk, "wb") as f:
+            f.write(b"PK\x03\x04full-apk-bytes")
+        with open(lite_apk, "wb") as f:
+            f.write(b"PK\x03\x04lite-apk-bytes")
+        with open(meta_file, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "version": "8.8.0",
+                    "version_code": 16,
+                    "updated_at": "2026-12-08",
+                    "filename": "ChessMind-v8.8-Full-arm64.apk",
+                    "editions": {
+                        "full": {"filename": "ChessMind-v8.8-Full-arm64.apk"},
+                        "lite": {"filename": "ChessMind-v8.8-Lite.apk"},
+                    },
+                },
+                f,
+            )
+
+        cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+            apk_download_path=full_apk,
+            apk_full_download_path=full_apk,
+            apk_lite_download_path=lite_apk,
+            release_meta_path=meta_file,
+        )
+        client = TestClient(create_app(cfg))
+        rel = client.get("/v1/release")
+        assert rel.status_code == 200
+        data = rel.json()
+        assert data["version"] == "8.8.0"
+        assert data["version_code"] == 16
+        assert data["editions"]["full"]["available"] is True
+        assert data["editions"]["lite"]["available"] is True
+
+        r_full = client.get("/download/chessmind-full.apk")
+        assert r_full.status_code == 200
+        assert r_full.content == b"PK\x03\x04full-apk-bytes"
+
+        r_lite = client.get("/download/chessmind-lite.apk")
+        assert r_lite.status_code == 200
+        assert r_lite.content == b"PK\x03\x04lite-apk-bytes"
+
+        html_resp = client.get("/")
+        assert html_resp.status_code == 200
+        assert "/download/chessmind-lite.apk" in html_resp.text
+    finally:
+        for p in (db_file, full_apk, lite_apk, meta_file):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def test_wave1_persistent_caches_ai_quota_nnue_and_sync_fields() -> None:
+    from app.db import Database
+
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    nnue_file = db_file + ".nnue"
+    try:
+        _seed_test_db(db_file)
+        with open(nnue_file, "wb") as f:
+            f.write(b"NNUE-FAKE-BINARY-PAYLOAD")
+
+        db = Database(db_file, "http://127.0.0.1:9")
+        fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+        db.put_cached_eval(fen, 14, 2, {"fen": fen, "depth": 14, "eval_cp": 22, "lines": [{"rank": 1, "eval_cp": 22, "pv": ["e7e5"], "depth": 14}, {"rank": 2, "eval_cp": 15, "pv": ["c7c5"], "depth": 14}]})
+        # Lower depth must not overwrite higher depth cache!
+        db.put_cached_eval(fen, 8, 2, {"fen": fen, "depth": 8, "eval_cp": 5, "lines": []})
+        hit = db.get_cached_eval(fen, 12, 2)
+        assert hit is not None
+        assert hit["depth"] == 14
+        assert db.get_cached_eval(fen, 16, 2) is None
+
+        db.put_cached_ai_coach("k1", "Cached explanation.", "SovereignEG/Qwen3.8-27B-FP8")
+        ai_hit = db.get_cached_ai_coach("k1")
+        assert ai_hit == ("Cached explanation.", "SovereignEG/Qwen3.8-27B-FP8")
+
+        assert db.consume_ai_quota("u1", 2, day_utc="2026-12-08") == (True, 1, 2)
+        assert db.consume_ai_quota("u1", 2, day_utc="2026-12-08") == (True, 2, 2)
+        assert db.consume_ai_quota("u1", 2, day_utc="2026-12-08") == (False, 2, 2)
+
+        cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+            ai_daily_quota_per_user=2,
+            nnue_download_path=nnue_file,
+        )
+        client = TestClient(create_app(cfg))
+        hdr = {"X-ChessMind-Key": "test-u1"}
+
+        manifest = client.get("/v1/nnue/manifest")
+        assert manifest.status_code == 200
+        assert manifest.json()["available"] is True
+        dl = client.get("/download/nnue/nn-1a298aa575a0.nnue")
+        assert dl.status_code == 200
+        assert dl.content == b"NNUE-FAKE-BINARY-PAYLOAD"
+
+        # AI Coach SQLite cache hit serves even without ai_api_key and does not charge quota
+        exact_key = f"{cfg.ai_model}|ar|{fen}|||why"
+        db.put_cached_ai_coach(exact_key, "إجابة مخبأة.", "SovereignEG/Qwen3.8-27B-FP8")
+        coach_exact = client.post(
+            "/v1/ai/coach",
+            headers=hdr,
+            json={"fen": fen, "question": "Why", "locale": "ar"},
+        )
+        assert coach_exact.status_code == 200
+        assert coach_exact.json()["cached"] is True
+
+        # Sync preserves accent_theme, app_icon, last_streak_recovery_date, preferred_moves
+        sync_resp = client.post(
+            "/v1/sync",
+            headers=hdr,
+            json={
+                "schema_version": 1,
+                "client_app": "flutter",
+                "device_id": "dev-1",
+                "platform": "android",
+                "client_updated_at": "2026-12-08T12:00:00Z",
+                "state": {
+                    "last_streak_recovery_date": "2026-12-08",
+                    "preferred_moves": {fen.split(" ")[0] + " w KQkq -": "g1f3"},
+                    "accent_theme": "emerald",
+                    "app_icon": "emerald",
+                },
+            },
+        )
+        assert sync_resp.status_code == 200
+        st = sync_resp.json()["state"]
+        assert st["last_streak_recovery_date"] == "2026-12-08"
+        assert st["accent_theme"] == "emerald"
+        assert st["app_icon"] == "emerald"
+        assert len(st["settings"]) == 29
+        assert st["preferred_moves"][fen.split(" ")[0] + " w KQkq -"] == "g1f3"
+    finally:
+        for p in (db_file, nnue_file):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def test_wave2_multiplayer_daily_percentiles_and_web_share() -> None:
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        _seed_test_db(db_file)
+        cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="test-u2",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+        )
+        client = TestClient(create_app(cfg))
+        h1 = {"X-ChessMind-Key": "test-u1"}
+        h2 = {"X-ChessMind-Key": "test-u2"}
+
+        # 1) Friend Room + WebSocket live Scholar's Mate + Elo persistence
+        room = client.post(
+            "/v1/mp/rooms",
+            headers=h1,
+            json={"time_control_ms": 180000, "increment_ms": 2000, "preferred_side": "white", "display_name": "Fares"},
+        )
+        assert room.status_code == 200
+        rj = room.json()
+        assert rj["status"] == "waiting"
+        code = rj["room_code"]
+        gid = rj["game_id"]
+
+        joined = client.post(f"/v1/mp/rooms/{code}/join", headers=h2, json={"display_name": "Omar"})
+        assert joined.status_code == 200
+        assert joined.json()["status"] == "playing"
+
+        with client.websocket_connect(f"/v1/mp/ws/{gid}?token=test-u1") as ws1, client.websocket_connect(
+            f"/v1/mp/ws/{gid}?token=test-u2"
+        ) as ws2:
+            init1 = ws1.receive_json()
+            init2 = ws2.receive_json()
+            assert init1["type"] == "state"
+            assert init1["game"]["my_side"] == "white"
+            assert init2["game"]["my_side"] == "black"
+
+            # Reject black moving out of turn
+            ws2.send_json({"type": "move", "uci": "e7e5"})
+            err = ws2.receive_json()
+            assert err["type"] == "error"
+            assert err["code"] == "NOT_YOUR_TURN"
+
+            # Play Scholar's Mate
+            seq = [
+                (ws1, "e2e4"),
+                (ws2, "e7e5"),
+                (ws1, "d1h5"),
+                (ws2, "b8c6"),
+                (ws1, "f1c4"),
+                (ws2, "g8f6"),
+                (ws1, "h5f7"),
+            ]
+            last_state = None
+            for ws_turn, uci in seq:
+                ws_turn.send_json({"type": "move", "uci": uci})
+                s1 = ws1.receive_json()
+                s2 = ws2.receive_json()
+                assert s1["type"] == "state"
+                assert s2["type"] == "state"
+                last_state = s1["game"]
+
+            assert last_state is not None
+            assert last_state["status"] == "finished"
+            assert last_state["result"] == "1-0"
+            assert last_state["termination"] == "checkmate"
+            assert last_state["white_elo"] > 1200
+            assert last_state["black_elo"] < 1200
+
+        hist1 = client.get("/v1/mp/history", headers=h1)
+        assert hist1.status_code == 200
+        assert hist1.json()["rating"]["wins"] == 1
+        assert len(hist1.json()["games"]) == 1
+
+        # 2) Quick Matchmaking Queue + Draw Agreement
+        q1 = client.post("/v1/mp/queue", headers=h1, json={"time_control_ms": 300000, "increment_ms": 0})
+        assert q1.status_code == 200 and q1.json()["status"] == "queued"
+        q2 = client.post("/v1/mp/queue", headers=h2, json={"time_control_ms": 300000, "increment_ms": 0})
+        assert q2.status_code == 200 and q2.json()["status"] == "matched"
+        matched_gid = q2.json()["game_id"]
+        q1_poll = client.get("/v1/mp/queue/status", headers=h1)
+        assert q1_poll.status_code == 200 and q1_poll.json()["game_id"] == matched_gid
+
+        # 3) Daily Puzzle Percentiles
+        d1 = client.post("/v1/daily/attempt", headers=h1, json={"day_utc": "2026-12-09", "solved": True, "time_ms": 12000, "mistakes": 0})
+        d2 = client.post("/v1/daily/attempt", headers=h2, json={"day_utc": "2026-12-09", "solved": True, "time_ms": 30000, "mistakes": 1})
+        assert d1.status_code == 200 and d2.status_code == 200
+        stats1 = client.get("/v1/daily/stats?day_utc=2026-12-09", headers=h1)
+        assert stats1.status_code == 200
+        sj = stats1.json()
+        assert sj["total_players"] == 2
+        assert sj["solved_count"] == 2
+        assert sj["user_rank"] == 1
+        assert sj["faster_than_percent"] == 100
+
+        # 4) Web Shareable Game Link + HTML5 Viewer
+        sh = client.post(
+            "/v1/games/share",
+            headers=h1,
+            json={
+                "title": "Scholar's Mate Demo",
+                "white": "Fares",
+                "black": "Omar",
+                "result": "1-0",
+                "pgn": "1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0",
+                "white_accuracy": 96.4,
+                "black_accuracy": 61.2,
+            },
+        )
+        assert sh.status_code == 200
+        sid = sh.json()["share_id"]
+        page = client.get(f"/g/{sid}")
+        assert page.status_code == 200
+        assert "ChessMind Interactive Replay" in page.text
+        assert "96.4%" in page.text
+        assert "Fares" in page.text
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
+def test_v89_cors_web_platform_live_lobby_and_partial_sync_settings() -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.sync_merge import merge_sync_state
+
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        _seed_test_db(db_file)
+        cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="test-u2",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+        )
+        client = TestClient(create_app(cfg))
+        h1 = {"X-ChessMind-Key": "test-u1"}
+
+        # 1) CORS preflight & platform="web"
+        preflight = client.options(
+            "/v1/auth/guest",
+            headers={
+                "Origin": "http://127.0.0.1:8787",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("access-control-allow-origin") == "*"
+
+        guest = client.post(
+            "/v1/auth/guest",
+            json={"device_id": "web_test_device_01", "client_app": "flutter", "platform": "web"},
+        )
+        assert guest.status_code == 200
+
+        # 2) Live Lobby presence & direct challenge -> match_found
+        with client.websocket_connect("/v1/mp/lobby/ws?token=test-u1&name=Fares") as l1:
+            msg1 = l1.receive_json()
+            assert msg1["type"] == "online_list"
+            with client.websocket_connect("/v1/mp/lobby/ws?token=test-u2&name=Omar") as l2:
+                _ = l2.receive_json()  # initial online_list for Omar
+                updated_l1 = l1.receive_json()
+                assert updated_l1["type"] == "online_list"
+                assert any(p["display_name"] == "Omar" for p in updated_l1["players"])
+
+                online_rest = client.get("/v1/mp/online", headers=h1)
+                assert online_rest.status_code == 200
+                assert online_rest.json()["count"] >= 1
+
+                l1.send_json({
+                    "type": "challenge",
+                    "to_user_id": "u2",
+                    "time_control_ms": 180000,
+                    "increment_ms": 2000,
+                    "preferred_side": "white",
+                })
+                sent = l1.receive_json()
+                rec = l2.receive_json()
+                assert sent["type"] == "challenge_sent"
+                assert rec["type"] == "challenge_received"
+                cid = rec["challenge"]["challenge_id"]
+
+                l2.send_json({"type": "accept_challenge", "challenge_id": cid})
+                m2 = l2.receive_json()
+                assert m2["type"] == "match_found"
+                assert m2["game"]["white_name"] == "Fares"
+                assert m2["game"]["black_name"] == "Omar"
+
+        # 3) Partial settings push preserves existing server settings
+        t0 = datetime.now(timezone.utc) - timedelta(minutes=10)
+        t1 = datetime.now(timezone.utc) - timedelta(minutes=5)
+        s_state = {
+            "settings": {
+                "locale": "en",
+                "theme_preference": "light",
+                "has_completed_onboarding": True,
+                "lichess_username": "MagnusTest",
+                "updated_at": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        }
+        c_state = {
+            "settings": {
+                "locale": "ar",
+                "updated_at": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        }
+        _, merged, _ = merge_sync_state(t0.strftime("%Y-%m-%dT%H:%M:%SZ"), s_state, t1.strftime("%Y-%m-%dT%H:%M:%SZ"), c_state)
+        assert merged["settings"]["locale"] == "ar"
+        assert merged["settings"]["theme_preference"] == "light"
+        assert merged["settings"]["has_completed_onboarding"] is True
+        assert merged["settings"]["lichess_username"] == "MagnusTest"
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
+def test_v89_social_chess960_and_auth_reset_endpoints() -> None:
+    import chess
+
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        _seed_test_db(db_file)
+        cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="test-u2",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+            expose_dev_reset_code=True,
+        )
+        client = TestClient(create_app(cfg))
+
+        # 1) Register two real accounts + OAuth provider status + password reset flow
+        r1 = client.post(
+            "/v1/auth/register",
+            json={
+                "email": "fares_social@example.com",
+                "password": "password123",
+                "display_name": "FaresGM",
+                "client_app": "flutter",
+                "platform": "web",
+            },
+        )
+        assert r1.status_code == 201
+        u1_id = r1.json()["user_id"]
+        h1 = {"Authorization": f"Bearer {r1.json()['session_token']}"}
+
+        r2 = client.post(
+            "/v1/auth/register",
+            json={
+                "email": "omar_social@example.com",
+                "password": "password123",
+                "display_name": "OmarTactician",
+                "client_app": "flutter",
+                "platform": "ios",
+            },
+        )
+        assert r2.status_code == 201
+        u2_id = r2.json()["user_id"]
+        h2 = {"Authorization": f"Bearer {r2.json()['session_token']}"}
+
+        prov = client.get("/v1/auth/providers")
+        assert prov.status_code == 200
+        assert prov.json() == {"google_enabled": False, "apple_enabled": False, "email_reset_enabled": False}
+
+        oa_g = client.post("/v1/auth/oauth/google", json={"id_token": "dummy_token_123456"})
+        assert oa_g.status_code == 503
+        assert oa_g.json()["error"]["code"] == "OAUTH_NOT_CONFIGURED"
+
+        oa_a = client.post("/v1/auth/oauth/apple", json={"identity_token": "dummy_token_123456"})
+        assert oa_a.status_code == 503
+        assert oa_a.json()["error"]["code"] == "OAUTH_NOT_CONFIGURED"
+
+        forgot = client.post("/v1/auth/password/forgot", json={"email": "fares_social@example.com"})
+        assert forgot.status_code == 200
+        dev_code = forgot.json()["dev_code"]
+        assert len(dev_code) == 6
+
+        reset = client.post(
+            "/v1/auth/password/reset",
+            json={
+                "email": "fares_social@example.com",
+                "code": dev_code,
+                "new_password": "new_password456",
+            },
+        )
+        assert reset.status_code == 200
+        h1 = {"Authorization": f"Bearer {reset.json()['session_token']}"}
+
+        chg = client.post(
+            "/v1/auth/password/change",
+            headers=h1,
+            json={"current_password": "new_password456", "new_password": "final_password789"},
+        )
+        assert chg.status_code == 200
+
+        # 2) Social: Search Users, Friends Request/Accept/Remove
+        srch = client.get("/v1/social/users/search?q=Omar", headers=h1)
+        assert srch.status_code == 200
+        assert any(it["user_id"] == u2_id for it in srch.json()["items"])
+
+        fr_req = client.post("/v1/social/friends/request", headers=h1, json={"to_user_id": u2_id})
+        assert fr_req.status_code == 200 and fr_req.json()["status"] == "pending"
+
+        fr_list_u2 = client.get("/v1/social/friends", headers=h2).json()
+        assert len(fr_list_u2["incoming_requests"]) == 1
+
+        fr_acc = client.post(
+            "/v1/social/friends/respond",
+            headers=h2,
+            json={"requester_user_id": u1_id, "accept": True},
+        )
+        assert fr_acc.status_code == 200 and fr_acc.json()["status"] == "accepted"
+
+        fr_list_u1 = client.get("/v1/social/friends", headers=h1).json()
+        assert len(fr_list_u1["friends"]) == 1
+
+        # 3) Clubs: Create, List, Join, Post Message, Leave
+        clb = client.post(
+            "/v1/social/clubs",
+            headers=h1,
+            json={"name": "Cairo Knights", "description": "Egyptian Chess Club", "badge_color": "blue"},
+        )
+        assert clb.status_code == 201
+        cid = clb.json()["club_id"]
+
+        clubs = client.get("/v1/social/clubs", headers=h2).json()["items"]
+        assert any(c["club_id"] == cid for c in clubs)
+
+        # Non-member cannot post
+        forb = client.post(f"/v1/social/clubs/{cid}/messages", headers=h2, json={"body": "Hi!"})
+        assert forb.status_code == 403
+
+        joined = client.post(f"/v1/social/clubs/{cid}/join", headers=h2)
+        assert joined.status_code == 200 and joined.json()["member_count"] == 2
+
+        posted = client.post(f"/v1/social/clubs/{cid}/messages", headers=h2, json={"body": "Ahlan!"})
+        assert posted.status_code == 201 and posted.json()["body"] == "Ahlan!"
+
+        detail = client.get(f"/v1/social/clubs/{cid}", headers=h1).json()
+        assert len(detail["messages"]) == 1 and detail["messages"][0]["body"] == "Ahlan!"
+
+        left = client.post(f"/v1/social/clubs/{cid}/leave", headers=h2)
+        assert left.status_code == 200
+
+        # 4) Chess960 Multiplayer: Queue isolation + Custom SP room + PGN headers
+        # Standard queue & Chess960 queue must NOT cross-match!
+        q_std = client.post(
+            "/v1/mp/queue",
+            headers=h1,
+            json={"time_control_ms": 300000, "increment_ms": 0, "variant": "standard"},
+        )
+        assert q_std.status_code == 200 and q_std.json()["status"] == "queued"
+
+        q_960 = client.post(
+            "/v1/mp/queue",
+            headers=h2,
+            json={"time_control_ms": 300000, "increment_ms": 0, "variant": "chess960"},
+        )
+        assert q_960.status_code == 200 and q_960.json()["status"] == "queued"
+
+        client.delete("/v1/mp/queue", headers=h1)
+        client.delete("/v1/mp/queue", headers=h2)
+
+        room960 = client.post(
+            "/v1/mp/rooms",
+            headers=h1,
+            json={
+                "time_control_ms": 300000,
+                "increment_ms": 0,
+                "preferred_side": "white",
+                "variant": "chess960",
+                "chess960_pos": 0,
+            },
+        )
+        assert room960.status_code == 200
+        rg = room960.json()
+        assert rg["variant"] == "chess960"
+        assert rg["chess960_pos"] == 0
+        expected_fen0 = chess.Board.from_chess960_pos(0).fen()
+        assert rg["fen"] == expected_fen0
+        assert rg["initial_fen"] == expected_fen0
+        assert '[Variant "Chess960"]' in rg["pgn"]
+
+        # 5) Leaderboards (after Fares vs Omar Chess960 game resign)
+        client.post(f"/v1/mp/rooms/{rg['room_code']}/join", headers=h2, json={})
+        with client.websocket_connect(f"/v1/mp/ws/{rg['game_id']}?token={reset.json()['session_token']}") as ws1:
+            _ = ws1.receive_json()
+            ws1.send_json({"type": "resign"})
+            end_msg = ws1.receive_json()
+            assert end_msg["game"]["status"] == "finished"
+
+        lb = client.get("/v1/social/leaderboard?board=online_elo", headers=h2)
+        assert lb.status_code == 200
+        assert len(lb.json()["entries"]) >= 2
+        assert lb.json()["my_entry"] is not None
+
+        lb_week = client.get("/v1/social/leaderboard?board=weekly_wins", headers=h2)
+        assert lb_week.status_code == 200
+        assert any(e["user_id"] == u2_id and e["wins"] >= 1 for e in lb_week.json()["entries"])
+
+        rm = client.delete(f"/v1/social/friends/{u2_id}", headers=h1)
+        assert rm.status_code == 200
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)

@@ -1,8 +1,24 @@
 {
-  "version": "8.7.0",
-  "version_code": 15,
-  "updated_at": "2026-12-03",
-  "filename": "ChessMind-v8.7-Universal.apk",
-  "notes_ar": "تحديث التوازن والتدريب التلقائي الشامل: إصلاح نهائي لاختبار تحديد المستوى والأسلوب (8 مواقف شطرنج متعددة المجالات + تشخيص مزاياك وعيوبك + دخول مباشر آمن للخطة بدون أي شاشة سوداء)، إزالة تكرار اللوجو من صفحة البداية، اللوجو الهندسي الجديد (Anubis Knight) في كل الشاشات، سلسلة الخطة اليومية المترابطة (4 خطوات موجّهة مع خيار العودة للوضع اليدوي)، تقرير المدرب الشامل، وStockfish 19 Full Big NNUE + 983,404 افتتاح + 181,309 لغز أوفلاين 100%.",
-  "notes_en": "Full Auto-Coach & Guided Placement Release: rebuilt 10-step Level & Style Diagnostic Assessment (Zero black screens, instant Strengths/Weaknesses diagnosis), removed duplicate logo on Onboarding, new custom Anubis Knight + Gold Spark brand mark, sequential 4-step Guided Daily Chain (toggleable to Manual mode in Settings), Coach Report screen, and 100% Offline Stockfish 19 Full Big NNUE + 983,404 openings + 181,309 puzzles."
+  "version": "8.9.0",
+  "version_code": 17,
+  "updated_at": "2026-12-09",
+  "filename": "ChessMind-v8.9-Full-arm64.apk",
+  "notes_ar": "نسخة ChessMind v8.9 الكاملة: باقة صوتية مصرية وأمريكية موسّعة (120 مقطعاً أوفلاين)، لوبي متصلين الآن + تحدي مباشر، الأصدقاء والأندية ولوحة المتصدرين، شطرنج فيشر العشوائي (Chess960)، تقييم مبتدئين من الصفر، ولوجو/ثيم أزرق كامل.",
+  "notes_en": "ChessMind v8.9: Expanded offline Egyptian Arabic & US English voice pack (120 clips), live Who's Online lobby + direct challenges, Friends/Clubs/Leaderboards, Chess960 (offline & online), Start-from-Zero calibration, and full Blue theme & app icon.",
+  "editions": {
+    "full": {
+      "filename": "ChessMind-v8.9-Full-arm64.apk",
+      "abi": "arm64-v8a",
+      "download_path": "/download/chessmind-full.apk",
+      "summary_ar": "Stockfish 19 Full Big NNUE + جميع الافتتاحيات والألغاز (للأجهزة القوية)",
+      "summary_en": "Stockfish 19 Full Big NNUE + complete offline databases (for modern 64-bit phones)"
+    },
+    "lite": {
+      "filename": "ChessMind-v8.9-Lite.apk",
+      "abi": "arm64-v8a / armeabi-v7a",
+      "download_path": "/download/chessmind-lite.apk",
+      "summary_ar": "حجم خفيف بـ Stockfish Light للأجهزة والتابلت الضعيفة مع خيار تنزيل NNUE من السيرفر",
+      "summary_en": "Compact edition with Stockfish Light + optional on-demand Big NNUE download from server"
+    }
+  }
 }

@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/audio/voice_coach_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
+import '../../core/platform/platform_compat.dart';
 import '../../core/services/external_ai_coach_service.dart';
 import '../../core/services/local_chess_coach_service.dart';
 import '../../core/storage/app_storage.dart';
@@ -46,9 +48,12 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
   String? _providerTag;
   String? _errorText;
   bool _serviceUnavailableWarning = false;
+  bool _isSpeaking = false;
+  int _speakToken = 0;
 
   @override
   void dispose() {
+    ref.read(voiceCoachProvider).stop();
     _questionCtrl.dispose();
     super.dispose();
   }
@@ -86,26 +91,77 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
       // Fall back smoothly to 100% offline Stockfish + Rust coach if offline!
     }
 
-    if (settings.useCloudServer || settings.cloudAiCoachEnabled) {
+    if ((settings.useCloudServer || settings.cloudAiCoachEnabled) &&
+        !isFlutterTestEnv) {
       final api = ref.read(chessMindApiClientProvider);
       await api.ensureSession();
-      final res = await api.askAiCoach(
+      final streamedBuf = StringBuffer();
+      String? streamModel;
+      var streamQuotaHit = false;
+      var streamServerError = false;
+
+      await for (final chunk in api.askAiCoachStream(
         fen: widget.positionContext.fen,
         question: question,
         lastMove: widget.positionContext.playedSan,
         bestMove: widget.positionContext.bestMoveSan,
         evalText: widget.positionContext.evaluationText,
         isArabic: isAr,
-      );
-      if (!mounted) return;
-      if (res.success && res.data != null) {
-        final shortModel = res.data!.model.split('/').last;
-        setState(() {
-          _loading = false;
-          _replyText = res.data!.answer;
-          _providerTag = shortModel.isEmpty ? 'Qwen3.8' : shortModel;
-        });
+      )) {
+        if (!mounted) return;
+        if (chunk.errorCode == 'AI_QUOTA_EXCEEDED') {
+          streamQuotaHit = true;
+          break;
+        }
+        if (chunk.errorCode != null && chunk.errorCode!.isNotEmpty) {
+          streamServerError = true;
+          break;
+        }
+        if (chunk.model != null && chunk.model!.isNotEmpty) {
+          streamModel = chunk.model!.split('/').last;
+        }
+        if (chunk.delta.isNotEmpty) {
+          streamedBuf.write(chunk.delta);
+          setState(() {
+            _loading = false;
+            _replyText = streamedBuf.toString();
+            _providerTag = (streamModel == null || streamModel.isEmpty)
+                ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
+                : streamModel;
+          });
+        }
+      }
+      if (streamedBuf.isNotEmpty) {
         return;
+      }
+
+      if (!streamQuotaHit && !streamServerError) {
+        final res = await api.askAiCoach(
+          fen: widget.positionContext.fen,
+          question: question,
+          lastMove: widget.positionContext.playedSan,
+          bestMove: widget.positionContext.bestMoveSan,
+          evalText: widget.positionContext.evaluationText,
+          isArabic: isAr,
+        );
+        if (!mounted) return;
+        if (res.success && res.data != null) {
+          final shortModel = res.data!.model.split('/').last;
+          setState(() {
+            _loading = false;
+            _replyText = res.data!.answer;
+            _providerTag = shortModel.isEmpty
+                ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
+                : shortModel;
+          });
+          return;
+        }
+        if (res.error?.code == 'AI_QUOTA_EXCEEDED') {
+          streamQuotaHit = true;
+        }
+      }
+      if (mounted && streamQuotaHit) {
+        setState(() => _serviceUnavailableWarning = true);
       }
     }
 
@@ -135,7 +191,7 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
         (hasPersonalByok
             ? settings.aiProvider.label(isAr)
             : ((settings.useCloudServer || settings.cloudAiCoachEnabled)
-                ? (isAr ? 'المدرب الذكي • Qwen3.8' : 'AI Coach • Qwen3.8')
+                ? (isAr ? 'المدرب الذكي السحابي' : 'Cloud AI Coach')
                 : (isAr
                     ? 'مدرب محلي • Stockfish + Rust'
                     : 'Local Coach • Stockfish + Rust')));
@@ -331,9 +387,66 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
-                    child: Text(
-                      _replyText!,
-                      style: const TextStyle(height: 1.55, fontSize: 13.5),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              isAr ? 'شرح المدرب' : 'Coach Explanation',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Theme.of(context).hintColor,
+                              ),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: isAr
+                                  ? (_isSpeaking ? 'إيقاف الصوت' : 'استماع للشرح')
+                                  : (_isSpeaking ? 'Stop audio' : 'Listen'),
+                              onPressed: () async {
+                                final voice = ref.read(voiceCoachProvider);
+                                if (_isSpeaking) {
+                                  _speakToken++;
+                                  await voice.stop();
+                                  if (mounted) setState(() => _isSpeaking = false);
+                                  return;
+                                }
+                                final token = ++_speakToken;
+                                setState(() => _isSpeaking = true);
+                                final ok = await voice.speak(
+                                  _replyText!,
+                                  isArabic: isAr,
+                                  onFinished: () {
+                                    if (mounted && token == _speakToken) {
+                                      setState(() => _isSpeaking = false);
+                                    }
+                                  },
+                                );
+                                if (!ok && mounted && token == _speakToken) {
+                                  setState(() => _isSpeaking = false);
+                                }
+                              },
+                              icon: Icon(
+                                _isSpeaking
+                                    ? Icons.stop_circle_outlined
+                                    : Icons.volume_up_rounded,
+                                size: 20,
+                                color: _isSpeaking
+                                    ? AppColors.coral
+                                    : Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _replyText!,
+                          style: const TextStyle(height: 1.55, fontSize: 13.5),
+                        ),
+                      ],
                     ),
                   ),
                 ),

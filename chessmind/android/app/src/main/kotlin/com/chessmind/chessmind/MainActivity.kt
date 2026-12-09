@@ -1,6 +1,7 @@
 package com.chessmind.chessmind
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -8,9 +9,12 @@ import android.media.SoundPool
 import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.Locale
 
 class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
@@ -19,7 +23,19 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         const val REMINDER_CHANNEL = "com.chessmind.chessmind/reminder"
         const val SFX_CHANNEL = "com.chessmind.chessmind/sfx"
         const val OAUTH_CHANNEL = "com.chessmind.chessmind/oauth"
+        const val APP_ICON_CHANNEL = "com.chessmind.chessmind/app_icon"
+        const val SHARE_CHANNEL = "com.chessmind.chessmind/share"
         const val REQ_NOTIF_PERM = 7102
+
+        private val APP_ICON_ALIASES = listOf(
+            ".MainActivityAliasClassic",
+            ".MainActivityAliasLotus",
+            ".MainActivityAliasBlue",
+            ".MainActivityAliasEmerald",
+            ".MainActivityAliasViolet",
+            ".MainActivityAliasGold",
+            ".MainActivityAliasCrimson",
+        )
     }
 
     private var tts: TextToSpeech? = null
@@ -33,6 +49,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     private var pendingCoachNotification: Triple<String, String, String>? = null
     private var oauthChannel: MethodChannel? = null
     private var reminderChannel: MethodChannel? = null
+    private var ttsChannel: MethodChannel? = null
     private var pendingOAuthCallbackUri: String? = null
     private var pendingNotificationRoute: String? = null
 
@@ -80,6 +97,86 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_ICON_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setIcon") {
+                    val alias = call.argument<String>("alias")
+                    if (alias != null && APP_ICON_ALIASES.contains(alias)) {
+                        try {
+                            val pm = applicationContext.packageManager
+                            val pkg = applicationContext.packageName
+                            // Enable target alias first so launcher never sees 0 active icons.
+                            pm.setComponentEnabledSetting(
+                                ComponentName(pkg, "$pkg$alias"),
+                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                PackageManager.DONT_KILL_APP,
+                            )
+                            for (other in APP_ICON_ALIASES) {
+                                if (other != alias) {
+                                    pm.setComponentEnabledSetting(
+                                        ComponentName(pkg, "$pkg$other"),
+                                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                        PackageManager.DONT_KILL_APP,
+                                    )
+                                }
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("ICON_SWITCH_FAILED", e.message, null)
+                        }
+                    } else {
+                        result.error("INVALID_ALIAS", "Unknown icon alias: $alias", null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "sharePng") {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val rawName = call.argument<String>("fileName") ?: "chessmind_card.png"
+                    val shareText = call.argument<String>("text") ?: ""
+                    if (bytes == null || bytes.isEmpty()) {
+                        result.error("EMPTY_IMAGE", "PNG bytes cannot be empty", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val safeBase = rawName
+                            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                            .ifBlank { "chessmind_card.png" }
+                        val finalName = if (safeBase.endsWith(".png", ignoreCase = true)) {
+                            safeBase
+                        } else {
+                            "$safeBase.png"
+                        }
+                        val dir = File(cacheDir, "shared_cards").apply { mkdirs() }
+                        val outFile = File(dir, finalName)
+                        outFile.writeBytes(bytes)
+                        val uri = FileProvider.getUriForFile(
+                            this,
+                            "${applicationContext.packageName}.fileprovider",
+                            outFile
+                        )
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            if (shareText.isNotBlank()) {
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(sendIntent, "Share ChessMind Card"))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SHARE_FAILED", e.message, null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SFX_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -99,8 +196,8 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL)
-            .setMethodCallHandler { call, result ->
+        ttsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL).also { ch ->
+            ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "speak" -> {
                         val text = call.argument<String>("text") ?: ""
@@ -123,6 +220,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     else -> result.notImplemented()
                 }
             }
+        }
 
         reminderChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, REMINDER_CHANNEL).also { ch ->
             ch.setMethodCallHandler { call, result ->
@@ -258,6 +356,22 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         ttsReady = status == TextToSpeech.SUCCESS
+        if (ttsReady) {
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    runOnUiThread {
+                        ttsChannel?.invokeMethod("onFinished", null)
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    runOnUiThread {
+                        ttsChannel?.invokeMethod("onFinished", null)
+                    }
+                }
+            })
+        }
     }
 
     private fun speakText(text: String, lang: String, rate: Float): Boolean {
@@ -267,25 +381,20 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         }
         return try {
             val isArabic = lang.startsWith("ar", ignoreCase = true)
-            val primaryLocale = if (isArabic) Locale("ar") else Locale.US
-            val primaryStatus = engine.setLanguage(primaryLocale)
-
-            if (primaryStatus == TextToSpeech.LANG_MISSING_DATA ||
-                primaryStatus == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                val secondaryLocale = if (isArabic) Locale("ar", "SA") else Locale.getDefault()
-                val secondaryStatus = engine.setLanguage(secondaryLocale)
-                if (secondaryStatus == TextToSpeech.LANG_MISSING_DATA ||
-                    secondaryStatus == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    val defaultStatus = engine.setLanguage(Locale.getDefault())
-                    if (defaultStatus == TextToSpeech.LANG_MISSING_DATA ||
-                        defaultStatus == TextToSpeech.LANG_NOT_SUPPORTED
-                    ) {
-                        return false
-                    }
+            val candidates = if (isArabic) {
+                listOf(Locale("ar", "EG"), Locale("ar", "SA"), Locale("ar"), Locale.getDefault())
+            } else {
+                listOf(Locale.US, Locale.ENGLISH, Locale.getDefault())
+            }
+            var chosen = false
+            for (loc in candidates) {
+                val res = engine.setLanguage(loc)
+                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    chosen = true
+                    break
                 }
             }
+            if (!chosen) return false
 
             engine.setSpeechRate(rate)
             val status = engine.speak(

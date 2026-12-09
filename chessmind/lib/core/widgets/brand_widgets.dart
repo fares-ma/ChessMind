@@ -1,25 +1,59 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../features/review/game_review_service.dart';
+import '../storage/app_storage.dart';
+import '../theme/app_theme.dart';
+
 /// Minimalist Swiss/Apple Staunton Knight brand emblem.
-/// Automatically adapts contrast cleanly between Light and Dark themes.
-class ChessMindBrandLogo extends StatelessWidget {
-  const ChessMindBrandLogo({super.key, this.size = 36});
+/// Automatically adapts contrast cleanly between Light and Dark themes
+/// and fills the entire icon background with the selected [AppIconOption] gradient.
+class ChessMindBrandLogo extends ConsumerWidget {
+  const ChessMindBrandLogo({super.key, this.size = 36, this.iconOption});
 
   final double size;
+  final AppIconOption? iconOption;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    AppIconOption resolved = iconOption ?? AppIconOption.classic;
+    if (iconOption == null) {
+      try {
+        resolved = ref.watch(settingsProvider.select((s) => s.appIcon));
+      } catch (_) {}
+    }
+
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final asset = isDark
-        ? 'assets/branding/chessmind_mark_light.svg'
-        : 'assets/branding/chessmind_mark.svg';
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(size * 0.24),
+    if (resolved == AppIconOption.classic) {
+      final asset = isDark
+          ? 'assets/branding/chessmind_mark_light.svg'
+          : 'assets/branding/chessmind_mark.svg';
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.24),
+        child: SvgPicture.asset(
+          asset,
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+        ),
+      );
+    }
+
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(size * 0.04),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(size * 0.24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [resolved.primary, resolved.secondary],
+        ),
+      ),
       child: SvgPicture.asset(
-        asset,
-        width: size,
-        height: size,
+        'assets/branding/chessmind_mark_foreground.svg',
         fit: BoxFit.contain,
       ),
     );
@@ -56,6 +90,133 @@ class MoveQualityBadge extends StatelessWidget {
       width: size,
       height: size,
       fit: BoxFit.contain,
+    );
+  }
+}
+
+/// Decorative ChessMind emblem placed beside the winding Learning Path
+/// (mirrors Lotus Chess's calm path-side mascot without third-party assets).
+class LotusPathMascot extends StatelessWidget {
+  const LotusPathMascot({
+    super.key,
+    required this.accentColor,
+    this.size = 86,
+  });
+
+  final Color accentColor;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: [
+                  accentColor.withValues(alpha: isDark ? 0.24 : 0.16),
+                  accentColor.withValues(alpha: 0.0),
+                ],
+              ),
+            ),
+          ),
+          Container(
+            width: size * 0.68,
+            height: size * 0.68,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isDark
+                  ? accentColor.withValues(alpha: 0.16)
+                  : Colors.white.withValues(alpha: 0.92),
+              border: Border.all(
+                color: accentColor.withValues(alpha: 0.28),
+                width: 1.5,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: accentColor.withValues(alpha: isDark ? 0.18 : 0.12),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Center(
+              child: ChessMindBrandLogo(size: size * 0.44),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Saturated Lotus-style circular move classification icon (`7_Analysis.png`).
+class LotusMoveClassCircle extends StatelessWidget {
+  const LotusMoveClassCircle({
+    super.key,
+    required this.classification,
+    this.size = 24,
+  });
+
+  final MoveClassification classification;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget inner = switch (classification) {
+      MoveClassification.book => Icon(
+          Icons.menu_book_rounded,
+          color: Colors.white,
+          size: size * 0.56,
+        ),
+      MoveClassification.best => Icon(
+          Icons.star_rounded,
+          color: Colors.white,
+          size: size * 0.62,
+        ),
+      MoveClassification.good => Icon(
+          Icons.check_rounded,
+          color: Colors.white,
+          size: size * 0.62,
+        ),
+      MoveClassification.mistake => Icon(
+          Icons.close_rounded,
+          color: Colors.white,
+          size: size * 0.60,
+        ),
+      MoveClassification.brilliant ||
+      MoveClassification.inaccuracy ||
+      MoveClassification.blunder =>
+        Text(
+          classification.symbol,
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w800,
+            fontSize: classification == MoveClassification.blunder
+                ? size * 0.46
+                : size * 0.56,
+            height: 1.0,
+          ),
+        ),
+    };
+
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: classification.color,
+      ),
+      child: inner,
     );
   }
 }

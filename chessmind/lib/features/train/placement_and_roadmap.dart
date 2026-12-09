@@ -29,8 +29,8 @@ enum PlacementSkillCategory {
 }
 
 enum PlayerExperienceBand {
-  absoluteBeginner(500, 'مبتدئ جديد', 'Brand New'),
-  casual(850, 'ألعب أحياناً', 'Casual Player'),
+  absoluteBeginner(100, 'مبتدئ من الصفر', 'Brand New (From 0)'),
+  casual(700, 'ألعب أحياناً', 'Casual Player'),
   intermediate(1200, 'لاعب متوسط (نادي)', 'Club / Intermediate'),
   advanced(1550, 'لاعب متقدم', 'Advanced Player');
 
@@ -283,8 +283,9 @@ class PlacementTestHelper {
 
   static int estimateElo(int score) {
     final clamped = score.clamp(0, kProficiencyQuestions.length);
-    if (clamped <= 5) return 550 + clamped * 220;
-    return 1650 + (clamped - 5) * 100;
+    if (clamped == 0) return 100;
+    if (clamped <= 5) return 100 + clamped * 250;
+    return 1350 + (clamped - 5) * 200;
   }
 
   static String startingSectionForElo(int elo) {
@@ -325,11 +326,18 @@ class PlacementTestHelper {
     }
 
     final testRatio = maxWeight > 0 ? (earnedWeight / maxWeight) : 0.0;
-    final positionElo = (520 + testRatio * 1450).round();
-    // Blend 70% practical board performance + 30% self-reported experience
-    final blendedElo = ((positionElo * 0.72) + (experience.baseElo * 0.28))
-        .round()
-        .clamp(450, 2100);
+    final int blendedElo;
+    if (correct == 0) {
+      blendedElo = experience == PlayerExperienceBand.absoluteBeginner
+          ? 100
+          : (100 + (experience.baseElo * 0.20).round()).clamp(100, 350);
+    } else {
+      final positionElo = (200 + testRatio * 1850).round();
+      // Blend 75% practical board performance + 25% self-reported experience
+      blendedElo = ((positionElo * 0.75) + (experience.baseElo * 0.25))
+          .round()
+          .clamp(100, 2100);
+    }
     final stage =
         PlayerCalibrationService.recommendedChapterIndexForElo(blendedElo) + 1;
 
@@ -354,19 +362,27 @@ class PlacementTestHelper {
       weakest = PlacementSkillCategory.endgame;
     }
 
-    final strengthAr = correct >= 6
-        ? 'رؤية قوية في «${strongest.label(true)}» ($correct من $total مواقف صحيحة).'
-        : 'أفضل مهاراتك حالياً في «${strongest.label(true)}» مع أسلوب ${style.label(true)}.';
-    final strengthEn = correct >= 6
-        ? 'Sharp calculation in ${strongest.label(false)} ($correct/$total solved cleanly).'
-        : 'Best natural instinct in ${strongest.label(false)} with a ${style.label(false)} style.';
+    final strengthAr = correct == 0
+        ? 'بداية ممتازة للتعلم من الصفر — سنبني الأساس معك خطوة بخطوة في المرحلة 1.'
+        : (correct >= 6
+              ? 'رؤية قوية في «${strongest.label(true)}» ($correct من $total مواقف صحيحة).'
+              : 'أفضل مهاراتك حالياً في «${strongest.label(true)}» مع أسلوب ${style.label(true)}.');
+    final strengthEn = correct == 0
+        ? 'Great fresh start — we will build your fundamentals step by step from Stage 1.'
+        : (correct >= 6
+              ? 'Sharp calculation in ${strongest.label(false)} ($correct/$total solved cleanly).'
+              : 'Best natural instinct in ${strongest.label(false)} with a ${style.label(false)} style.');
 
-    final weaknessAr = correct == total
-        ? 'التركيز القادم: رفع الدقة العملية في «${weakest.label(true)}» للعبور فوق ${blendedElo + 120}.'
-        : 'نقطة التحسين الأكبر الآن: «${weakest.label(true)}» وتفادي الأخطاء تحت الضغط.';
-    final weaknessEn = correct == total
-        ? 'Next frontier: pushing ${weakest.label(false)} precision past ${blendedElo + 120}.'
-        : 'Biggest growth gap detected: ${weakest.label(false)}.';
+    final weaknessAr = correct == 0
+        ? 'سنبدأ بتعلّم حركة القطع، الأمان، وأنماط الكش مات الأساسية قبل الانتقال للتكتيك.'
+        : (correct == total
+              ? 'التركيز القادم: رفع الدقة العملية في «${weakest.label(true)}» للعبور فوق ${blendedElo + 120}.'
+              : 'نقطة التحسين الأكبر الآن: «${weakest.label(true)}» وتفادي الأخطاء تحت الضغط.');
+    final weaknessEn = correct == 0
+        ? 'We will start with piece movement, safety, and basic checkmates before jumping into tactics.'
+        : (correct == total
+              ? 'Next frontier: pushing ${weakest.label(false)} precision past ${blendedElo + 120}.'
+              : 'Biggest growth gap detected: ${weakest.label(false)}.');
 
     final decisionAr =
         'قرّر المدرب ضبط مسارك على المرحلة $stage (Elo $blendedElo)، والبدء فوراً بألغاز «${weakest.label(true)}» ثم درسك المخصّص.';
@@ -475,7 +491,7 @@ const kLearningRoadmapStages = <LearningStage>[
         'افهم أفكار افتتاحياتك للأبيض والأسود بدل الحفظ الأعمى.',
     subtitleEn:
         'Understand middlegame pawn plans for White & Black lines with Playout practice.',
-    goalsAr: '• أتقن 10 تفريعات بالتكرار المتباعد • طبّق في جلسة Playout',
+    goalsAr: '• أتقن 10 تفريعات بالتكرار المتباعد • طبّق في جلسة استكمال ضد المحرك',
     goalsEn: '• Master 10 opening lines via SRS • Test in Coach Playout mode',
     actionRoute: '/openings',
   ),
@@ -540,24 +556,28 @@ class SkillCalibrator {
     required int totalItems,
     int lessonsPerDay = 2,
   }) {
-    final targetElo = currentElo < 950
-        ? 1000
-        : currentElo < 1150
-            ? 1200
-            : currentElo < 1450
-                ? 1500
-                : currentElo < 1750
-                    ? 1800
-                    : currentElo < 1950
-                        ? 2000
-                        : currentElo + 150;
+    final targetElo = currentElo < 450
+        ? 500
+        : currentElo < 750
+            ? 800
+            : currentElo < 950
+                ? 1000
+                : currentElo < 1150
+                    ? 1200
+                    : currentElo < 1450
+                        ? 1500
+                        : currentElo < 1750
+                            ? 1800
+                            : currentElo < 1950
+                                ? 2000
+                                : currentElo + 150;
     final safeDaily = lessonsPerDay < 1 ? 1 : lessonsPerDay;
     final remaining = (totalItems - completedItems) < 8
         ? 8
         : (totalItems - completedItems);
     final weeks = (remaining / (safeDaily * 7)).ceil().clamp(2, 16);
     final gain90d = ((safeDaily * 35) + 45).clamp(60, 260);
-    final projected90d = (currentElo + gain90d).clamp(500, 3000);
+    final projected90d = (currentElo + gain90d).clamp(200, 3000);
 
     return EloProjection(
       currentElo: currentElo,

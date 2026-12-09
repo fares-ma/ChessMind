@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/config/app_edition.dart';
 import '../../core/network/chessmind_api_client.dart';
+import '../../core/services/app_update_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/lotus_components.dart';
@@ -43,9 +46,12 @@ class AccountHubScreen extends ConsumerWidget {
     };
 
     final apiClient = ref.watch(chessMindApiClientProvider);
+    final availableUpdate = ref.watch(availableUpdateProvider);
     final isCloudActive = settings.useCloudServer &&
-        settings.cloudEvalEnabled &&
         !apiClient.isInOfflineCooldown;
+    final engineEditionLabel = AppEditionConfig.isLite
+        ? 'Stockfish 19 Light'
+        : 'Stockfish 19 Full NNUE';
 
     return Scaffold(
       appBar: AppBar(
@@ -66,8 +72,8 @@ class AccountHubScreen extends ConsumerWidget {
                               ? 'السيرفر الاختياري مفعّل، مع 983,404 افتتاح و181,309 لغز أوفلاين.'
                               : 'Optional server active. 983,404 openings & 181,309 puzzles stay 100% offline.')
                           : (isAr
-                              ? 'أوفلاين 100%: Stockfish 19 Full NNUE • 983,404 افتتاح • 181,309 لغز • 162 درساً على جهازك.'
-                              : '100% Offline: Stockfish 19 Full NNUE • 983,404 openings • 181,309 puzzles • 162 lessons on device.'),
+                              ? 'أوفلاين 100%: $engineEditionLabel • 983,404 افتتاح • 181,309 لغز • 162 درساً على جهازك.'
+                              : '100% Offline: $engineEditionLabel • 983,404 openings • 181,309 puzzles • 162 lessons on device.'),
                     ),
                   ),
                 );
@@ -95,18 +101,20 @@ class AccountHubScreen extends ConsumerWidget {
                       height: 7,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.emerald,
+                        color: isCloudActive ? AppColors.emerald : muted,
                       ),
                     ),
                     const SizedBox(width: 6),
                     Text(
                       isCloudActive
                           ? (isAr ? 'سحابي' : 'Cloud')
-                          : (isAr ? 'أوفلاين' : 'Offline'),
+                          : (isAr ? 'أوفلاين 100%' : '100% Offline'),
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.emerald,
+                        color: isCloudActive
+                            ? AppColors.emerald
+                            : theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -123,22 +131,64 @@ class AccountHubScreen extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.only(top: 10, bottom: 36),
             children: [
+              if (availableUpdate != null && availableUpdate.hasUpdate) ...[
+                LotusElevatedCard(
+                  onTap: () => context.push('/diagnostics'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.system_update_rounded,
+                        color: theme.colorScheme.primary,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isAr
+                                  ? 'يتوفر تحديث جديد v${availableUpdate.latestVersion}'
+                                  : 'Update available: v${availableUpdate.latestVersion}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            Text(
+                              isAr
+                                  ? 'اضغط للتنزيل وتحديث نسختك'
+                                  : 'Tap to download for your edition',
+                              style: TextStyle(fontSize: 11.5, color: muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: isAr ? 'إغلاق' : 'Dismiss',
+                        onPressed: () =>
+                            ref.read(availableUpdateProvider.notifier).dismiss(),
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
               // Player Identity & Stats/Ranks Summary Card
               LotusElevatedCard(
                 onTap: () => context.push('/profile'),
                 padding: const EdgeInsets.all(18),
                 child: Row(
                   children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? AppColors.darkSurfaceElevated
-                            : AppColors.lightSurfaceElevated,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Icon(rank.icon, size: 26),
+                    RankShieldEmblem(
+                      rank: rank,
+                      size: 52,
+                      active: true,
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -166,8 +216,7 @@ class AccountHubScreen extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    Icon(
-                      Icons.chevron_right_rounded,
+                    LotusChevron(
                       color: muted.withValues(alpha: 0.7),
                     ),
                   ],
@@ -215,6 +264,75 @@ class AccountHubScreen extends ConsumerWidget {
                       context,
                       initialPlatform: 'chesscom',
                     ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 24),
+
+              LotusSectionHeader(
+                title: isAr ? 'السحابة والمزامنة (Cloud Turbo)' : 'Cloud Turbo & Sync',
+              ),
+              LotusGroupedList(
+                children: [
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile.adaptive(
+                      secondary: Icon(
+                        Icons.bolt_rounded,
+                        color: settings.useCloudServer
+                            ? AppColors.emerald
+                            : muted,
+                      ),
+                      title: Text(
+                        isAr ? 'تسريع السيرفر السحابي' : 'Cloud Turbo Boost',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      subtitle: Text(
+                        isAr
+                            ? 'تحليل أعمق وأسرع + Syzygy 7-Piece + مزامنة تلقائية'
+                            : 'Faster deep review, 7-piece Syzygy & cloud sync when online',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      value: settings.useCloudServer,
+                      onChanged: settingsCtrl.setUseCloudServer,
+                    ),
+                  ),
+                  LotusListRow(
+                    icon: Icons.cloud_sync_outlined,
+                    title: isAr ? 'حساب المزامنة السحابية' : 'Cloud Sync Account',
+                    subtitle: settings.isRegisteredAccount
+                        ? settings.accountEmail
+                        : (isAr
+                              ? 'احفظ تقدمك والترسانة بين أجهزتك'
+                              : 'Sync progress & repertoire across devices'),
+                    trailingText: settings.isRegisteredAccount
+                        ? (isAr ? 'متصل' : 'Synced')
+                        : (isAr ? 'تسجيل' : 'Sign in'),
+                    onTap: () => context.push('/account-auth'),
+                  ),
+                  if (settings.isRegisteredAccount)
+                    LotusListRow(
+                      icon: Icons.lock_reset_rounded,
+                      title: isAr ? 'تغيير كلمة المرور' : 'Change Password',
+                      subtitle: isAr
+                          ? 'تحديث كلمة مرور حسابك السحابي'
+                          : 'Update your cloud account password',
+                      onTap: () => _openChangePasswordDialog(context, ref, isAr),
+                    ),
+                  LotusListRow(
+                    icon: Icons.groups_rounded,
+                    title: isAr ? 'الأصدقاء والأندية والمتصدرون' : 'Friends, Clubs & Leaderboards',
+                    subtitle: isAr
+                        ? 'أضف أصدقاء، انضم للأندية، ونافس عالمياً'
+                        : 'Add friends, join clubs & climb leaderboards',
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      context.push('/social');
+                    },
                   ),
                 ],
               ),
@@ -273,4 +391,98 @@ class AccountHubScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+Future<void> _openChangePasswordDialog(
+  BuildContext context,
+  WidgetRef ref,
+  bool isAr,
+) async {
+  final currentCtrl = TextEditingController();
+  final newCtrl = TextEditingController();
+  var busy = false;
+  String? error;
+
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        title: Text(isAr ? 'تغيير كلمة المرور' : 'Change Password'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: currentCtrl,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: isAr ? 'كلمة المرور الحالية' : 'Current Password',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: newCtrl,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: isAr ? 'كلمة المرور الجديدة (6+ أحرف)' : 'New Password (6+ chars)',
+              ),
+            ),
+            if (error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                error!,
+                style: const TextStyle(color: AppColors.coral, fontSize: 12.5),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+            child: Text(isAr ? 'إلغاء' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    if (newCtrl.text.length < 6 || currentCtrl.text.isEmpty) {
+                      setD(() => error = isAr
+                          ? 'أدخل كلمة المرور الحالية والجديدة (6+ أحرف)'
+                          : 'Enter current & 6+ char new password');
+                      return;
+                    }
+                    setD(() {
+                      busy = true;
+                      error = null;
+                    });
+                    final res = await ref
+                        .read(chessMindApiClientProvider)
+                        .changePassword(
+                          currentPassword: currentCtrl.text,
+                          newPassword: newCtrl.text,
+                        );
+                    if (!ctx.mounted) return;
+                    setD(() => busy = false);
+                    if (!res.success) {
+                      setD(() => error = res.error?.message ?? 'Failed');
+                      return;
+                    }
+                    Navigator.of(ctx).pop();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isAr
+                                ? 'تم تحديث كلمة المرور بنجاح ✓'
+                                : 'Password updated successfully ✓',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+            child: Text(isAr ? 'حفظ' : 'Save'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

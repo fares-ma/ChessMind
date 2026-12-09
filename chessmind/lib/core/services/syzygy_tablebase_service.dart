@@ -42,7 +42,9 @@ class SyzygyTablebaseService {
       return cached;
     }
 
-    if (_isCloudServerEnabled() && _apiClient.isConfigured) {
+    if (_isCloudServerEnabled() &&
+        _apiClient.isConfigured &&
+        !_apiClient.isInOfflineCooldown) {
       final apiRes = await _apiClient.probeSyzygy(cleanFen);
       if (apiRes.success && apiRes.data != null) {
         _putCache(cleanFen, apiRes.data!);

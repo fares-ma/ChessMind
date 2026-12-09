@@ -10,8 +10,10 @@ import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../../data/binary_opening_book.dart';
 import '../../data/opening_stats_loader.dart';
 import '../../data/openings_data.dart';
+import 'dynamic_opening_course_service.dart';
 import 'lichess_explorer_service.dart';
 import 'openings_controller.dart';
 
@@ -328,6 +330,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                         context,
                         isAr,
                         candidates,
+                        oState,
                         ctrl,
                       ),
                       const SizedBox(height: 16),
@@ -341,9 +344,9 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         }
 
         final cappedW = math.min(constraints.maxWidth, 980.0);
-        final boardSize = (cappedW - 24).clamp(
+        final boardSize = cappedW.clamp(
           220.0,
-          constraints.maxWidth >= 600 ? 460.0 : 410.0,
+          constraints.maxWidth >= 600 ? 480.0 : 440.0,
         );
 
         return Align(
@@ -351,23 +354,29 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 980),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
+              padding: const EdgeInsets.fromLTRB(0, 8, 0, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _DetectedOpeningCard(
-                    opening: detected,
-                    isInRepertoire:
-                        detected != null && oState.isInRepertoire(detected.id),
-                    isAr: isAr,
-                    s: s,
-                    onToggleRepertoire: detected == null
-                        ? null
-                        : () => ctrl.toggleRepertoire(detected.id),
-                  ),
-                  const SizedBox(height: 8),
+                  if (detected != null) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: _DetectedOpeningCard(
+                        opening: detected,
+                        isInRepertoire: oState.isInRepertoire(detected.id),
+                        isAr: isAr,
+                        s: s,
+                        onToggleRepertoire: () =>
+                            ctrl.toggleRepertoire(detected.id),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   if (oState.explorerMovesSan.isNotEmpty) ...[
-                    _SanMoveStrip(movesSan: oState.explorerMovesSan),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: _SanMoveStrip(movesSan: oState.explorerMovesSan),
+                    ),
                     const SizedBox(height: 8),
                   ],
                   Center(
@@ -376,16 +385,38 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                       oState,
                       ctrl,
                       boardSize,
+                      edgeToEdge: constraints.maxWidth < 600,
                     ),
                   ),
+                  LotusExplanationBar(
+                    text: detected != null
+                        ? detected.idea(isAr)
+                        : (isAr
+                            ? 'حرّك القطع على الرقعة لاستكشاف ردود الافتتاحية'
+                            : 'Play moves on the board to explore opening replies'),
+                  ),
                   const SizedBox(height: 10),
-                  _buildExplorerControlsRow(context, isAr, s, oState, ctrl),
-                  const SizedBox(height: 12),
-                  buildHumanStats(),
-                  const SizedBox(height: 12),
-                  _buildCandidatesSection(context, isAr, candidates, ctrl),
-                  const SizedBox(height: 16),
-                  _buildCatalogSection(context, isAr, s, oState, ctrl),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildExplorerControlsRow(context, isAr, s, oState, ctrl),
+                        const SizedBox(height: 12),
+                        buildHumanStats(),
+                        const SizedBox(height: 12),
+                        _buildCandidatesSection(
+                          context,
+                          isAr,
+                          candidates,
+                          oState,
+                          ctrl,
+                        ),
+                        const SizedBox(height: 16),
+                        _buildCatalogSection(context, isAr, s, oState, ctrl),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -399,10 +430,12 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     AppSettings settings,
     OpeningsState oState,
     OpeningsController ctrl,
-    double boardSize,
-  ) {
+    double boardSize, {
+    bool edgeToEdge = false,
+  }) {
     return ChessBoardWrapper(
       size: boardSize,
+      edgeToEdge: edgeToEdge,
       orientation: oState.orientation,
       boardTheme: settings.boardTheme,
       pieceSet: settings.pieceSet,
@@ -477,6 +510,18 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
           tooltip: s.customLine,
           icon: const Icon(Icons.bookmark_add_outlined),
         ),
+        const SizedBox(width: 6),
+        IconButton.filledTonal(
+          onPressed: () => _showDynamicCourseSheet(
+            context,
+            isAr,
+            s,
+            oState,
+            ctrl,
+          ),
+          tooltip: isAr ? 'توليد كورس عملي' : 'Generate Course',
+          icon: const Icon(Icons.auto_awesome_rounded),
+        ),
       ],
     );
   }
@@ -485,17 +530,35 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     BuildContext context,
     bool isAr,
     List<({String uci, String san, int count, OpeningLine? sample})> candidates,
+    OpeningsState oState,
     OpeningsController ctrl,
   ) {
+    final currentFen = oState.explorerPos.fen;
+    final preferredUci =
+        oState.preferredMoves[BinaryOpeningBook.normalizeFen4(currentFen)];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          isAr ? 'نقلات الكتاب المقترحة' : 'Book Candidate Moves',
-          style: const TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 13.5,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                isAr ? 'نقلات الكتاب المقترحة' : 'Book Candidate Moves',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.5,
+                ),
+              ),
+            ),
+            if (candidates.isNotEmpty)
+              Text(
+                isAr ? 'اضغط مطولاً لتفضيل نقلة ★' : 'Hold to set preferred ★',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: Theme.of(context).hintColor,
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: 6),
         if (candidates.isEmpty)
@@ -522,8 +585,32 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
             runSpacing: 8,
             children: candidates.take(12).map((cand) {
               final topLine = cand.sample;
+              final isPreferred =
+                  preferredUci != null &&
+                  preferredUci == cand.uci.toLowerCase();
               return InkWell(
                 onTap: () => ctrl.playExplorerMove(cand.uci),
+                onLongPress: () {
+                  if (isPreferred) {
+                    ctrl.clearPreferredMove(currentFen);
+                  } else {
+                    ctrl.setPreferredMove(currentFen, cand.uci);
+                  }
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 2),
+                      content: Text(
+                        isPreferred
+                            ? (isAr
+                                  ? 'تمت إزالة النقلة المفضلة ${cand.san}'
+                                  : 'Cleared preferred move ${cand.san}')
+                            : (isAr
+                                  ? 'تم تعيين ${cand.san} كنقلتك المفضلة ★'
+                                  : 'Set ${cand.san} as your preferred move ★'),
+                      ),
+                    ),
+                  );
+                },
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -534,12 +621,23 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                     color: Theme.of(context).colorScheme.surface,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: AppColors.emerald.withValues(alpha: 0.45),
+                      color: isPreferred
+                          ? AppColors.amber
+                          : AppColors.emerald.withValues(alpha: 0.45),
+                      width: isPreferred ? 1.5 : 1.0,
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (isPreferred) ...[
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 15,
+                          color: AppColors.amber,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                       Text(
                         cand.san,
                         style: const TextStyle(
@@ -1014,6 +1112,36 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
             ),
             const SizedBox(height: 10),
 
+            // 4-State Confidence Breakdown Strip (New | Mistake | Unsure | Mastered)
+            Builder(
+              builder: (context) {
+                final counts = <OpeningConfidenceState, int>{
+                  for (final st in OpeningConfidenceState.values) st: 0,
+                };
+                for (final line in allRep) {
+                  final st = classifyOpeningConfidence(oState.sm2Cards[line.id]);
+                  counts[st] = (counts[st] ?? 0) + 1;
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < OpeningConfidenceState.values.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 6),
+                        Expanded(
+                          child: _StatPill(
+                            label: OpeningConfidenceState.values[i].label(isAr),
+                            value: '${counts[OpeningConfidenceState.values[i]] ?? 0}',
+                            color: OpeningConfidenceState.values[i].color,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+
             if (filtered.isEmpty)
               Container(
                 padding: const EdgeInsets.all(20),
@@ -1055,6 +1183,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                   final card = oState.sm2Cards[line.id];
                   final mastery = card?.masteryPct ?? 0.0;
                   final isDue = card == null || card.isDue(DateTime.now());
+                  final confidence = classifyOpeningConfidence(card);
 
                   return SizedBox(
                     width: cardWidth,
@@ -1127,6 +1256,30 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         color: Theme.of(context).hintColor,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Align(
+                                      alignment: AlignmentDirectional.centerStart,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: confidence.color
+                                              .withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          confidence.label(isAr),
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: confidence.color,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                     if (line.idea(isAr).trim().isNotEmpty) ...[
@@ -1339,26 +1492,29 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         }
 
         final cappedW = math.min(constraints.maxWidth, 680.0);
-        final boardSize = (cappedW - 24).clamp(220.0, 440.0);
+        final boardSize = cappedW.clamp(220.0, 480.0);
 
         return Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 980),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
+              padding: const EdgeInsets.fromLTRB(0, 8, 0, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildFlashHeaderCard(
-                    context: context,
-                    oState: oState,
-                    card: card,
-                    mastery: mastery,
-                    isCompleted: isCompleted,
-                    isWrong: isWrong,
-                    isAr: isAr,
-                    s: s,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _buildFlashHeaderCard(
+                      context: context,
+                      oState: oState,
+                      card: card,
+                      mastery: mastery,
+                      isCompleted: isCompleted,
+                      isWrong: isWrong,
+                      isAr: isAr,
+                      s: s,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Center(
@@ -1369,19 +1525,46 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                       canUserMove: canUserMove,
                       ctrl: ctrl,
                       boardSize: boardSize,
+                      edgeToEdge: constraints.maxWidth < 600,
                     ),
                   ),
+                  if (isCompleted)
+                    LotusFeedbackBanner(
+                      isSuccess: true,
+                      text: isAr ? 'أحسنت!' : 'Well done',
+                    )
+                  else if (isWrong)
+                    LotusFeedbackBanner(
+                      isSuccess: false,
+                      text: isAr
+                          ? 'نقلة غير صحيحة — حاول مجدداً'
+                          : 'Not quite — try again',
+                    )
+                  else
+                    LotusExplanationBar(
+                      text: isAr
+                          ? 'العب النقلة الصحيحة التي تعلمتها'
+                          : 'Play the move you learned',
+                    ),
                   const SizedBox(height: 12),
-                  _buildFlashControlsRow(
-                    isCompleted: isCompleted,
-                    isAr: isAr,
-                    s: s,
-                    ctrl: ctrl,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildFlashControlsRow(
+                          isCompleted: isCompleted,
+                          isAr: isAr,
+                          s: s,
+                          ctrl: ctrl,
+                        ),
+                        if (isCompleted) ...[
+                          const SizedBox(height: 12),
+                          _IdeaTrapCard(opening: card, isAr: isAr, s: s),
+                        ],
+                      ],
+                    ),
                   ),
-                  if (isCompleted) ...[
-                    const SizedBox(height: 12),
-                    _IdeaTrapCard(opening: card, isAr: isAr, s: s),
-                  ],
                 ],
               ),
             ),
@@ -1398,9 +1581,11 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     required bool canUserMove,
     required OpeningsController ctrl,
     required double boardSize,
+    bool edgeToEdge = false,
   }) {
     return ChessBoardWrapper(
       size: boardSize,
+      edgeToEdge: edgeToEdge,
       orientation: card.side,
       boardTheme: settings.boardTheme,
       pieceSet: settings.pieceSet,
@@ -1820,6 +2005,203 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
       );
     }
     nameCtrl.dispose();
+  }
+
+  Future<void> _showDynamicCourseSheet(
+    BuildContext context,
+    bool isAr,
+    AppStrings s,
+    OpeningsState oState,
+    OpeningsController ctrl,
+  ) async {
+    var chosenSide = oState.orientation;
+    var chosenBand = _ratingBand;
+    var chosenCount = 30;
+    var generating = false;
+    final detected = oState.detectedOpening;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.auto_awesome_rounded,
+                    color: Theme.of(ctx).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isAr
+                          ? 'توليد كورس افتتاحيات عملي'
+                          : 'Generate Dynamic Opening Course',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                detected != null
+                    ? detected.name(isAr)
+                    : (oState.explorerMovesSan.isNotEmpty
+                          ? _formatSanLine(oState.explorerMovesSan)
+                          : (isAr
+                                ? 'من الوضعية الافتتاحية (1M+ موقف أوفلاين)'
+                                : 'From starting position (1M+ offline book)')),
+                style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).hintColor),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                isAr ? 'الجانب' : 'Play as',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Text(s.white),
+                      selected: chosenSide == Side.white,
+                      onSelected: (_) =>
+                          setLocal(() => chosenSide = Side.white),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Text(s.black),
+                      selected: chosenSide == Side.black,
+                      onSelected: (_) =>
+                          setLocal(() => chosenSide = Side.black),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                isAr ? 'مستوى الخصوم' : 'Opponent Rating Band',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: Text(isAr ? 'الكل' : 'All'),
+                    selected: chosenBand == OpeningRatingBand.all,
+                    onSelected: (_) =>
+                        setLocal(() => chosenBand = OpeningRatingBand.all),
+                  ),
+                  ChoiceChip(
+                    label: const Text('U1400'),
+                    selected: chosenBand == OpeningRatingBand.under1400,
+                    onSelected: (_) => setLocal(
+                      () => chosenBand = OpeningRatingBand.under1400,
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('1400–1900'),
+                    selected: chosenBand == OpeningRatingBand.elo1400to1900,
+                    onSelected: (_) => setLocal(
+                      () => chosenBand = OpeningRatingBand.elo1400to1900,
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('1900+'),
+                    selected: chosenBand == OpeningRatingBand.plus1900,
+                    onSelected: (_) =>
+                        setLocal(() => chosenBand = OpeningRatingBand.plus1900),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                isAr ? 'عدد التفريعات العملية' : 'Practical Branch Count',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final n in const [20, 30, 50])
+                    ChoiceChip(
+                      label: Text('$n'),
+                      selected: chosenCount == n,
+                      onSelected: (_) => setLocal(() => chosenCount = n),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: generating
+                    ? null
+                    : () async {
+                        setLocal(() => generating = true);
+                        final count = await ctrl.generateDynamicCourse(
+                          titleEn: detected?.nameEn ??
+                              (chosenSide == Side.white
+                                  ? 'White Practical Prep'
+                                  : 'Black Practical Prep'),
+                          titleAr: detected?.nameAr ??
+                              (chosenSide == Side.white
+                                  ? 'كورس الأبيض العملي'
+                                  : 'كورس الأسود العملي'),
+                          eco: detected?.eco ?? 'DYN',
+                          side: chosenSide,
+                          seedMovesUci: oState.explorerMovesUci,
+                          band: chosenBand,
+                          targetLines: chosenCount,
+                        );
+                        if (ctx.mounted) {
+                          Navigator.of(ctx).pop();
+                        }
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              count > 0
+                                  ? (isAr
+                                        ? 'تم توليد وإضافة $count تفريعة لترسانتك!'
+                                        : 'Generated & added $count practical lines!')
+                                  : (isAr
+                                        ? 'التفريعات موجودة بالفعل في ترسانتك.'
+                                        : 'Those practical lines are already in your repertoire.'),
+                            ),
+                          ),
+                        );
+                        if (count > 0) {
+                          ctrl.setActiveSubTab(1);
+                        }
+                      },
+                icon: generating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.bolt_rounded),
+                label: Text(
+                  generating
+                      ? (isAr ? 'جارٍ التوليد...' : 'Generating...')
+                      : (isAr ? 'توليد وإضافة للترسانة' : 'Generate into Repertoire'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

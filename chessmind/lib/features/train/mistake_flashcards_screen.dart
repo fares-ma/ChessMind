@@ -9,6 +9,7 @@ import '../../core/audio/chess_sound_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
+import '../../core/widgets/lotus_components.dart';
 import 'mistake_flashcards_service.dart';
 
 /// 3-Box Mistake Flashcards trainer (`Mistake` / `Unsure` / `Done`).
@@ -124,25 +125,21 @@ class _MistakeFlashcardsScreenState
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: SegmentedButton<MistakeBucket>(
-                    segments: [
-                      ButtonSegment(
-                        value: MistakeBucket.mistake,
-                        label: Text('${MistakeBucket.mistake.label(isAr)} ($count0)'),
-                      ),
-                      ButtonSegment(
-                        value: MistakeBucket.unsure,
-                        label: Text('${MistakeBucket.unsure.label(isAr)} ($count1)'),
-                      ),
-                      ButtonSegment(
-                        value: MistakeBucket.mastered,
-                        label: Text('${MistakeBucket.mastered.label(isAr)} ($count2)'),
-                      ),
+                  child: LotusSegmentedTabs(
+                    labels: [
+                      '${MistakeBucket.mistake.label(isAr)} ($count0)',
+                      '${MistakeBucket.unsure.label(isAr)} ($count1)',
+                      '${MistakeBucket.mastered.label(isAr)} ($count2)',
                     ],
-                    selected: {_bucket},
-                    onSelectionChanged: (sel) {
+                    selectedIndex: _bucket.index,
+                    activeColors: const [
+                      AppColors.coral,
+                      AppColors.amber,
+                      AppColors.emerald,
+                    ],
+                    onChanged: (idx) {
                       setState(() {
-                        _bucket = sel.first;
+                        _bucket = MistakeBucket.values[idx];
                         _index = 0;
                         _loadedCardKey = null;
                         _pinnedSolvedCard = null;
@@ -187,9 +184,12 @@ class _MistakeFlashcardsScreenState
                                   0,
                                   bucketCards.length - 1,
                                 )];
-                            final boardSize = math
-                                .min(c.maxWidth - 24, c.maxHeight * 0.5)
-                                .clamp(200.0, 420.0);
+                            final isPhonePortrait = c.maxWidth < 600;
+                            final boardSize = isPhonePortrait
+                                ? c.maxWidth
+                                : math
+                                    .min(c.maxWidth - 24, c.maxHeight * 0.5)
+                                    .clamp(200.0, 420.0);
                             final shapes = <Shape>{};
                             if ((_showHint || _revealed) && !_completed) {
                               final best = Move.parse(card.bestMoveUci);
@@ -226,13 +226,17 @@ class _MistakeFlashcardsScreenState
                             );
 
                             return SingleChildScrollView(
-                              padding: const EdgeInsets.all(16),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: isPhonePortrait ? 0 : 16,
+                                vertical: 8,
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   Center(
                                     child: ChessBoardWrapper(
                                       size: boardSize,
+                                      edgeToEdge: isPhonePortrait,
                                       gameData: gd,
                                       orientation: _pos.turn,
                                       boardTheme: settings.boardTheme,

@@ -9,6 +9,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
+import '../../core/widgets/lotus_components.dart';
 import '../../data/courses_data.dart';
 import '../../data/lotus_courses_loader.dart';
 import 'courses_controller.dart';
@@ -965,7 +966,7 @@ class _ChapterPathBlock extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 4),
-                              const Icon(Icons.chevron_right_rounded, size: 18),
+                              const LotusChevron(size: 18),
                             ],
                           ),
                         ),

@@ -6,6 +6,7 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../config/app_edition.dart';
 import '../native/chessmind_rust_bridge.dart';
 import '../network/chessmind_api_client.dart';
 import '../platform/platform_compat.dart';
@@ -187,12 +188,12 @@ const kBotLevels = <BotLevel>[
   ),
   BotLevel(
     id: 'bot_2200',
-    nameAr: 'المهيب GM',
+    nameAr: 'الأستاذ الكبير (GM)',
     nameEn: 'Grandmaster',
     descAr: 'حسابات عميقة ودفاع صلب جداً',
     descEn: 'Deep calculation and formidable defensive resilience',
     elo: 2200,
-    stockfishSkill: 17,
+    stockfishSkill: 20,
     depth: 13,
     moveTimeMs: 850,
     limitStrength: true,
@@ -222,6 +223,7 @@ abstract class ChessEngineService {
     String fen, {
     int depth = 10,
     int? moveTimeMs,
+    bool isChess960 = false,
   });
 
   Future<List<EnginePvLine>> evaluateMultiPv(
@@ -229,9 +231,14 @@ abstract class ChessEngineService {
     int multiPv = 3,
     int depth = 10,
     int? moveTimeMs,
+    bool isChess960 = false,
   });
 
-  Future<String?> chooseBotMove(String fen, BotLevel bot);
+  Future<String?> chooseBotMove(
+    String fen,
+    BotLevel bot, {
+    bool isChess960 = false,
+  });
 
   Future<void> dispose();
 }
@@ -336,8 +343,9 @@ class LocalDartEngineService implements ChessEngineService {
     String fen, {
     int depth = 3,
     int? moveTimeMs,
+    bool isChess960 = false,
   }) async {
-    final key = '$fen|d$depth|t${moveTimeMs ?? 0}';
+    final key = '$fen|d$depth|t${moveTimeMs ?? 0}|960=$isChess960';
     final cached = _evalCache.remove(key);
     if (cached != null) {
       _evalCache[key] = cached;
@@ -359,9 +367,10 @@ class LocalDartEngineService implements ChessEngineService {
     int multiPv = 3,
     int depth = 3,
     int? moveTimeMs,
+    bool isChess960 = false,
   }) async {
     final clampedMultiPv = multiPv.clamp(1, 5);
-    final key = '$fen|mpv$clampedMultiPv|d$depth|t${moveTimeMs ?? 0}';
+    final key = '$fen|mpv$clampedMultiPv|d$depth|t${moveTimeMs ?? 0}|960=$isChess960';
     final cached = _multiPvCache.remove(key);
     if (cached != null) {
       _multiPvCache[key] = cached;
@@ -378,19 +387,24 @@ class LocalDartEngineService implements ChessEngineService {
   }
 
   @override
-  Future<String?> chooseBotMove(String fen, BotLevel bot) async {
+  Future<String?> chooseBotMove(
+    String fen,
+    BotLevel bot, {
+    bool isChess960 = false,
+  }) async {
     final searchDepth = (bot.elo >= 1600) ? 3 : (bot.elo >= 1000 ? 2 : 1);
     if (bot.elo < 2000) {
       final lines = await evaluateMultiPv(
         fen,
         multiPv: 4,
         depth: searchDepth,
+        isChess960: isChess960,
       );
       if (lines.isEmpty) return null;
       final Position pos = Chess.fromSetup(Setup.parseFen(fen));
       return _selectHumanBoltzmannMove(lines, pos.turn, bot);
     }
-    final eval = await evaluate(fen, depth: searchDepth);
+    final eval = await evaluate(fen, depth: searchDepth, isChess960: isChess960);
     return eval.bestMoveUci;
   }
 
@@ -674,6 +688,7 @@ class StockfishEngineService implements ChessEngineService {
   bool? _lastLimitStrength;
   int? _lastElo;
   int? _lastMultiPv;
+  bool? _lastChess960;
 
   @visibleForTesting
   int get cacheSize => _evalCache.length;
@@ -711,6 +726,7 @@ class StockfishEngineService implements ChessEngineService {
     _lastLimitStrength = null;
     _lastElo = null;
     _lastMultiPv = null;
+    _lastChess960 = null;
     final sf = _stockfish;
     _stockfish = null;
     if (sf != null) {
@@ -732,13 +748,15 @@ class StockfishEngineService implements ChessEngineService {
       final sfThreads = processorCount >= 6 ? 2 : 1;
       final sfHashMb = processorCount >= 6 ? 32 : 24;
 
-      // 1) Primary: Stockfish 19 Full Big NNUE (`nn-1a298aa575a0.nnue`, ~3600+ Elo)
+      // 1) Primary (Full Edition only): Stockfish 19 Full Big NNUE (`nn-1a298aa575a0.nnue`, ~3600+ Elo)
       //    matching/exceeding Lotus Chess's embedded neural engine.
       Stockfish? sf;
       var bigLoaded = false;
-      final nnuePath = await NnueAssetLoader.ensureBigNnuePath(
-        fileName: Stockfish.latestNNUE,
-      );
+      final nnuePath = AppEditionConfig.bundleBigNnue
+          ? await NnueAssetLoader.ensureBigNnuePath(
+              fileName: Stockfish.latestNNUE,
+            )
+          : null;
       if (nnuePath != null) {
         try {
           final bigSf = await Stockfish.create(
@@ -814,6 +832,13 @@ class StockfishEngineService implements ChessEngineService {
     if (_lastMultiPv != multiPv) {
       sf.stdin = 'setoption name MultiPV value $multiPv';
       _lastMultiPv = multiPv;
+    }
+  }
+
+  void _configureChess960(Stockfish sf, bool isChess960) {
+    if (_lastChess960 != isChess960) {
+      sf.stdin = 'setoption name UCI_Chess960 value $isChess960';
+      _lastChess960 = isChess960;
     }
   }
 
@@ -902,8 +927,9 @@ class StockfishEngineService implements ChessEngineService {
     String fen, {
     int depth = 13,
     int? moveTimeMs,
+    bool isChess960 = false,
   }) async {
-    final key = '$fen|d$depth|t${moveTimeMs ?? 0}';
+    final key = '$fen|d$depth|t${moveTimeMs ?? 0}|960=$isChess960';
     final cached = _evalCache.remove(key);
     if (cached != null) {
       _evalCache[key] = cached;
@@ -916,6 +942,7 @@ class StockfishEngineService implements ChessEngineService {
         fen,
         depth: depth,
         moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
       );
       _putLru(_evalCache, key, res, maxEntries: _maxCacheEntries);
       return res;
@@ -928,12 +955,18 @@ class StockfishEngineService implements ChessEngineService {
       }
       final sf = _stockfish;
       if (_useFallback || sf == null || sf.state.value != StockfishState.ready) {
-        return _fallback.evaluate(fen, depth: depth, moveTimeMs: moveTimeMs);
+        return _fallback.evaluate(
+          fen,
+          depth: depth,
+          moveTimeMs: moveTimeMs,
+          isChess960: isChess960,
+        );
       }
       try {
         final Position pos = Chess.fromSetup(Setup.parseFen(fen));
         _configureFullStrength(sf);
         _configureMultiPv(sf, 1);
+        _configureChess960(sf, isChess960);
         sf.stdin = 'position fen $fen';
         final goCmd =
             moveTimeMs != null ? 'go movetime $moveTimeMs' : 'go depth $depth';
@@ -945,7 +978,12 @@ class StockfishEngineService implements ChessEngineService {
         );
       } catch (_) {
         await _markNativeFailedAndDispose();
-        return _fallback.evaluate(fen, depth: depth, moveTimeMs: moveTimeMs);
+        return _fallback.evaluate(
+          fen,
+          depth: depth,
+          moveTimeMs: moveTimeMs,
+          isChess960: isChess960,
+        );
       }
     });
     _putLru(_evalCache, key, res, maxEntries: _maxCacheEntries);
@@ -958,9 +996,10 @@ class StockfishEngineService implements ChessEngineService {
     int multiPv = 3,
     int depth = 12,
     int? moveTimeMs,
+    bool isChess960 = false,
   }) async {
     final clampedMultiPv = multiPv.clamp(1, 5);
-    final key = '$fen|mpv$clampedMultiPv|d$depth|t${moveTimeMs ?? 0}';
+    final key = '$fen|mpv$clampedMultiPv|d$depth|t${moveTimeMs ?? 0}|960=$isChess960';
     final cached = _multiPvCache.remove(key);
     if (cached != null) {
       _multiPvCache[key] = cached;
@@ -974,6 +1013,7 @@ class StockfishEngineService implements ChessEngineService {
         multiPv: clampedMultiPv,
         depth: depth,
         moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
       );
       _putLru(_multiPvCache, key, res, maxEntries: _maxCacheEntries);
       return res;
@@ -991,12 +1031,14 @@ class StockfishEngineService implements ChessEngineService {
           multiPv: clampedMultiPv,
           depth: depth,
           moveTimeMs: moveTimeMs,
+          isChess960: isChess960,
         );
       }
       try {
         final Position pos = Chess.fromSetup(Setup.parseFen(fen));
         _configureFullStrength(sf);
         _configureMultiPv(sf, clampedMultiPv);
+        _configureChess960(sf, isChess960);
         sf.stdin = 'position fen $fen';
         final goCmd = moveTimeMs != null
             ? 'go depth $depth movetime $moveTimeMs'
@@ -1015,6 +1057,7 @@ class StockfishEngineService implements ChessEngineService {
           multiPv: clampedMultiPv,
           depth: depth,
           moveTimeMs: moveTimeMs,
+          isChess960: isChess960,
         );
       }
     });
@@ -1023,20 +1066,25 @@ class StockfishEngineService implements ChessEngineService {
   }
 
   @override
-  Future<String?> chooseBotMove(String fen, BotLevel bot) async {
+  Future<String?> chooseBotMove(
+    String fen,
+    BotLevel bot, {
+    bool isChess960 = false,
+  }) async {
     await initialize();
     if (_useFallback || _stockfish == null) {
-      return _fallback.chooseBotMove(fen, bot);
+      return _fallback.chooseBotMove(fen, bot, isChess960: isChess960);
     }
-    if (bot.elo < 2000) {
+    if (bot.elo < 1320) {
       final lines = await evaluateMultiPv(
         fen,
-        multiPv: 4,
-        depth: bot.depth.clamp(4, 10),
+        multiPv: 6,
+        depth: bot.depth.clamp(2, 6),
         moveTimeMs: bot.moveTimeMs,
+        isChess960: isChess960,
       );
       if (lines.isEmpty) {
-        return _fallback.chooseBotMove(fen, bot);
+        return _fallback.chooseBotMove(fen, bot, isChess960: isChess960);
       }
       final Position pos = Chess.fromSetup(Setup.parseFen(fen));
       return _selectHumanBoltzmannMove(lines, pos.turn, bot);
@@ -1044,27 +1092,29 @@ class StockfishEngineService implements ChessEngineService {
     return _enqueue(() async {
       final sf = _stockfish;
       if (_useFallback || sf == null || sf.state.value != StockfishState.ready) {
-        return _fallback.chooseBotMove(fen, bot);
+        return _fallback.chooseBotMove(fen, bot, isChess960: isChess960);
       }
       try {
         final Position pos = Chess.fromSetup(Setup.parseFen(fen));
-        if (_lastSkillLevel != bot.stockfishSkill) {
-          sf.stdin = 'setoption name Skill Level value ${bot.stockfishSkill}';
-          _lastSkillLevel = bot.stockfishSkill;
+        final useLimit = bot.limitStrength && bot.elo < 2850;
+        final targetSkill = useLimit ? 20 : bot.stockfishSkill;
+        if (_lastSkillLevel != targetSkill) {
+          sf.stdin = 'setoption name Skill Level value $targetSkill';
+          _lastSkillLevel = targetSkill;
         }
-        if (_lastLimitStrength != bot.limitStrength) {
-          sf.stdin =
-              'setoption name UCI_LimitStrength value ${bot.limitStrength}';
-          _lastLimitStrength = bot.limitStrength;
+        if (_lastLimitStrength != useLimit) {
+          sf.stdin = 'setoption name UCI_LimitStrength value $useLimit';
+          _lastLimitStrength = useLimit;
         }
-        if (bot.limitStrength) {
-          final targetElo = bot.elo.clamp(1320, 3190);
+        if (useLimit) {
+          final targetElo = bot.elo.clamp(1320, 2850);
           if (_lastElo != targetElo) {
             sf.stdin = 'setoption name UCI_Elo value $targetElo';
             _lastElo = targetElo;
           }
         }
         _configureMultiPv(sf, 1);
+        _configureChess960(sf, isChess960);
         sf.stdin = 'position fen $fen';
         final goCmd = 'go depth ${bot.depth} movetime ${bot.moveTimeMs}';
         final res = await _runGo(
@@ -1076,7 +1126,7 @@ class StockfishEngineService implements ChessEngineService {
         return res.bestMoveUci;
       } catch (_) {
         await _markNativeFailedAndDispose();
-        return _fallback.chooseBotMove(fen, bot);
+        return _fallback.chooseBotMove(fen, bot, isChess960: isChess960);
       }
     });
   }
@@ -1412,6 +1462,7 @@ class StockfishEngineService implements ChessEngineService {
     _lastLimitStrength = null;
     _lastElo = null;
     _lastMultiPv = null;
+    _lastChess960 = null;
     await _stockfish?.dispose();
     _stockfish = null;
     await _fallback.dispose();
@@ -1460,20 +1511,23 @@ class HybridChessEngineService implements ChessEngineService {
     String fen, {
     int depth = 13,
     int? moveTimeMs,
+    bool isChess960 = false,
   }) async {
     // 1) Native Rust O(1) persistent position cache (<0.02ms, zero Dart GC!)
-    final rustHit = ChessMindRustBridge.instance.getCachedEval(fen);
-    if (rustHit != null && rustHit.depth >= depth.clamp(1, 12)) {
-      return EngineEvaluation(
-        centipawns: rustHit.evalCp,
-        mateIn: rustHit.mateIn,
-        bestMoveUci: rustHit.bestMove.isEmpty ? null : rustHit.bestMove,
-        pv: rustHit.pv,
-        depth: rustHit.depth,
-      );
+    if (!isChess960) {
+      final rustHit = ChessMindRustBridge.instance.getCachedEval(fen);
+      if (rustHit != null && rustHit.depth >= depth.clamp(1, 12)) {
+        return EngineEvaluation(
+          centipawns: rustHit.evalCp,
+          mateIn: rustHit.mateIn,
+          bestMoveUci: rustHit.bestMove.isEmpty ? null : rustHit.bestMove,
+          pv: rustHit.pv,
+          depth: rustHit.depth,
+        );
+      }
     }
     // 2) Optional remote server only when explicitly enabled by user
-    if (_canUseRemote) {
+    if (_canUseRemote && !isChess960) {
       final res = await _apiClient.analyzePosition(
         fen,
         depth: depth.clamp(1, 18),
@@ -1504,8 +1558,9 @@ class HybridChessEngineService implements ChessEngineService {
       fen,
       depth: depth.clamp(1, 16),
       moveTimeMs: moveTimeMs?.clamp(50, 3500),
+      isChess960: isChess960,
     );
-    if (localRes.bestMoveUci != null) {
+    if (!isChess960 && localRes.bestMoveUci != null) {
       ChessMindRustBridge.instance.putCachedEval(
         fen,
         evalCp: localRes.centipawns,
@@ -1524,8 +1579,9 @@ class HybridChessEngineService implements ChessEngineService {
     int multiPv = 3,
     int depth = 12,
     int? moveTimeMs,
+    bool isChess960 = false,
   }) async {
-    if (_canUseRemote) {
+    if (_canUseRemote && !isChess960) {
       final res = await _apiClient.analyzePosition(
         fen,
         depth: depth.clamp(1, 18),
@@ -1551,12 +1607,17 @@ class HybridChessEngineService implements ChessEngineService {
       multiPv: multiPv,
       depth: depth,
       moveTimeMs: moveTimeMs,
+      isChess960: isChess960,
     );
   }
 
   @override
-  Future<String?> chooseBotMove(String fen, BotLevel bot) async {
-    if (_canUseRemote) {
+  Future<String?> chooseBotMove(
+    String fen,
+    BotLevel bot, {
+    bool isChess960 = false,
+  }) async {
+    if (_canUseRemote && !isChess960) {
       final res = await _apiClient.chooseBotMove(
         fen,
         elo: bot.elo,
@@ -1566,7 +1627,7 @@ class HybridChessEngineService implements ChessEngineService {
         return res.data!.moveUci;
       }
     }
-    return _local.chooseBotMove(fen, bot);
+    return _local.chooseBotMove(fen, bot, isChess960: isChess960);
   }
 
   @override

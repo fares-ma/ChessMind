@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/config/app_edition.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
@@ -10,6 +11,7 @@ import '../../core/services/daily_reminder_service.dart';
 import '../../core/services/external_ai_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../account/connect_accounts_sheet.dart';
 
@@ -204,7 +206,33 @@ class SettingsScreen extends ConsumerWidget {
                         ),
                         label: Text(accent.label(isAr)),
                         selected: settings.accentTheme == accent,
-                        onSelected: (_) => ctrl.setAccentTheme(accent),
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          ctrl.setAccentTheme(accent);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 18),
+                  LotusSectionHeader(
+                    title: isAr ? 'أيقونة التطبيق (7 ألوان)' : 'App icon (7 colors)',
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: AppIconOption.values.map((iconOpt) {
+                      final selected = settings.appIcon == iconOpt;
+                      return ChoiceChip(
+                        avatar: ChessMindBrandLogo(
+                          size: 22,
+                          iconOption: iconOpt,
+                        ),
+                        label: Text(iconOpt.label(isAr)),
+                        selected: selected,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          ctrl.setAppIcon(iconOpt);
+                        },
                       );
                     }).toList(),
                   ),
@@ -288,9 +316,9 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   LotusListRow(
                     icon: Icons.palette_outlined,
-                    title: isAr ? 'نمط الرقعة' : 'Board style',
+                    title: isAr ? 'نمط الرقعة والأيقونة' : 'Board style & App icon',
                     subtitle:
-                        '${settings.boardTheme.label(isAr)} • ${settings.pieceSet.label(isAr)}',
+                        '${settings.boardTheme.label(isAr)} • ${settings.accentTheme.label(isAr)} • ${settings.appIcon.label(isAr)}',
                     onTap: () => _openBoardStyleSheet(context, ref),
                   ),
                 ],
@@ -654,6 +682,15 @@ class SettingsScreen extends ConsumerWidget {
                         : 'Restore progress from a saved backup',
                     onTap: () => _importBackup(context, ref, s),
                   ),
+                  LotusListRow(
+                    icon: Icons.health_and_safety_outlined,
+                    title: isAr ? 'صحة التطبيق والتحديثات' : 'App Health & Updates',
+                    subtitle: isAr
+                        ? '${AppEditionConfig.label(true)} • فحص المحرك والتحديثات'
+                        : '${AppEditionConfig.label(false)} • Engine & update check',
+                    trailingText: 'v${AppEditionConfig.appVersionName}',
+                    onTap: () => context.push('/diagnostics'),
+                  ),
                 ],
               ),
 
@@ -731,13 +768,13 @@ class SettingsScreen extends ConsumerWidget {
                                 ? settings.accountEmail
                                 : (isAr ? 'حساب المزامنة السحابية' : 'Cloud Sync Account'),
                           ),
-                          trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                          trailing: const LotusChevron(size: 18),
                           onTap: () => context.push('/account-auth'),
                         ),
                         ListTile(
                           leading: const Icon(Icons.health_and_safety_outlined, size: 20),
                           title: Text(isAr ? 'فحص اتصال السيرفر' : 'Check Server Health'),
-                          trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                          trailing: const LotusChevron(size: 18),
                           onTap: () async {
                             final res = await ref
                                 .read(chessMindApiClientProvider)

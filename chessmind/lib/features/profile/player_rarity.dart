@@ -215,4 +215,39 @@ class PlayerRarityCalculator {
     );
     return (score: decayed + 1, lastDate: todayDateKey);
   }
+
+  /// Whether yesterday can be recovered using the forgiving streak freeze/recovery
+  /// (at most once per calendar day, only when yesterday had 0 activity and
+  /// the user has an existing streak worth preserving/recovering).
+  static bool canRecoverYesterday({
+    required int streakScore,
+    required String? lastTrainedDateKey,
+    required String todayDateKey,
+    required Map<String, int> dailyActivity,
+    required String? lastRecoveryDateKey,
+  }) {
+    if (streakScore <= 0) return false;
+    if (lastRecoveryDateKey == todayDateKey) return false;
+    final today = DateTime.tryParse(todayDateKey.trim());
+    if (today == null) return false;
+    final todayUtc = DateTime.utc(today.year, today.month, today.day);
+    final yesterdayUtc = todayUtc.subtract(const Duration(days: 1));
+    final y = yesterdayUtc.year.toString().padLeft(4, '0');
+    final m = yesterdayUtc.month.toString().padLeft(2, '0');
+    final d = yesterdayUtc.day.toString().padLeft(2, '0');
+    final yesterdayKey = '$y-$m-$d';
+    if ((dailyActivity[yesterdayKey] ?? 0) > 0) return false;
+    if (lastTrainedDateKey == null || lastTrainedDateKey.trim().isEmpty) {
+      return false;
+    }
+    if (lastTrainedDateKey == todayDateKey || lastTrainedDateKey == yesterdayKey) {
+      return false;
+    }
+    final remaining = computeForgivingStreak(
+      currentScore: streakScore,
+      lastTrainedDateKey: lastTrainedDateKey,
+      todayDateKey: todayDateKey,
+    );
+    return remaining > 0;
+  }
 }

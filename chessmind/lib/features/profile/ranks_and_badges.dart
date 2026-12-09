@@ -11,6 +11,7 @@ class ChessRank {
     required this.titleEn,
     required this.icon,
     required this.color,
+    this.stars = 1,
   });
 
   final String id;
@@ -19,76 +20,241 @@ class ChessRank {
   final String titleEn;
   final IconData icon;
   final Color color;
+  final int stars;
 
   String title(bool isArabic) => isArabic ? titleAr : titleEn;
 }
 
 const kChessRanks = <ChessRank>[
   ChessRank(
-    id: 'pawn',
+    id: 'starter',
     minXp: 0,
-    titleAr: 'جندي',
-    titleEn: 'Pawn',
+    titleAr: 'البادئ',
+    titleEn: 'Starter',
     icon: Icons.shield_outlined,
     color: Color(0xFF94A3B8),
+    stars: 1,
   ),
   ChessRank(
-    id: 'knight',
-    minXp: 150,
-    titleAr: 'فارس',
-    titleEn: 'Knight',
-    icon: Icons.bolt_rounded,
-    color: AppColors.emerald,
+    id: 'beginner',
+    minXp: 100,
+    titleAr: 'مبتدئ',
+    titleEn: 'Beginner',
+    icon: Icons.shield_rounded,
+    color: Color(0xFF3B82F6),
+    stars: 1,
   ),
   ChessRank(
-    id: 'bishop',
-    minXp: 400,
-    titleAr: 'فيل',
-    titleEn: 'Bishop',
-    icon: Icons.auto_awesome_rounded,
-    color: AppColors.teal,
+    id: 'novice',
+    minXp: 250,
+    titleAr: 'هاوي',
+    titleEn: 'Novice',
+    icon: Icons.shield_rounded,
+    color: Color(0xFF10B981),
+    stars: 2,
   ),
   ChessRank(
-    id: 'rook',
-    minXp: 800,
-    titleAr: 'رخ',
-    titleEn: 'Rook',
-    icon: Icons.account_balance_rounded,
-    color: AppColors.sky,
+    id: 'apprentice',
+    minXp: 500,
+    titleAr: 'متدرّب',
+    titleEn: 'Apprentice',
+    icon: Icons.shield_rounded,
+    color: Color(0xFF14B8A6),
+    stars: 2,
   ),
   ChessRank(
-    id: 'queen',
+    id: 'graduate',
+    minXp: 900,
+    titleAr: 'متمكّن',
+    titleEn: 'Graduate',
+    icon: Icons.shield_rounded,
+    color: Color(0xFF06B6D4),
+    stars: 3,
+  ),
+  ChessRank(
+    id: 'adept',
     minXp: 1400,
-    titleAr: 'وزير',
-    titleEn: 'Queen',
-    icon: Icons.diamond_rounded,
-    color: Color(0xFFA855F7),
+    titleAr: 'بارع',
+    titleEn: 'Adept',
+    icon: Icons.shield_rounded,
+    color: Color(0xFF8B5CF6),
+    stars: 3,
   ),
   ChessRank(
-    id: 'cm',
-    minXp: 2200,
-    titleAr: 'أستاذ مرشح',
-    titleEn: 'Candidate Master',
-    icon: Icons.military_tech_rounded,
-    color: AppColors.amber,
+    id: 'expert',
+    minXp: 2100,
+    titleAr: 'خبير',
+    titleEn: 'Expert',
+    icon: Icons.shield_rounded,
+    color: Color(0xFFC8143C),
+    stars: 3,
   ),
   ChessRank(
     id: 'master',
-    minXp: 3400,
+    minXp: 3000,
     titleAr: 'أستاذ',
     titleEn: 'Master',
     icon: Icons.workspace_premium_rounded,
-    color: AppColors.orange,
+    color: Color(0xFFFF6A00),
+    stars: 4,
   ),
   ChessRank(
-    id: 'gm',
-    minXp: 5000,
+    id: 'grandmaster',
+    minXp: 4200,
     titleAr: 'أستاذ كبير',
     titleEn: 'Grandmaster',
     icon: Icons.emoji_events_rounded,
-    color: Color(0xFFFACC15),
+    color: Color(0xFFF59E0B),
+    stars: 5,
+  ),
+  ChessRank(
+    id: 'legend',
+    minXp: 6000,
+    titleAr: 'أسطورة',
+    titleEn: 'Legend',
+    icon: Icons.auto_awesome_rounded,
+    color: Color(0xFFE11D48),
+    stars: 5,
   ),
 ];
+
+/// Vector shield medallion emblem matching Lotus Chess's 10-rank badges.
+class RankShieldEmblem extends StatelessWidget {
+  const RankShieldEmblem({
+    super.key,
+    required this.rank,
+    this.size = 44,
+    this.active = true,
+  });
+
+  final ChessRank rank;
+  final double size;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final circleBg = active
+        ? rank.color
+        : (isDark ? const Color(0xFF2A3340) : const Color(0xFFE5E7EB));
+    final shieldStroke = active
+        ? const Color(0xFFFDE047)
+        : (isDark ? const Color(0xFF4B5563) : const Color(0xFF9CA3AF));
+    final shieldFill = active
+        ? Color.lerp(rank.color, Colors.black, 0.16)!
+        : (isDark ? const Color(0xFF374151) : const Color(0xFFD1D5DB));
+    final starColor = active
+        ? const Color(0xFFFDE047)
+        : Colors.white.withValues(alpha: isDark ? 0.45 : 0.85);
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: circleBg,
+        boxShadow: active
+            ? [
+                BoxShadow(
+                  color: rank.color.withValues(alpha: 0.28),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ]
+            : const [],
+      ),
+      child: CustomPaint(
+        painter: _RankShieldPainter(
+          shieldFill: shieldFill,
+          shieldStroke: shieldStroke,
+          starColor: starColor,
+          stars: rank.stars,
+        ),
+      ),
+    );
+  }
+}
+
+class _RankShieldPainter extends CustomPainter {
+  const _RankShieldPainter({
+    required this.shieldFill,
+    required this.shieldStroke,
+    required this.starColor,
+    required this.stars,
+  });
+
+  final Color shieldFill;
+  final Color shieldStroke;
+  final Color starColor;
+  final int stars;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    final shield = Path()
+      ..moveTo(w * 0.28, h * 0.24)
+      ..lineTo(w * 0.72, h * 0.24)
+      ..lineTo(w * 0.72, h * 0.52)
+      ..quadraticBezierTo(w * 0.72, h * 0.70, w * 0.50, h * 0.78)
+      ..quadraticBezierTo(w * 0.28, h * 0.70, w * 0.28, h * 0.52)
+      ..close();
+
+    canvas.drawPath(shield, Paint()..color = shieldFill);
+    canvas.drawPath(
+      shield,
+      Paint()
+        ..color = shieldStroke
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (w * 0.055).clamp(1.4, 2.8)
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    // Top bar inside shield
+    canvas.drawLine(
+      Offset(w * 0.37, h * 0.33),
+      Offset(w * 0.63, h * 0.33),
+      Paint()
+        ..color = starColor
+        ..strokeWidth = (w * 0.045).clamp(1.2, 2.2)
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Star dots arranged inside the shield
+    final count = stars.clamp(1, 5);
+    final dotR = (w * 0.042).clamp(1.2, 2.4);
+    final starPaint = Paint()..color = starColor;
+    if (count == 1) {
+      canvas.drawCircle(Offset(w * 0.50, h * 0.51), dotR * 1.15, starPaint);
+    } else if (count == 2) {
+      canvas.drawCircle(Offset(w * 0.42, h * 0.51), dotR, starPaint);
+      canvas.drawCircle(Offset(w * 0.58, h * 0.51), dotR, starPaint);
+    } else if (count == 3) {
+      canvas.drawCircle(Offset(w * 0.50, h * 0.45), dotR, starPaint);
+      canvas.drawCircle(Offset(w * 0.41, h * 0.57), dotR, starPaint);
+      canvas.drawCircle(Offset(w * 0.59, h * 0.57), dotR, starPaint);
+    } else if (count == 4) {
+      canvas.drawCircle(Offset(w * 0.42, h * 0.44), dotR * 0.9, starPaint);
+      canvas.drawCircle(Offset(w * 0.58, h * 0.44), dotR * 0.9, starPaint);
+      canvas.drawCircle(Offset(w * 0.42, h * 0.58), dotR * 0.9, starPaint);
+      canvas.drawCircle(Offset(w * 0.58, h * 0.58), dotR * 0.9, starPaint);
+    } else {
+      canvas.drawCircle(Offset(w * 0.42, h * 0.43), dotR * 0.85, starPaint);
+      canvas.drawCircle(Offset(w * 0.58, h * 0.43), dotR * 0.85, starPaint);
+      canvas.drawCircle(Offset(w * 0.50, h * 0.51), dotR * 0.85, starPaint);
+      canvas.drawCircle(Offset(w * 0.42, h * 0.59), dotR * 0.85, starPaint);
+      canvas.drawCircle(Offset(w * 0.58, h * 0.59), dotR * 0.85, starPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RankShieldPainter oldDelegate) =>
+      oldDelegate.shieldFill != shieldFill ||
+      oldDelegate.shieldStroke != shieldStroke ||
+      oldDelegate.starColor != starColor ||
+      oldDelegate.stars != stars;
+}
 
 ChessRank rankForXp(int xp) {
   var current = kChessRanks.first;
@@ -250,7 +416,7 @@ final kChessAchievements = <ChessAchievement>[
   ),
   ChessAchievement(
     id: 'repertoire_6',
-    titleAr: 'مبني الترسانة',
+    titleAr: 'باني الترسانة',
     titleEn: 'Opening Architect',
     descAr: 'أضف 6 خطوط افتتاحية إلى ترسانتك',
     descEn: 'Build 6 lines in your opening repertoire',

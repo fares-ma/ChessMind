@@ -1,8 +1,12 @@
 import 'package:chessmind/core/storage/app_storage.dart';
+import 'package:chessmind/core/theme/app_theme.dart';
 import 'package:chessmind/data/puzzles_data.dart';
 import 'package:chessmind/features/profile/ranks_and_badges.dart';
 import 'package:chessmind/features/puzzles/puzzles_controller.dart';
+import 'package:chessmind/features/puzzles/puzzles_screen.dart';
+import 'package:chessmind/features/review/game_review_service.dart';
 import 'package:dartchess/dartchess.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -179,14 +183,14 @@ void main() {
   });
 
   group('Ranks, Achievements, Streak Calendar & Puzzle Rush', () {
-    test('rankForXp & progressToNextRank compute 8 ranks accurately', () {
-      expect(kChessRanks.length, 8);
-      expect(rankForXp(0).id, 'pawn');
-      expect(rankForXp(150).id, 'knight');
-      expect(rankForXp(5000).id, 'gm');
-      expect(nextRankForXp(5000), isNull);
-      expect(progressToNextRank(75), closeTo(0.5, 0.01));
-      expect(progressToNextRank(6000), 1.0);
+    test('rankForXp & progressToNextRank compute 10 ranks accurately', () {
+      expect(kChessRanks.length, 10);
+      expect(rankForXp(0).id, 'starter');
+      expect(rankForXp(100).id, 'beginner');
+      expect(rankForXp(6000).id, 'legend');
+      expect(nextRankForXp(6000), isNull);
+      expect(progressToNextRank(50), closeTo(0.5, 0.01));
+      expect(progressToNextRank(7000), 1.0);
     });
 
     test('StreakCalendarHelper builds 16x7 cells and achievements unlock', () {
@@ -250,6 +254,84 @@ void main() {
       expect(ended.rushActive, isFalse);
       expect(ended.rushGameOver, isTrue);
       expect(ended.rushStrikesLeft, 0);
+    });
+
+    test('MoveClassification.lotusLabel returns Lotus AR and EN labels', () {
+      expect(MoveClassification.book.lotusLabel(false), 'Your Theory');
+      expect(MoveClassification.brilliant.lotusLabel(false), 'Brilliant');
+      expect(MoveClassification.best.lotusLabel(false), 'Best Move');
+      expect(MoveClassification.good.lotusLabel(false), 'Good Move');
+      expect(MoveClassification.inaccuracy.lotusLabel(false), 'Inaccuracy');
+      expect(MoveClassification.mistake.lotusLabel(false), 'Mistake');
+      expect(MoveClassification.blunder.lotusLabel(false), 'Blunder');
+
+      expect(MoveClassification.book.lotusLabel(true), 'نقلة نظرية');
+      expect(MoveClassification.brilliant.lotusLabel(true), 'نقلة عبقرية');
+      expect(MoveClassification.best.lotusLabel(true), 'الأفضل');
+      expect(MoveClassification.good.lotusLabel(true), 'نقلة جيدة');
+      expect(MoveClassification.inaccuracy.lotusLabel(true), 'غير دقيقة');
+      expect(MoveClassification.mistake.lotusLabel(true), 'خطأ');
+      expect(MoveClassification.blunder.lotusLabel(true), 'خطأ فادح');
+    });
+
+    test('SettingsNotifier.setAppIcon persists all 7 AppIconOption values', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(settingsProvider).appIcon, AppIconOption.classic);
+      for (final icon in AppIconOption.values) {
+        await container.read(settingsProvider.notifier).setAppIcon(icon);
+        expect(container.read(settingsProvider).appIcon, icon);
+        expect(prefs.getInt('settings_app_icon'), icon.index);
+      }
+    });
+
+    testWidgets('PuzzlesScreen(embedded: true) steps Level cleanly at 393x852', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      SharedPreferences.setMockInitialValues({
+        'settings_locale': 'en',
+        'settings_sound': false,
+        'settings_haptics': false,
+      });
+      final prefs = await SharedPreferences.getInstance();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            theme: AppTheme.light(isArabic: false),
+            home: const Scaffold(
+              body: PuzzlesScreen(embedded: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('All Levels'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.add_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Level 1'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.add_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Level 2'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.remove_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Level 1'), findsOneWidget);
     });
   });
 }

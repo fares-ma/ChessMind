@@ -202,6 +202,31 @@ class StockfishPool:
             self._eval_cache.move_to_end(cache_key)
             return cached.model_copy(update={"cached": True, "elapsed_ms": int((time.monotonic() - t0) * 1000)})
 
+        db_cached = self._db.get_cached_eval(norm_fen, depth, actual_mpv)
+        if db_cached is not None:
+            try:
+                raw_lines = db_cached.get("lines") or []
+                trimmed_lines = [EnginePvLine(**ln) for ln in raw_lines[:actual_mpv]]
+                if trimmed_lines:
+                    top = trimmed_lines[0]
+                    hydrated = EngineAnalyzeResponse(
+                        fen=norm_fen,
+                        depth=top.depth,
+                        eval_cp=top.eval_cp,
+                        mate_in=top.mate_in,
+                        best_move_uci=top.pv[0] if top.pv else db_cached.get("best_move_uci"),
+                        pv=top.pv,
+                        lines=trimmed_lines,
+                        cached=True,
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    )
+                    self._eval_cache[cache_key] = hydrated
+                    if len(self._eval_cache) > 512:
+                        self._eval_cache.popitem(last=False)
+                    return hydrated
+            except Exception:
+                pass
+
         worker = await self._acquire_worker()
         crashed = False
         try:
@@ -231,6 +256,10 @@ class StockfishPool:
             self._eval_cache[cache_key] = resp
             if len(self._eval_cache) > 512:
                 self._eval_cache.popitem(last=False)
+            try:
+                self._db.put_cached_eval(norm_fen, resp.depth, actual_mpv, resp.model_dump())
+            except Exception:
+                pass
             return resp
         except asyncio.TimeoutError as exc:
             crashed = True
@@ -312,7 +341,7 @@ class StockfishPool:
         if b_after.is_checkmate():
             return "checkmate", params
         if mate is not None and abs(mate) <= 5:
-            return "missed_forced_mate" if False else "forcing_check", params
+            return "forcing_check", params
         if board.is_castling(move):
             return "king_safety_castle", params
         if b_after.is_check():
@@ -394,9 +423,11 @@ class StockfishPool:
                     chosen, _, chosen_cp, chosen_mate = picked
             else:
                 clamped_elo = max(1320, min(2850, elo))
-                cfg: dict[str, object] = {"UCI_LimitStrength": elo < 2850, "UCI_Elo": clamped_elo}
-                if elo >= 2850:
-                    cfg["Skill Level"] = 20
+                cfg: dict[str, object] = {
+                    "UCI_LimitStrength": elo < 2850,
+                    "UCI_Elo": clamped_elo,
+                    "Skill Level": 20,
+                }
                 await worker.configure(cfg)
                 limit = chess.engine.Limit(time=movetime_ms / 1000.0, depth=15)
                 info = await asyncio.wait_for(worker.analyse(board, limit), timeout=7.5)
@@ -518,19 +549,58 @@ class StockfishPool:
                             line_name=expected[0],
                         )
 
+                sampled = (idx % sample_rate == 0) or (idx == len(move_objs))
+                if sampled and idx > 1 and not plies_out[-1].sampled:
+                    info_b = await asyncio.wait_for(worker.analyse(replay_board, limit), timeout=5.0)
+                    prev_cp, prev_mate = self._extract_white_score(info_b["score"])
+                    bpv = info_b.get("pv", [])
+                    prev_best_uci = bpv[0].uci() if bpv else None
                 replay_board.push(mv)
                 fen_after = replay_board.fen()
-
-                sampled = (idx % sample_rate == 0) or (idx == len(move_objs))
                 if replay_board.legal_moves.count() == 0:
                     after_mate = 0 if replay_board.is_check() else None
                     after_cp = None if after_mate is not None else 0
                     next_best_uci = None
                 elif sampled:
-                    info = await asyncio.wait_for(worker.analyse(replay_board, limit), timeout=5.0)
-                    after_cp, after_mate = self._extract_white_score(info["score"])
-                    npv = info.get("pv", [])
-                    next_best_uci = npv[0].uci() if npv else None
+                    cached_after = self._db.get_cached_eval(fen_after, depth, 1)
+                    if cached_after is not None:
+                        after_cp = cached_after.get("eval_cp")  # type: ignore[assignment]
+                        after_mate = cached_after.get("mate_in")  # type: ignore[assignment]
+                        next_best_uci = cached_after.get("best_move_uci")  # type: ignore[assignment]
+                    else:
+                        info = await asyncio.wait_for(worker.analyse(replay_board, limit), timeout=5.0)
+                        after_cp, after_mate = self._extract_white_score(info["score"])
+                        npv = info.get("pv", [])
+                        npv_uci = [m.uci() for m in npv]
+                        next_best_uci = npv_uci[0] if npv_uci else None
+                        d_after = int(info.get("depth", depth))
+                        try:
+                            self._db.put_cached_eval(
+                                fen_after,
+                                d_after,
+                                1,
+                                {
+                                    "fen": fen_after,
+                                    "depth": d_after,
+                                    "eval_cp": after_cp,
+                                    "mate_in": after_mate,
+                                    "best_move_uci": next_best_uci,
+                                    "pv": npv_uci,
+                                    "lines": [
+                                        {
+                                            "rank": 1,
+                                            "eval_cp": after_cp,
+                                            "mate_in": after_mate,
+                                            "pv": npv_uci,
+                                            "depth": d_after,
+                                        }
+                                    ],
+                                    "cached": False,
+                                    "elapsed_ms": 0,
+                                },
+                            )
+                        except Exception:
+                            pass
                 else:
                     after_cp, after_mate = prev_cp, prev_mate
                     next_best_uci = None

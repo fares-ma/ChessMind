@@ -2,10 +2,21 @@ import 'package:chessground/chessground.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+/// The 4 primary Lotus training pillars, each with its own signature color.
+enum LotusSection { foundations, openings, puzzles, endgames }
+
 /// Curated accent palettes selectable in Settings.
-/// Default (`lotusMonochrome`) follows Q2 -> B: Pure Lotus Swiss/Apple
-/// monochrome minimalism (zero gold clutter; high-contrast neutral ink).
+/// Default (`appleObsidian`) delivers the crisp Blue signature accent while
+/// preserving full user customizability (`lotusOrange`, `lotusMonochrome`, Emerald, Violet, Crimson, Warm Slate).
 enum AppAccentTheme {
+  lotusOrange(
+    'لوتس برتقالي',
+    'Lotus Orange',
+    Color(0xFFFF6A00),
+    Color(0xFF4BBA3A),
+    Color(0xFFFF5500),
+    Colors.white,
+  ),
   lotusMonochrome(
     'كلاسيكي',
     'Classic',
@@ -28,14 +39,22 @@ enum AppAccentTheme {
     Color(0xFF10B981),
     Color(0xFF38BDF8),
     Color(0xFF059669),
-    Color(0xFF071A12),
+    Colors.white,
   ),
   lotusViolet(
     'بنفسجي',
     'Violet',
     Color(0xFF7C6CF6),
     Color(0xFF30D158),
-    Color(0xFF5B4BDB),
+    Color(0xFF6D28D9),
+    Colors.white,
+  ),
+  lotusCrimson(
+    'قرمزي',
+    'Crimson',
+    Color(0xFFE11D48),
+    Color(0xFF30D158),
+    Color(0xFFC8143C),
     Colors.white,
   ),
   imperialGold(
@@ -64,28 +83,89 @@ enum AppAccentTheme {
   final Color onPrimary;
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
+
+  bool get isUnifiedNeutral =>
+      this == AppAccentTheme.lotusMonochrome ||
+      this == AppAccentTheme.imperialGold;
+
+  LinearGradient activeGradient({required bool isDark}) {
+    if (this == AppAccentTheme.lotusOrange) {
+      return const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [AppColors.lotusOrangeLight, AppColors.lotusOrangeDeep],
+      );
+    }
+    final top = isDark ? primary : primaryDark;
+    final bottom = Color.lerp(top, Colors.black, 0.18) ?? top;
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [top, bottom],
+    );
+  }
+
+  Color sectionColor(LotusSection section, {required bool isDark}) {
+    if (isUnifiedNeutral) {
+      return isDark ? const Color(0xFF38414F) : const Color(0xFF232830);
+    }
+    return switch (section) {
+      LotusSection.foundations => AppColors.sectionFoundations,
+      LotusSection.openings => AppColors.sectionOpenings,
+      LotusSection.puzzles => AppColors.sectionPuzzles,
+      LotusSection.endgames => AppColors.sectionEndgames,
+    };
+  }
+
+  Color sectionColorDeep(LotusSection section, {required bool isDark}) {
+    if (isUnifiedNeutral) {
+      return isDark ? const Color(0xFF2B3340) : const Color(0xFF161A20);
+    }
+    return switch (section) {
+      LotusSection.foundations => AppColors.sectionFoundationsDeep,
+      LotusSection.openings => AppColors.sectionOpeningsDeep,
+      LotusSection.puzzles => AppColors.sectionPuzzlesDeep,
+      LotusSection.endgames => AppColors.sectionEndgamesDeep,
+    };
+  }
 }
 
 class AppColors {
   AppColors._();
 
-  // Pure Lotus Swiss/Apple Dark Palette (soft obsidian charcoal — never harsh #000000)
-  static const darkBg = Color(0xFF121316);
-  static const darkSurface = Color(0xFF1C1E22);
-  static const darkSurfaceElevated = Color(0xFF25282E);
-  static const darkBorder = Color(0xFF2B2F37);
-  static const darkText = Color(0xFFF3F4F6);
-  static const darkTextMuted = Color(0xFF8E939E);
+  // Refined Dark Palette (deep obsidian slate matching warm Lotus identity)
+  static const darkBg = Color(0xFF101419);
+  static const darkSurface = Color(0xFF192028);
+  static const darkSurfaceElevated = Color(0xFF232C37);
+  static const darkBorder = Color(0xFF2D3846);
+  static const darkText = Color(0xFFF6F4F1);
+  static const darkTextMuted = Color(0xFF94A0B0);
 
-  // Pure Lotus Swiss/Apple Light Palette (clean neutral off-white + pure white cards)
-  static const lightBg = Color(0xFFF5F5F7);
+  // Warm Lotus Light Palette (#F6F4F1 cream canvas + #0A1219 deep ink)
+  static const lightBg = Color(0xFFF6F4F1);
   static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurfaceElevated = Color(0xFFECEEF1);
-  static const lightBorder = Color(0xFFE4E6EB);
-  static const lightText = Color(0xFF111214);
+  static const lightSurfaceElevated = Color(0xFFECE9E4);
+  static const lightBorder = Color(0xFFE5E1DA);
+  static const lightText = Color(0xFF0A1219);
   static const lightTextMuted = Color(0xFF6B7280);
 
-  // Semantic Chess Signals (used strictly for move evaluation / check / streak meaning)
+  // Lotus Brand & Section Tokens
+  static const lotusOrange = Color(0xFFFF6A00);
+  static const lotusOrangeLight = Color(0xFFFF8500);
+  static const lotusOrangeDeep = Color(0xFFFF4E00);
+  static const lotusExplanationBarLight = Color(0xFFE8E7EC);
+  static const lotusExplanationBarDark = Color(0xFF1E2630);
+
+  static const sectionFoundations = Color(0xFF8B5CF6);
+  static const sectionFoundationsDeep = Color(0xFF6D28D9);
+  static const sectionOpenings = Color(0xFFC8143C);
+  static const sectionOpeningsDeep = Color(0xFF9F0E2E);
+  static const sectionPuzzles = Color(0xFF3B6EF5);
+  static const sectionPuzzlesDeep = Color(0xFF2451CC);
+  static const sectionEndgames = Color(0xFF16A34A);
+  static const sectionEndgamesDeep = Color(0xFF0F7A36);
+
+  // Semantic Chess Signals
   static const iosBlue = Color(0xFF0A84FF);
   static const emerald = Color(0xFF22C55E);
   static const emeraldNeon = Color(0xFF30D158);
@@ -133,6 +213,75 @@ enum PieceSetOption {
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
 }
 
+/// 7 selectable launcher & in-app ChessMind icon colors.
+enum AppIconOption {
+  classic(
+    'كلاسيكي',
+    'Classic',
+    Color(0xFF16181C),
+    Color(0xFF0A1219),
+    '.MainActivityAliasClassic',
+  ),
+  lotus(
+    'لوتس',
+    'Lotus',
+    Color(0xFFFF8500),
+    Color(0xFFFF4E00),
+    '.MainActivityAliasLotus',
+  ),
+  blue(
+    'أزرق',
+    'Blue',
+    Color(0xFF0A84FF),
+    Color(0xFF1D4ED8),
+    '.MainActivityAliasBlue',
+  ),
+  emerald(
+    'زمردي',
+    'Emerald',
+    Color(0xFF10B981),
+    Color(0xFF047857),
+    '.MainActivityAliasEmerald',
+  ),
+  violet(
+    'بنفسجي',
+    'Violet',
+    Color(0xFF8B5CF6),
+    Color(0xFF6D28D9),
+    '.MainActivityAliasViolet',
+  ),
+  gold(
+    'ذهبي',
+    'Gold',
+    Color(0xFFF59E0B),
+    Color(0xFFB45309),
+    '.MainActivityAliasGold',
+  ),
+  crimson(
+    'قرمزي',
+    'Crimson',
+    Color(0xFFE11D48),
+    Color(0xFF9F1239),
+    '.MainActivityAliasCrimson',
+  );
+
+  const AppIconOption(
+    this.labelAr,
+    this.labelEn,
+    this.primary,
+    this.secondary,
+    this.androidAlias,
+  );
+
+  final String labelAr;
+  final String labelEn;
+  final Color primary;
+  final Color secondary;
+  final String androidAlias;
+
+  String label(bool isArabic) => isArabic ? labelAr : labelEn;
+}
+
 class AppTheme {
   AppTheme._();
 
@@ -141,58 +290,68 @@ class AppTheme {
   static TextTheme _buildTextTheme(
     TextTheme base,
     Color textColor,
-    Color mutedColor,
-  ) {
+    Color mutedColor, {
+    required String fontFamily,
+    required List<String> fontFamilyFallback,
+  }) {
     return base
         .apply(
-          fontFamily: 'Cairo',
-          fontFamilyFallback: const ['Inter', 'sans-serif'],
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
           bodyColor: textColor,
           displayColor: textColor,
         )
         .copyWith(
           headlineSmall: base.headlineSmall?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.3,
             color: textColor,
           ),
           titleLarge: base.titleLarge?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.2,
             color: textColor,
           ),
           titleMedium: base.titleMedium?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w600,
             color: textColor,
           ),
           titleSmall: base.titleSmall?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w600,
             color: textColor,
           ),
           bodyLarge: base.bodyLarge?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w500,
             fontFeatures: _tabularFeatures,
             color: textColor,
           ),
           bodyMedium: base.bodyMedium?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w400,
             fontFeatures: _tabularFeatures,
             color: textColor,
           ),
           bodySmall: base.bodySmall?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w400,
             fontFeatures: _tabularFeatures,
             color: mutedColor,
           ),
           labelLarge: base.labelLarge?.copyWith(
-            fontFamily: 'Cairo',
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w600,
             fontFeatures: _tabularFeatures,
             color: textColor,
@@ -211,8 +370,12 @@ class AppTheme {
   );
 
   static ThemeData dark({
-    AppAccentTheme accent = AppAccentTheme.lotusMonochrome,
+    AppAccentTheme accent = AppAccentTheme.appleObsidian,
+    bool isArabic = false,
   }) {
+    final primaryFont = isArabic ? 'Cairo' : 'Inter';
+    final fallbackFonts =
+        isArabic ? const ['Inter', 'sans-serif'] : const ['Cairo', 'sans-serif'];
     final scheme = ColorScheme.dark(
       primary: accent.primary,
       onPrimary: accent.onPrimary,
@@ -227,12 +390,15 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      fontFamily: 'Cairo',
+      fontFamily: primaryFont,
+      fontFamilyFallback: fallbackFonts,
       pageTransitionsTheme: _iosPageTransitions,
       textTheme: _buildTextTheme(
         base.textTheme,
         AppColors.darkText,
         AppColors.darkTextMuted,
+        fontFamily: primaryFont,
+        fontFamilyFallback: fallbackFonts,
       ),
       colorScheme: scheme,
       scaffoldBackgroundColor: AppColors.darkBg,
@@ -272,43 +438,46 @@ class AppTheme {
         backgroundColor: Colors.transparent,
         elevation: 0,
         height: 62,
-        indicatorColor: AppColors.darkText.withValues(alpha: 0.10),
+        indicatorColor: accent.primary.withValues(alpha: 0.14),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontFamily: 'Cairo',
+            fontFamily: primaryFont,
+            fontFamilyFallback: fallbackFonts,
             fontSize: 11,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? AppColors.darkText : AppColors.darkTextMuted,
+            color: selected ? accent.primary : AppColors.darkTextMuted,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
             size: 22,
-            color: selected ? AppColors.darkText : AppColors.darkTextMuted,
+            color: selected ? accent.primary : AppColors.darkTextMuted,
           );
         }),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: AppColors.darkBg,
-        indicatorColor: AppColors.darkSurfaceElevated,
-        selectedIconTheme: const IconThemeData(
-          color: AppColors.darkText,
+        indicatorColor: accent.primary.withValues(alpha: 0.14),
+        selectedIconTheme: IconThemeData(
+          color: accent.primary,
           size: 22,
         ),
         unselectedIconTheme: const IconThemeData(
           color: AppColors.darkTextMuted,
           size: 21,
         ),
-        selectedLabelTextStyle: const TextStyle(
-          fontFamily: 'Cairo',
+        selectedLabelTextStyle: TextStyle(
+          fontFamily: primaryFont,
+          fontFamilyFallback: fallbackFonts,
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
-          color: AppColors.darkText,
+          color: accent.primary,
         ),
-        unselectedLabelTextStyle: const TextStyle(
-          fontFamily: 'Cairo',
+        unselectedLabelTextStyle: TextStyle(
+          fontFamily: primaryFont,
+          fontFamilyFallback: fallbackFonts,
           fontSize: 11,
           fontWeight: FontWeight.w500,
           color: AppColors.darkTextMuted,
@@ -319,8 +488,9 @@ class AppTheme {
           backgroundColor: accent.primary,
           foregroundColor: accent.onPrimary,
           elevation: 0,
-          textStyle: const TextStyle(
-            fontFamily: 'Cairo',
+          textStyle: TextStyle(
+            fontFamily: primaryFont,
+            fontFamilyFallback: fallbackFonts,
             fontWeight: FontWeight.w700,
             fontSize: 14,
           ),
@@ -334,8 +504,9 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.darkText,
           side: const BorderSide(color: AppColors.darkBorder, width: 0.8),
-          textStyle: const TextStyle(
-            fontFamily: 'Cairo',
+          textStyle: TextStyle(
+            fontFamily: primaryFont,
+            fontFamilyFallback: fallbackFonts,
             fontWeight: FontWeight.w600,
             fontSize: 13.5,
           ),
@@ -347,14 +518,25 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: AppColors.darkSurfaceElevated,
-        selectedColor: AppColors.darkText.withValues(alpha: 0.16),
+        selectedColor: accent.primary.withValues(alpha: 0.22),
+        checkmarkColor: Colors.white,
         side: const BorderSide(color: AppColors.darkBorder, width: 0.7),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        labelStyle: const TextStyle(
-          fontFamily: 'Cairo',
+        labelStyle: TextStyle(
+          fontFamily: primaryFont,
+          fontFamilyFallback: fallbackFonts,
           fontSize: 12.5,
           fontWeight: FontWeight.w500,
           color: AppColors.darkText,
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          backgroundColor: AppColors.darkSurfaceElevated,
+          foregroundColor: AppColors.darkTextMuted,
+          selectedBackgroundColor: accent.primary.withValues(alpha: 0.22),
+          selectedForegroundColor: Colors.white,
+          side: const BorderSide(color: AppColors.darkBorder, width: 0.7),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -378,8 +560,12 @@ class AppTheme {
   }
 
   static ThemeData light({
-    AppAccentTheme accent = AppAccentTheme.lotusMonochrome,
+    AppAccentTheme accent = AppAccentTheme.appleObsidian,
+    bool isArabic = false,
   }) {
+    final primaryFont = isArabic ? 'Cairo' : 'Inter';
+    final fallbackFonts =
+        isArabic ? const ['Inter', 'sans-serif'] : const ['Cairo', 'sans-serif'];
     final scheme = ColorScheme.light(
       primary: accent.primaryDark,
       onPrimary: Colors.white,
@@ -394,12 +580,15 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      fontFamily: 'Cairo',
+      fontFamily: primaryFont,
+      fontFamilyFallback: fallbackFonts,
       pageTransitionsTheme: _iosPageTransitions,
       textTheme: _buildTextTheme(
         base.textTheme,
         AppColors.lightText,
         AppColors.lightTextMuted,
+        fontFamily: primaryFont,
+        fontFamilyFallback: fallbackFonts,
       ),
       colorScheme: scheme,
       scaffoldBackgroundColor: AppColors.lightBg,
@@ -439,43 +628,46 @@ class AppTheme {
         backgroundColor: Colors.transparent,
         elevation: 0,
         height: 62,
-        indicatorColor: AppColors.lightText.withValues(alpha: 0.08),
+        indicatorColor: accent.primaryDark.withValues(alpha: 0.12),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontFamily: 'Cairo',
+            fontFamily: primaryFont,
+            fontFamilyFallback: fallbackFonts,
             fontSize: 11,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? AppColors.lightText : AppColors.lightTextMuted,
+            color: selected ? accent.primaryDark : AppColors.lightTextMuted,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
             size: 22,
-            color: selected ? AppColors.lightText : AppColors.lightTextMuted,
+            color: selected ? accent.primaryDark : AppColors.lightTextMuted,
           );
         }),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: AppColors.lightBg,
-        indicatorColor: AppColors.lightSurfaceElevated,
-        selectedIconTheme: const IconThemeData(
-          color: AppColors.lightText,
+        indicatorColor: accent.primaryDark.withValues(alpha: 0.12),
+        selectedIconTheme: IconThemeData(
+          color: accent.primaryDark,
           size: 22,
         ),
         unselectedIconTheme: const IconThemeData(
           color: AppColors.lightTextMuted,
           size: 21,
         ),
-        selectedLabelTextStyle: const TextStyle(
-          fontFamily: 'Cairo',
+        selectedLabelTextStyle: TextStyle(
+          fontFamily: primaryFont,
+          fontFamilyFallback: fallbackFonts,
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
-          color: AppColors.lightText,
+          color: accent.primaryDark,
         ),
-        unselectedLabelTextStyle: const TextStyle(
-          fontFamily: 'Cairo',
+        unselectedLabelTextStyle: TextStyle(
+          fontFamily: primaryFont,
+          fontFamilyFallback: fallbackFonts,
           fontSize: 11,
           fontWeight: FontWeight.w500,
           color: AppColors.lightTextMuted,
@@ -486,8 +678,9 @@ class AppTheme {
           backgroundColor: accent.primaryDark,
           foregroundColor: Colors.white,
           elevation: 0,
-          textStyle: const TextStyle(
-            fontFamily: 'Cairo',
+          textStyle: TextStyle(
+            fontFamily: primaryFont,
+            fontFamilyFallback: fallbackFonts,
             fontWeight: FontWeight.w700,
             fontSize: 14,
           ),
@@ -501,8 +694,9 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.lightText,
           side: const BorderSide(color: AppColors.lightBorder, width: 0.8),
-          textStyle: const TextStyle(
-            fontFamily: 'Cairo',
+          textStyle: TextStyle(
+            fontFamily: primaryFont,
+            fontFamilyFallback: fallbackFonts,
             fontWeight: FontWeight.w600,
             fontSize: 13.5,
           ),
@@ -514,14 +708,25 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: AppColors.lightSurfaceElevated,
-        selectedColor: AppColors.lightText.withValues(alpha: 0.12),
+        selectedColor: accent.primaryDark.withValues(alpha: 0.16),
+        checkmarkColor: accent.primaryDark,
         side: const BorderSide(color: AppColors.lightBorder, width: 0.7),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        labelStyle: const TextStyle(
-          fontFamily: 'Cairo',
+        labelStyle: TextStyle(
+          fontFamily: primaryFont,
+          fontFamilyFallback: fallbackFonts,
           fontSize: 12.5,
           fontWeight: FontWeight.w500,
           color: AppColors.lightText,
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          backgroundColor: AppColors.lightSurfaceElevated,
+          foregroundColor: AppColors.lightTextMuted,
+          selectedBackgroundColor: accent.primaryDark.withValues(alpha: 0.16),
+          selectedForegroundColor: accent.primaryDark,
+          side: const BorderSide(color: AppColors.lightBorder, width: 0.7),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(

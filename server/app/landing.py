@@ -8,15 +8,54 @@ import os
 from typing import Any
 
 
-def load_release_metadata(apk_path: str, meta_path: str) -> dict[str, Any]:
+def _probe_edition_file(
+    path: str,
+    *,
+    default_filename: str,
+    default_abi: str,
+    default_download_path: str,
+    default_summary_ar: str,
+    default_summary_en: str,
+    raw_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    raw = raw_override if isinstance(raw_override, dict) else {}
+    has_file = bool(path) and os.path.isfile(path)
+    size_bytes = os.path.getsize(path) if has_file else 0
+    size_mb = f"{size_bytes / (1024 * 1024):.1f}" if has_file and size_bytes > 0 else ""
+    filename = str(raw.get("filename") or default_filename).strip() or default_filename
+    abi = str(raw.get("abi") or default_abi).strip() or default_abi
+    download_path = str(raw.get("download_path") or default_download_path).strip() or default_download_path
+    summary_ar = str(raw.get("summary_ar") or default_summary_ar).strip() or default_summary_ar
+    summary_en = str(raw.get("summary_en") or default_summary_en).strip() or default_summary_en
+    return {
+        "available": has_file,
+        "filename": filename,
+        "size_bytes": size_bytes,
+        "size_mb": size_mb,
+        "abi": abi,
+        "download_path": download_path,
+        "summary_ar": summary_ar,
+        "summary_en": summary_en,
+    }
+
+
+def load_release_metadata(
+    apk_path: str,
+    meta_path: str,
+    *,
+    apk_full_path: str = "",
+    apk_lite_path: str = "",
+) -> dict[str, Any]:
     """Reads live APK metadata dynamically so every new APK upload auto-updates the site."""
     meta: dict[str, Any] = {
-        "version": "8.7.0",
+        "version": "8.9.0",
+        "version_code": 17,
         "updated_at": "",
-        "filename": "ChessMind-v8.7-Universal.apk",
-        "notes_ar": "نسخة التدريب التلقائي المتكامل (Lotus Auto-Coach): محرك Stockfish 19 Full NNUE (+3600 Elo)، كتاب افتتاحيات أوفلاين من 983,404 وضعية، 181,309 لغز أوفلاين، تشخيص تلقائي للمزايا والعيوب، وسلسلة خطة يومية مترابطة.",
-        "notes_en": "Lotus Auto-Coach Edition: Stockfish 19 Full Big NNUE (~3600+ Elo), 983,404-position binary opening book, 181,309 offline puzzles, automated strengths/weaknesses diagnosis, and connected 4-step daily plan.",
+        "filename": "ChessMind-v8.9-Full-arm64.apk",
+        "notes_ar": "نسخة ChessMind v8.9 الكاملة: باقة صوتية مصرية وأمريكية موسّعة (120 مقطعاً أوفلاين)، لوبي متصلين الآن، الأصدقاء والأندية ولوحة المتصدرين، شطرنج فيشر العشوائي (Chess960)، وثيم/لوجو أزرق كامل.",
+        "notes_en": "ChessMind v8.9: Expanded Egyptian Arabic & US English offline voice pack (120 clips), live Who's Online lobby, Friends/Clubs/Leaderboards, Chess960, and full Blue theme & app icon.",
     }
+    raw_editions: dict[str, Any] = {}
     if os.path.isfile(meta_path):
         try:
             with open(meta_path, "r", encoding="utf-8") as fh:
@@ -26,13 +65,41 @@ def load_release_metadata(apk_path: str, meta_path: str) -> dict[str, Any]:
                     val = raw.get(key)
                     if isinstance(val, str) and val.strip():
                         meta[key] = val.strip()
+                vc = raw.get("version_code")
+                if isinstance(vc, int) and vc > 0:
+                    meta["version_code"] = vc
+                if isinstance(raw.get("editions"), dict):
+                    raw_editions = raw["editions"]
         except Exception:
             pass
 
-    has_apk = os.path.isfile(apk_path)
-    size_bytes = os.path.getsize(apk_path) if has_apk else 0
+    resolved_full = apk_full_path.strip() or apk_path
+    full_info = _probe_edition_file(
+        resolved_full,
+        default_filename=meta["filename"],
+        default_abi="arm64-v8a",
+        default_download_path="/download/chessmind-full.apk",
+        default_summary_ar="Stockfish 19 Big NNUE للأجهزة القوية",
+        default_summary_en="Stockfish 19 Big NNUE for modern 64-bit phones",
+        raw_override=raw_editions.get("full") if isinstance(raw_editions.get("full"), dict) else None,
+    )
+    lite_info = _probe_edition_file(
+        apk_lite_path.strip(),
+        default_filename=f"ChessMind-v{meta['version']}-Lite.apk",
+        default_abi="arm64-v8a / armeabi-v7a",
+        default_download_path="/download/chessmind-lite.apk",
+        default_summary_ar="نسخة خفيفة (~50 MB) للأجهزة والتابلت الضعيفة",
+        default_summary_en="Compact (~50 MB) for older devices & tablets",
+        raw_override=raw_editions.get("lite") if isinstance(raw_editions.get("lite"), dict) else None,
+    )
+
+    has_apk = full_info["available"] or (bool(apk_path) and os.path.isfile(apk_path))
     meta["has_apk"] = has_apk
-    meta["size_mb"] = f"{size_bytes / (1024 * 1024):.1f}" if has_apk and size_bytes > 0 else ""
+    meta["size_mb"] = full_info["size_mb"]
+    meta["editions"] = {
+        "full": full_info,
+        "lite": lite_info,
+    }
     return meta
 
 
@@ -42,7 +109,7 @@ def render_landing_html(
     openings_count: int,
     release: dict[str, Any],
 ) -> str:
-    version = html.escape(str(release.get("version", "8.4.0")))
+    version = html.escape(str(release.get("version", "8.9.0")))
     size_mb = html.escape(str(release.get("size_mb", "")))
     updated_at = html.escape(str(release.get("updated_at", "")))
     notes_ar = html.escape(str(release.get("notes_ar", "")))
@@ -52,15 +119,32 @@ def render_landing_html(
     puzzles_fmt = f"{max(puzzles_count, 181309):,}"
     openings_fmt = f"{max(openings_count, 983404):,}"
 
+    editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
+    full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
+    lite_ed = editions.get("lite") if isinstance(editions.get("lite"), dict) else {}
+    has_lite = bool(lite_ed.get("available"))
+    lite_size = html.escape(str(lite_ed.get("size_mb", "")))
+    lite_href = html.escape(str(lite_ed.get("download_path") or "/download/chessmind-lite.apk"))
+
     dl_label_ar = (
-        f"تحميل للأندرويد · v{version} ({size_mb} MB)"
+        f"تحميل النسخة الكاملة (Full) · v{version} ({size_mb} MB)"
         if has_apk and size_mb
-        else f"تحميل للأندرويد · v{version}"
+        else f"تحميل النسخة الكاملة (Full) · v{version}"
     )
     dl_label_en = (
-        f"Download for Android · v{version} ({size_mb} MB)"
+        f"Download Full Edition · v{version} ({size_mb} MB)"
         if has_apk and size_mb
-        else f"Download for Android · v{version}"
+        else f"Download Full Edition · v{version}"
+    )
+    lite_label_ar = (
+        f"النسخة الخفيفة (Lite) · {lite_size} MB"
+        if lite_size
+        else "النسخة الخفيفة (Lite · للأجهزة الضعيفة)"
+    )
+    lite_label_en = (
+        f"Download Lite Edition · {lite_size} MB"
+        if lite_size
+        else "Download Lite Edition (Low-RAM)"
     )
     dl_href = "/download/chessmind-latest.apk" if has_apk else "#download"
 
@@ -83,6 +167,17 @@ def render_landing_html(
         'stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
         '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'
         "</svg>"
+    )
+
+    lite_cta_html = (
+        f"""
+            <a class="btn-secondary" href="{lite_href}">
+              {dl_icon_svg}
+              <span class="ar">{lite_label_ar}</span>
+              <span class="en">{lite_label_en}</span>
+            </a>"""
+        if has_lite
+        else ""
     )
 
     return f"""<!DOCTYPE html>
@@ -663,8 +758,8 @@ def render_landing_html(
             <span class="en">Your connected auto-coach, calibrated to your true level.</span>
           </h1>
           <p class="hero-lead">
-            <span class="ar">اربط حسابك على Chess.com أو Lichess أو خُض اختبار المستوى والأسلوب: يقرأ التطبيق تقييمك وآخر 50 مباراة تلقائياً، يحدّد مزاياك وعيوبك، ويبني لك سلسلة تدريب يومية متكاملة مع محرك Stockfish 19 Full NNUE و983,404 وضعية افتتاح و181,309 لغزاً — كل ذلك 100% أوفلاين وبلا سيرفر.</span>
-            <span class="en">Link Chess.com/Lichess or take the 10-step level &amp; style test: ChessMind reads your last 50 games, diagnoses your strengths and weaknesses, and builds an automated 4-step daily plan backed 100% offline by Stockfish 19 Full NNUE, 983,404 opening positions, and 181,309 puzzles.</span>
+            <span class="ar">اربط حسابك على Chess.com أو Lichess أو خُض اختبار المستوى والأسلوب: يقرأ التطبيق تقييمك وآخر 50 مباراة تلقائياً، يحدّد مزاياك وعيوبك، ويبني لك سلسلة تدريب يومية متكاملة مع محرك Stockfish 19 Full NNUE و983,404 وضعية افتتاح فريدة ({openings_fmt} سجلاً) و{puzzles_fmt} لغزاً — كل ذلك 100% أوفلاين وبلا سيرفر.</span>
+            <span class="en">Link Chess.com/Lichess or take the 10-step level &amp; style test: ChessMind reads your last 50 games, diagnoses your strengths and weaknesses, and builds an automated 4-step daily plan backed 100% offline by Stockfish 19 Full NNUE, 983,404 unique opening positions ({openings_fmt} records), and {puzzles_fmt} puzzles.</span>
           </p>
 
           <div class="cta-group">
@@ -672,7 +767,7 @@ def render_landing_html(
               {dl_icon_svg}
               <span class="ar">{dl_label_ar}</span>
               <span class="en">{dl_label_en}</span>
-            </a>
+            </a>{lite_cta_html}
             <a class="btn-secondary" href="#system">
               <span class="ar">تفاصيل المعمارية</span>
               <span class="en">Read Specifications</span>
@@ -811,17 +906,19 @@ def render_landing_html(
             <span class="ar">الإصدار <strong>v{version}</strong>{(' · ' + updated_at) if updated_at else ''}: {notes_ar}</span>
             <span class="en">Version <strong>v{version}</strong>{(' · ' + updated_at) if updated_at else ''}: {notes_en}</span>
           </p>
-          <a class="btn-download" href="{dl_href}">
-            {dl_icon_svg}
-            <span class="ar">{dl_label_ar}</span>
-            <span class="en">{dl_label_en}</span>
-          </a>
+          <div class="cta-group">
+            <a class="btn-download" href="{dl_href}">
+              {dl_icon_svg}
+              <span class="ar">{dl_label_ar}</span>
+              <span class="en">{dl_label_en}</span>
+            </a>{lite_cta_html}
+          </div>
         </div>
 
         <ol class="install-steps">
           <li>
-            <strong><span class="ar">1. تنزيل الحزمة الشاملة</span><span class="en">1. Download Universal APK</span></strong>
-            <span><span class="ar">نسخة أندرويد رسمية موقّعة (v1+v2+v3) تدعم جميع الهواتف والتابلت (ARM64 + ARMv7a).</span><span class="en">Officially signed Universal Android release package (ARM64 + ARMv7a) for phones &amp; tablets.</span></span>
+            <strong><span class="ar">1. اختر النسخة المناسبة لجهازك</span><span class="en">1. Choose Full or Lite Edition</span></strong>
+            <span><span class="ar">النسخة الكاملة (Full · arm64-v8a) تضم Stockfish 19 Big NNUE بالكامل، والنسخة الخفيفة (Lite · ARM64 + ARMv7a) أصغر حجماً للأجهزة الضعيفة مع تنزيل NNUE عند الطلب.</span><span class="en">Full Edition (arm64-v8a) bundles Stockfish 19 Big NNUE out of the box; Lite Edition (ARM64 + ARMv7a) stays compact for older devices with optional NNUE download.</span></span>
           </li>
           <li>
             <strong><span class="ar">2. تشخيص تلقائي لمرة واحدة</span><span class="en">2. Instant Auto-Diagnosis</span></strong>

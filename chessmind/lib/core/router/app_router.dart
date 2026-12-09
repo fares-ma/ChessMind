@@ -8,13 +8,19 @@ import '../../features/account/account_hub_screen.dart';
 import '../../features/account/chess_accounts_service.dart';
 import '../../features/account/coach_report_screen.dart';
 import '../../features/auth/onboarding_and_auth_screen.dart';
+import '../../features/courses/courses_screen.dart';
+import '../../features/endgames/endgames_screen.dart';
 import '../../features/learn/learn_hub_screen.dart';
+import '../../features/multiplayer/multiplayer_screen.dart';
 import '../../features/openings/opening_tree_screen.dart';
+import '../../features/openings/openings_screen.dart';
 import '../../features/play/play_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/puzzles/puzzles_screen.dart';
 import '../../features/review/review_screen.dart';
+import '../../features/settings/app_diagnostics_screen.dart';
 import '../../features/settings/settings_screen.dart';
+import '../../features/social/social_screen.dart';
 import '../../features/train/board_vision_and_rank_screen.dart';
 import '../../features/train/flash_positions_screen.dart';
 import '../../features/train/mistake_flashcards_screen.dart';
@@ -117,16 +123,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const SettingsScreen(),
       ),
       GoRoute(
+        path: '/diagnostics',
+        builder: (_, _) => const AppDiagnosticsScreen(),
+      ),
+      GoRoute(
         path: '/courses',
-        builder: (_, _) => const LearnHubScreen(initialTab: 0),
+        builder: (_, _) => const CoursesScreen(),
       ),
       GoRoute(
         path: '/openings',
-        builder: (_, _) => const LearnHubScreen(initialTab: 1),
+        builder: (_, _) => const OpeningsScreen(),
       ),
       GoRoute(
         path: '/endgames',
-        builder: (_, _) => const LearnHubScreen(initialTab: 2),
+        builder: (_, _) => const EndgamesScreen(),
       ),
       GoRoute(
         path: '/placement',
@@ -155,6 +165,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/rank-test',
         builder: (_, _) => const RankTestScreen(),
+      ),
+      GoRoute(
+        path: '/multiplayer',
+        builder: (_, _) => const MultiplayerScreen(),
+      ),
+      GoRoute(
+        path: '/social',
+        builder: (_, _) => const SocialScreen(),
+      ),
+      GoRoute(
+        path: '/auth/lichess',
+        redirect: (_, state) {
+          final done = ref.read(settingsProvider).hasCompletedOnboarding;
+          return done ? '/account-auth' : '/onboarding';
+        },
       ),
     ],
   );
@@ -232,10 +257,27 @@ class _MainShell extends ConsumerWidget {
                     alignment: Alignment.bottomCenter,
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 16),
-                      child: IconButton(
-                        tooltip: isAr ? 'الحساب والإعدادات' : 'Account & Settings',
-                        onPressed: () => context.push('/account'),
-                        icon: const Icon(Icons.person_outline_rounded),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: isAr ? 'المجتمع والأندية' : 'Social & Clubs',
+                            onPressed: () => context.push('/social'),
+                            icon: const Icon(Icons.groups_rounded),
+                          ),
+                          const SizedBox(height: 6),
+                          IconButton(
+                            tooltip: isAr ? 'اللعب أونلاين' : 'Online Multiplayer',
+                            onPressed: () => context.push('/multiplayer'),
+                            icon: const Icon(Icons.public_rounded),
+                          ),
+                          const SizedBox(height: 6),
+                          IconButton(
+                            tooltip: isAr ? 'الحساب والإعدادات' : 'Account & Settings',
+                            onPressed: () => context.push('/account'),
+                            icon: const Icon(Icons.person_outline_rounded),
+                          ),
+                        ],
                       ),
                     ),
                   ),

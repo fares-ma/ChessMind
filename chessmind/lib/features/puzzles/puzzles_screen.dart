@@ -9,14 +9,18 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
+import '../../core/widgets/lotus_components.dart';
 import '../../data/puzzles_data.dart';
 import '../../data/puzzles_database_loader.dart';
+import 'daily_puzzle_service.dart';
 import 'puzzles_controller.dart';
 
 const String _allBracketsKey = '__all__';
 
 class PuzzlesScreen extends ConsumerStatefulWidget {
-  const PuzzlesScreen({super.key});
+  const PuzzlesScreen({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   ConsumerState<PuzzlesScreen> createState() => _PuzzlesScreenState();
@@ -38,6 +42,194 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     final alreadySolved = stats.puzzlesSolvedIds.contains(puzzle.id);
     final showFilters = _showAdvancedFilters || pState.isRushMode;
 
+    final body = LayoutBuilder(
+      builder: (context, constraints) {
+        final isSplit = constraints.maxWidth >= 760 &&
+            constraints.maxWidth > constraints.maxHeight * 0.95;
+
+        if (isSplit) {
+          final boardSize = math
+              .min(constraints.maxHeight - 24, constraints.maxWidth * 0.54)
+              .clamp(220.0, 620.0);
+
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: boardSize + 24,
+                child: Center(
+                  child: _buildBoard(
+                    settings: settings,
+                    pState: pState,
+                    ctrl: ctrl,
+                    boardSize: boardSize,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!pState.isRushMode) ...[
+                        _buildLotusPuzzleHud(
+                          context,
+                          stats: stats,
+                          puzzle: puzzle,
+                          pState: pState,
+                          ctrl: ctrl,
+                          isAr: isAr,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      if (showFilters) ...[
+                        _buildModeAndFiltersBar(
+                          context,
+                          s: s,
+                          pState: pState,
+                          ctrl: ctrl,
+                          horizontalPadding: EdgeInsets.zero,
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      if (!pState.isRushMode) ...[
+                        if (showFilters) ...[
+                          _buildThemeBar(
+                            s: s,
+                            pState: pState,
+                            ctrl: ctrl,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        _PuzzleHeaderCard(
+                          puzzle: puzzle,
+                          pState: pState,
+                          alreadySolved: alreadySolved,
+                          isAr: isAr,
+                          statusLine: _statusLine(pState, s),
+                        ),
+                        if (pState.hintStep > 0 &&
+                            pState.status != PuzzleStatus.solved) ...[
+                          const SizedBox(height: 8),
+                          _buildHintBanner(puzzle, isAr),
+                        ],
+                        const SizedBox(height: 12),
+                        _buildActionControls(
+                          s: s,
+                          pState: pState,
+                          ctrl: ctrl,
+                          padding: EdgeInsets.zero,
+                        ),
+                      ] else
+                        _buildRushCards(
+                          pState: pState,
+                          stats: stats,
+                          s: s,
+                          isAr: isAr,
+                          ctrl: ctrl,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: Column(
+              children: [
+                if (!pState.isRushMode)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 12, 6),
+                    child: _buildLotusPuzzleHud(
+                      context,
+                      stats: stats,
+                      puzzle: puzzle,
+                      pState: pState,
+                      ctrl: ctrl,
+                      isAr: isAr,
+                    ),
+                  ),
+                if (showFilters)
+                  _buildModeAndFiltersBar(
+                    context,
+                    s: s,
+                    pState: pState,
+                    ctrl: ctrl,
+                    horizontalPadding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                  ),
+                if (!pState.isRushMode && showFilters) ...[
+                  _buildThemeBar(
+                    s: s,
+                    pState: pState,
+                    ctrl: ctrl,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  const SizedBox(height: 6),
+                ] else if (pState.isRushMode)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                    child: _buildRushCards(
+                      pState: pState,
+                      stats: stats,
+                      s: s,
+                      isAr: isAr,
+                      ctrl: ctrl,
+                    ),
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, boardConstraints) {
+                      final rawSize = math.min(
+                        boardConstraints.maxWidth,
+                        boardConstraints.maxHeight,
+                      );
+                      final boardSize = rawSize <= 140
+                          ? math.max(100.0, rawSize)
+                          : rawSize.clamp(140.0, 560.0);
+                      return Align(
+                        alignment: Alignment.bottomCenter,
+                        child: _buildBoard(
+                          settings: settings,
+                          pState: pState,
+                          ctrl: ctrl,
+                          boardSize: boardSize,
+                          edgeToEdge: true,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                if (!pState.isRushMode) ...[
+                  _buildBoardCueStrip(
+                    puzzle: puzzle,
+                    pState: pState,
+                    isAr: isAr,
+                  ),
+                  _buildActionControls(
+                    s: s,
+                    pState: pState,
+                    ctrl: ctrl,
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (widget.embedded) {
+      return body;
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -45,229 +237,235 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
         ),
         actions: [
-          TextButton.icon(
+          IconButton(
+            tooltip: isAr ? 'فلاتر' : 'Filters',
             onPressed: () =>
                 setState(() => _showAdvancedFilters = !_showAdvancedFilters),
             icon: Icon(
               _showAdvancedFilters ? Icons.close_rounded : Icons.tune_rounded,
-              size: 16,
-            ),
-            label: Text(
-              isAr ? 'فلاتر' : 'Filters',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             ),
           ),
+        ],
+      ),
+      body: SafeArea(child: body),
+    );
+  }
+
+  Widget _buildLotusPuzzleHud(
+    BuildContext context, {
+    required UserStats stats,
+    required ChessPuzzle puzzle,
+    required PuzzlesState pState,
+    required PuzzlesController ctrl,
+    required bool isAr,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+
+    final selectedIdx = pState.selectedBracketId == null
+        ? -1
+        : kRatingBrackets.indexWhere((b) => b.id == pState.selectedBracketId);
+    final levelNum = selectedIdx >= 0 ? selectedIdx + 1 : 0;
+    final levelTitle = levelNum == 0
+        ? (isAr ? 'كل المستويات' : 'All Levels')
+        : (isAr ? 'المستوى $levelNum' : 'Level $levelNum');
+    final rangeLabel = selectedIdx >= 0
+        ? kRatingBrackets[selectedIdx].label
+        : '${puzzle.rating} • ${pState.puzzleIndex + 1}/${pState.filteredPuzzles.length}';
+
+    void stepLevel(int delta) {
+      if (delta < 0) {
+        if (selectedIdx > 0) {
+          ctrl.selectRatingBracket(kRatingBrackets[selectedIdx - 1].id);
+        } else if (selectedIdx == 0) {
+          ctrl.selectRatingBracket(null);
+        } else {
+          ctrl.selectRatingBracket(kRatingBrackets.first.id);
+        }
+      } else {
+        if (selectedIdx < 0) {
+          ctrl.selectRatingBracket(kRatingBrackets.first.id);
+        } else if (selectedIdx + 1 < kRatingBrackets.length) {
+          ctrl.selectRatingBracket(kRatingBrackets[selectedIdx + 1].id);
+        }
+      }
+    }
+
+    return Row(
+      children: [
+        Text(
+          '${stats.puzzleElo}',
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.6,
+          ),
+        ),
+        if (stats.puzzleStreak > 0) ...[
+          const SizedBox(width: 8),
           Container(
-            margin: const EdgeInsetsDirectional.only(end: 14),
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: Theme.of(context).dividerColor,
-                width: 0.75,
-              ),
+              color: theme.colorScheme.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
+                Icon(
                   Icons.local_fire_department_rounded,
-                  size: 15,
-                  color: AppColors.amber,
+                  size: 14,
+                  color: theme.colorScheme.primary,
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 3),
                 Text(
-                  '${stats.puzzleStreak}  •  ${stats.puzzleElo}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
+                  '${stats.puzzleStreak}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: theme.colorScheme.primary,
                   ),
                 ),
               ],
             ),
           ),
         ],
-      ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isSplit = constraints.maxWidth >= 760 &&
-                constraints.maxWidth > constraints.maxHeight * 0.95;
-
-            if (isSplit) {
-              final boardSize = math
-                  .min(constraints.maxHeight - 24, constraints.maxWidth * 0.54)
-                  .clamp(220.0, 620.0);
-
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        const SizedBox(width: 8),
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerEnd,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: boardSize + 24,
-                    child: Center(
-                      child: _buildBoard(
-                        settings: settings,
-                        pState: pState,
-                        ctrl: ctrl,
-                        boardSize: boardSize,
+                  IconButton(
+                    onPressed: () => stepLevel(-1),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    icon: const Icon(Icons.remove_rounded, size: 20),
+                  ),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        levelTitle,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      Text(
+                        rangeLabel,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: muted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    onPressed: selectedIdx + 1 >= kRatingBrackets.length
+                        ? null
+                        : () => stepLevel(1),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                  ),
+                  if (widget.embedded)
+                    IconButton(
+                      tooltip: isAr ? 'فلاتر' : 'Filters',
+                      onPressed: () => setState(
+                        () => _showAdvancedFilters = !_showAdvancedFilters,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 32, minHeight: 32),
+                      icon: Icon(
+                        _showAdvancedFilters
+                            ? Icons.close_rounded
+                            : Icons.tune_rounded,
+                        size: 19,
                       ),
                     ),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(4, 8, 16, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (showFilters) ...[
-                            _buildModeAndFiltersBar(
-                              context,
-                              s: s,
-                              pState: pState,
-                              ctrl: ctrl,
-                              horizontalPadding: EdgeInsets.zero,
-                            ),
-                            const SizedBox(height: 6),
-                          ],
-                          if (!pState.isRushMode) ...[
-                            if (showFilters) ...[
-                              _buildThemeBar(
-                                s: s,
-                                pState: pState,
-                                ctrl: ctrl,
-                                padding: EdgeInsets.zero,
-                              ),
-                              const SizedBox(height: 10),
-                            ],
-                            _PuzzleHeaderCard(
-                              puzzle: puzzle,
-                              pState: pState,
-                              alreadySolved: alreadySolved,
-                              isAr: isAr,
-                              statusLine: _statusLine(pState, s),
-                            ),
-                            if (pState.hintStep > 0 &&
-                                pState.status != PuzzleStatus.solved) ...[
-                              const SizedBox(height: 8),
-                              _buildHintBanner(puzzle, isAr),
-                            ],
-                            const SizedBox(height: 12),
-                            _buildActionControls(
-                              s: s,
-                              pState: pState,
-                              ctrl: ctrl,
-                              padding: EdgeInsets.zero,
-                            ),
-                          ] else
-                            _buildRushCards(
-                              pState: pState,
-                              stats: stats,
-                              s: s,
-                              isAr: isAr,
-                              ctrl: ctrl,
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ],
-              );
-            }
-
-            return Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 980),
-                child: Column(
-                  children: [
-                    if (showFilters)
-                      _buildModeAndFiltersBar(
-                        context,
-                        s: s,
-                        pState: pState,
-                        ctrl: ctrl,
-                        horizontalPadding: const EdgeInsets.fromLTRB(
-                          12,
-                          2,
-                          12,
-                          6,
-                        ),
-                      ),
-                    if (!pState.isRushMode) ...[
-                      if (showFilters) ...[
-                        _buildThemeBar(
-                          s: s,
-                          pState: pState,
-                          ctrl: ctrl,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                        ),
-                        const SizedBox(height: 6),
-                      ],
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: _PuzzleHeaderCard(
-                          puzzle: puzzle,
-                          pState: pState,
-                          alreadySolved: alreadySolved,
-                          isAr: isAr,
-                          statusLine: _statusLine(pState, s),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      if (pState.hintStep > 0 &&
-                          pState.status != PuzzleStatus.solved)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                          child: _buildHintBanner(puzzle, isAr),
-                        ),
-                    ] else
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                        child: _buildRushCards(
-                          pState: pState,
-                          stats: stats,
-                          s: s,
-                          isAr: isAr,
-                          ctrl: ctrl,
-                        ),
-                      ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, boardConstraints) {
-                          final rawSize = math.min(
-                            boardConstraints.maxWidth - 24,
-                            boardConstraints.maxHeight - 8,
-                          );
-                          final boardSize = rawSize <= 140
-                              ? math.max(100.0, rawSize)
-                              : rawSize.clamp(140.0, 560.0);
-                          return Center(
-                            child: _buildBoard(
-                              settings: settings,
-                              pState: pState,
-                              ctrl: ctrl,
-                              boardSize: boardSize,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    if (!pState.isRushMode)
-                      _buildActionControls(
-                        s: s,
-                        pState: pState,
-                        ctrl: ctrl,
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                      ),
-                  ],
-                ),
               ),
-            );
-          },
+            ),
+          ),
         ),
-      ),
+      ],
     );
+  }
+
+  Widget _buildBoardCueStrip({
+    required ChessPuzzle puzzle,
+    required PuzzlesState pState,
+    required bool isAr,
+  }) {
+    if (pState.status == PuzzleStatus.solved) {
+      final ds = pState.dailyStats;
+      if (ds == null) {
+        return LotusFeedbackBanner(
+          isSuccess: true,
+          text: isAr ? 'أحسنت!' : 'Well done',
+        );
+      }
+      final pctTxt = ds.fasterThanPercent != null
+          ? (isAr
+              ? 'أسرع من ${ds.fasterThanPercent}% اليوم${ds.userRank != null ? ' • الترتيب #${ds.userRank}' : ''}'
+              : 'Faster than ${ds.fasterThanPercent}% today${ds.userRank != null ? ' • Rank #${ds.userRank}' : ''}')
+          : (isAr
+              ? '${ds.solvedCount}/${ds.totalPlayers} حلّوا لغز اليوم'
+              : '${ds.solvedCount}/${ds.totalPlayers} solved today');
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LotusFeedbackBanner(
+            isSuccess: true,
+            text: isAr ? 'أحسنت!' : 'Well done',
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppColors.emerald.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              pctTxt,
+              style: const TextStyle(
+                color: AppColors.emerald,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (pState.status == PuzzleStatus.wrong) {
+      return LotusFeedbackBanner(
+        isSuccess: false,
+        text: isAr
+            ? 'نقلة غير صحيحة — حاول مجدداً'
+            : 'Not quite — try again',
+      );
+    }
+    final turnLabel = pState.playerSide == Side.white
+        ? (isAr ? 'دور الأبيض' : 'White to move')
+        : (isAr ? 'دور الأسود' : 'Black to move');
+    final cue = pState.hintStep > 0
+        ? puzzle.hintText(isAr)
+        : '${puzzle.title(isAr)} • $turnLabel';
+    return LotusExplanationBar(text: cue);
   }
 
   Widget _buildBoard({
@@ -275,6 +473,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     required PuzzlesState pState,
     required PuzzlesController ctrl,
     required double boardSize,
+    bool edgeToEdge = false,
   }) {
     final canMoveOnBoard = pState.isRushMode
         ? (pState.rushActive && !pState.rushGameOver)
@@ -282,6 +481,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
 
     return ChessBoardWrapper(
       size: boardSize,
+      edgeToEdge: edgeToEdge,
       orientation: pState.playerSide,
       boardTheme: settings.boardTheme,
       pieceSet: settings.pieceSet,
@@ -360,6 +560,26 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
               checkmarkColor: AppColors.amber,
               visualDensity: VisualDensity.compact,
               onSelected: (_) => ctrl.toggleRushMode(),
+            ),
+            const SizedBox(width: 6),
+            ActionChip(
+              avatar: Icon(
+                Icons.today_rounded,
+                size: 16,
+                color: pState.isDailyPuzzle ? AppColors.emerald : null,
+              ),
+              label: Text(
+                ref.read(settingsProvider).isArabic ? 'لغز اليوم' : 'Daily',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: () async {
+                final bundle = await ref.read(dailyPuzzleProvider.future);
+                ctrl.openCustomPuzzle(bundle.puzzle, isDaily: true);
+              },
             ),
             if (!pState.isRushMode) ...[
               const SizedBox(width: 6),

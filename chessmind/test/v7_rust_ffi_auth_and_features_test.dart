@@ -227,12 +227,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(AppAccentTheme.values.first, AppAccentTheme.lotusMonochrome);
+      expect(AppAccentTheme.values.first, AppAccentTheme.lotusOrange);
+      expect(
+        AppAccentTheme.values.contains(AppAccentTheme.lotusMonochrome),
+        isTrue,
+      );
       expect(
         find.text('ابدأ من مستواك الحقيقي، لا من الصفر.'),
         findsOneWidget,
       );
-      expect(find.text('أنا مبتدئ (المرحلة 1)'), findsOneWidget);
+      expect(find.text('مبتدئ من الصفر (المرحلة 1)'), findsOneWidget);
     });
   });
 }

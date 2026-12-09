@@ -71,12 +71,21 @@ class _LotusPressableState extends State<LotusPressable> {
   }
 }
 
-/// Gentle floating callout bubble above the active node on the Lotus Snake Path
+/// Gentle floating callout bubble beside or above the active node on the Lotus Snake Path
 /// (mirrors `widgets/course_path/start_bubble.dart`).
 class LotusFloatingBubble extends StatefulWidget {
-  const LotusFloatingBubble({super.key, required this.label});
+  const LotusFloatingBubble({
+    super.key,
+    required this.label,
+    this.accentColor,
+    this.sidePointer = false,
+    this.pointerOnRight = true,
+  });
 
   final String label;
+  final Color? accentColor;
+  final bool sidePointer;
+  final bool pointerOnRight;
 
   @override
   State<LotusFloatingBubble> createState() => _LotusFloatingBubbleState();
@@ -85,7 +94,7 @@ class LotusFloatingBubble extends StatefulWidget {
 class _LotusFloatingBubbleState extends State<LotusFloatingBubble>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
-  late final Animation<double> _dy;
+  late final Animation<double> _delta;
 
   @override
   void initState() {
@@ -94,7 +103,7 @@ class _LotusFloatingBubbleState extends State<LotusFloatingBubble>
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     )..repeat(reverse: true);
-    _dy = Tween<double>(begin: 0, end: -5).animate(
+    _delta = Tween<double>(begin: 0, end: -4).animate(
       CurvedAnimation(parent: _ctrl, curve: Curves.easeInOutSine),
     );
   }
@@ -108,47 +117,85 @@ class _LotusFloatingBubbleState extends State<LotusFloatingBubble>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bg = theme.colorScheme.primary;
-    final fg = theme.colorScheme.onPrimary;
+    final isDark = theme.brightness == Brightness.dark;
+    final bg = isDark ? AppColors.darkSurfaceElevated : Colors.white;
+    var fg = widget.accentColor ?? theme.colorScheme.primary;
+    if (!isDark && fg.computeLuminance() > 0.75) {
+      fg = AppColors.lightText;
+    } else if (isDark && fg.computeLuminance() < 0.22) {
+      fg = AppColors.darkText;
+    }
 
-    return AnimatedBuilder(
-      animation: _dy,
-      builder: (context, child) => Transform.translate(
-        offset: Offset(0, _dy.value),
-        child: child,
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: isDark
+            ? Border.all(
+                color: fg.withValues(alpha: 0.35),
+                width: 1.0,
+              )
+            : null,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
-      child: Column(
+      child: Text(
+        widget.label,
+        style: TextStyle(
+          color: fg,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+
+    final Widget content;
+    if (widget.sidePointer) {
+      final pointer = CustomPaint(
+        size: const Size(7, 12),
+        painter: _SideBubblePointerPainter(
+          bg,
+          pointRight: widget.pointerOnRight,
+        ),
+      );
+      content = Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: widget.pointerOnRight
+              ? [pill, pointer]
+              : [pointer, pill],
+        ),
+      );
+    } else {
+      content = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x33000000),
-                  blurRadius: 10,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Text(
-              widget.label,
-              style: TextStyle(
-                color: fg,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.2,
-              ),
-            ),
-          ),
+          pill,
           CustomPaint(
             size: const Size(12, 6),
             painter: _BubblePointerPainter(bg),
           ),
         ],
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: _delta,
+      builder: (context, child) => Transform.translate(
+        offset: widget.sidePointer
+            ? Offset(widget.pointerOnRight ? _delta.value * 0.6 : -_delta.value * 0.6, 0)
+            : Offset(0, _delta.value),
+        child: child,
       ),
+      child: content,
     );
   }
 }
@@ -170,6 +217,35 @@ class _BubblePointerPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _BubblePointerPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+class _SideBubblePointerPainter extends CustomPainter {
+  _SideBubblePointerPainter(this.color, {required this.pointRight});
+  final Color color;
+  final bool pointRight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Path();
+    if (pointRight) {
+      p
+        ..moveTo(0, 0)
+        ..lineTo(size.width, size.height / 2)
+        ..lineTo(0, size.height)
+        ..close();
+    } else {
+      p
+        ..moveTo(size.width, 0)
+        ..lineTo(0, size.height / 2)
+        ..lineTo(size.width, size.height)
+        ..close();
+    }
+    canvas.drawPath(p, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SideBubblePointerPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.pointRight != pointRight;
 }
 
 /// Tactile, minimalist Lotus-inspired elevated surface card.
@@ -350,11 +426,13 @@ class LotusSegmentedTabs extends StatelessWidget {
     required this.labels,
     required this.selectedIndex,
     required this.onChanged,
+    this.activeColors,
   });
 
   final List<String> labels;
   final int selectedIndex;
   final ValueChanged<int> onChanged;
+  final List<Color>? activeColors;
 
   @override
   Widget build(BuildContext context) {
@@ -365,7 +443,7 @@ class LotusSegmentedTabs extends StatelessWidget {
     final activeBg = isDark
         ? AppColors.darkSurfaceElevated
         : AppColors.lightSurface;
-    final activeText = isDark ? AppColors.darkText : AppColors.lightText;
+    final defaultActiveText = isDark ? AppColors.darkText : AppColors.lightText;
     final inactiveText = isDark
         ? AppColors.darkTextMuted
         : AppColors.lightTextMuted;
@@ -384,6 +462,17 @@ class LotusSegmentedTabs extends StatelessWidget {
       child: Row(
         children: List.generate(labels.length, (i) {
           final selected = i == selectedIndex;
+          var activeText = defaultActiveText;
+          if (selected &&
+              activeColors != null &&
+              i < activeColors!.length) {
+            final c = activeColors![i];
+            if (!isDark && c.computeLuminance() < 0.55) {
+              activeText = c;
+            } else if (isDark && c.computeLuminance() > 0.12) {
+              activeText = Color.lerp(c, Colors.white, 0.25) ?? c;
+            }
+          }
           return Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -391,7 +480,7 @@ class LotusSegmentedTabs extends StatelessWidget {
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
                 decoration: BoxDecoration(
                   color: selected ? activeBg : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
@@ -405,15 +494,20 @@ class LotusSegmentedTabs extends StatelessWidget {
                         ]
                       : const [],
                 ),
-                child: Text(
-                  labels[i],
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? activeText : inactiveText,
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      labels[i],
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected ? activeText : inactiveText,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -560,11 +654,7 @@ class LotusListRow extends StatelessWidget {
             ],
             if (onTap != null) ...[
               const SizedBox(width: 4),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 19,
-                color: muted.withValues(alpha: 0.7),
-              ),
+              LotusChevron(color: muted.withValues(alpha: 0.7)),
             ],
           ],
         ],
@@ -575,6 +665,24 @@ class LotusListRow extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(onTap: onTap, child: content),
+    );
+  }
+}
+
+/// Direction-aware trailing chevron that mirrors automatically in RTL Arabic.
+class LotusChevron extends StatelessWidget {
+  const LotusChevron({super.key, this.size = 19, this.color});
+
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    return Icon(
+      isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+      size: size,
+      color: color,
     );
   }
 }
@@ -608,6 +716,124 @@ class LotusSectionHeader extends StatelessWidget {
           ),
           if (trailing != null) ...[
             const SizedBox(width: 8),
+            trailing!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width flush explanation strip placed directly beneath the chessboard
+/// (mirrors Lotus Chess's `#E8E7EC` cue bar).
+class LotusExplanationBar extends StatelessWidget {
+  const LotusExplanationBar({
+    super.key,
+    required this.text,
+    this.leading,
+    this.trailing,
+    this.minHeight = 56,
+  });
+
+  final String text;
+  final Widget? leading;
+  final Widget? trailing;
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark
+        ? AppColors.lotusExplanationBarDark
+        : AppColors.lotusExplanationBarLight;
+    final fg = isDark ? AppColors.darkText : AppColors.lightText;
+
+    return Container(
+      width: double.infinity,
+      constraints: BoxConstraints(minHeight: minHeight),
+      color: bg,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      alignment: Alignment.center,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (leading != null) ...[
+            leading!,
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: fg,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w500,
+                height: 1.35,
+              ),
+            ),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: 10),
+            trailing!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width flush green/red move feedback banner placed directly beneath the board
+/// (mirrors Lotus Chess's `✓ Well done` green bar in `6_Puzzles.png`).
+class LotusFeedbackBanner extends StatelessWidget {
+  const LotusFeedbackBanner({
+    super.key,
+    required this.isSuccess,
+    required this.text,
+    this.trailing,
+  });
+
+  final bool isSuccess;
+  final String text;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = isSuccess
+        ? const [Color(0xFF4BBA3A), Color(0xFF22C55E)]
+        : const [Color(0xFFEF4444), Color(0xFFDC2626)];
+
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 50),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: colors),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            isSuccess ? Icons.check_rounded : Icons.close_rounded,
+            color: Colors.white,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: 10),
             trailing!,
           ],
         ],

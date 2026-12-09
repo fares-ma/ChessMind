@@ -24,7 +24,20 @@ class Settings:
     ai_api_key: str = ""
     ai_model: str = "SovereignEG/Qwen3.8-27B-FP8"
     apk_download_path: str = "/data/ChessMind-latest.apk"
+    apk_full_download_path: str = ""
+    apk_lite_download_path: str = "/data/ChessMind-lite-latest.apk"
     release_meta_path: str = "/data/release_meta.json"
+    ai_daily_quota_per_user: int = 25
+    nnue_download_path: str = "/data/nn-1a298aa575a0.nnue"
+    nnue_sha256: str = ""
+    google_oauth_client_id: str = ""
+    apple_client_id: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = "noreply@chess.digitbox.tech"
+    expose_dev_reset_code: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -45,5 +58,19 @@ class Settings:
             ai_api_key=os.environ.get("SOVEREIGN_AI_API_KEY", "").strip(),
             ai_model=os.environ.get("SOVEREIGN_AI_MODEL", "SovereignEG/Qwen3.8-27B-FP8").strip(),
             apk_download_path=os.environ.get("CHESSMIND_APK_PATH", "/data/ChessMind-latest.apk").strip(),
+            apk_full_download_path=os.environ.get("CHESSMIND_APK_FULL_PATH", "").strip(),
+            apk_lite_download_path=os.environ.get("CHESSMIND_APK_LITE_PATH", "/data/ChessMind-lite-latest.apk").strip(),
             release_meta_path=os.environ.get("CHESSMIND_RELEASE_META", "/data/release_meta.json").strip(),
+            ai_daily_quota_per_user=max(1, int(os.environ.get("CHESSMIND_AI_DAILY_QUOTA", "25"))),
+            nnue_download_path=os.environ.get("CHESSMIND_NNUE_PATH", "/data/nn-1a298aa575a0.nnue").strip(),
+            nnue_sha256=os.environ.get("CHESSMIND_NNUE_SHA256", "").strip(),
+            google_oauth_client_id=os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
+            apple_client_id=os.environ.get("APPLE_CLIENT_ID", "").strip(),
+            smtp_host=os.environ.get("SMTP_HOST", "").strip(),
+            smtp_port=max(1, int(os.environ.get("SMTP_PORT", "587"))),
+            smtp_user=os.environ.get("SMTP_USER", "").strip(),
+            smtp_password=os.environ.get("SMTP_PASSWORD", "").strip(),
+            smtp_from_email=os.environ.get("SMTP_FROM_EMAIL", "noreply@chess.digitbox.tech").strip(),
+            expose_dev_reset_code=os.environ.get("CHESSMIND_EXPOSE_DEV_RESET_CODE", "").strip().lower()
+            in ("1", "true", "yes"),
         )

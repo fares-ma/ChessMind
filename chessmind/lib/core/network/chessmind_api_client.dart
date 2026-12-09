@@ -328,6 +328,543 @@ class ApiSyzygyProbeResponse {
   final bool cached;
 }
 
+class ApiMpGameState {
+  const ApiMpGameState({
+    required this.gameId,
+    this.roomCode,
+    required this.status,
+    this.whiteUserId,
+    this.blackUserId,
+    required this.whiteName,
+    required this.blackName,
+    required this.whiteElo,
+    required this.blackElo,
+    this.eloDeltaWhite,
+    this.eloDeltaBlack,
+    required this.timeControlMs,
+    required this.incrementMs,
+    required this.whiteMs,
+    required this.blackMs,
+    required this.fen,
+    this.initialFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    this.variant = 'standard',
+    this.chess960Pos,
+    required this.turn,
+    required this.movesUci,
+    required this.movesSan,
+    required this.pgn,
+    required this.result,
+    this.termination,
+    this.drawOfferBy,
+    this.mySide,
+  });
+
+  final String gameId;
+  final String? roomCode;
+  final String status; // 'waiting' | 'playing' | 'finished' | 'aborted'
+  final String? whiteUserId;
+  final String? blackUserId;
+  final String whiteName;
+  final String blackName;
+  final int whiteElo;
+  final int blackElo;
+  final int? eloDeltaWhite;
+  final int? eloDeltaBlack;
+  final int timeControlMs;
+  final int incrementMs;
+  final int whiteMs;
+  final int blackMs;
+  final String fen;
+  final String initialFen;
+  final String variant; // 'standard' | 'chess960'
+  final int? chess960Pos;
+  final String turn;
+  final List<String> movesUci;
+  final List<String> movesSan;
+  final String pgn;
+  final String result;
+  final String? termination;
+  final String? drawOfferBy;
+  final String? mySide;
+
+  bool get isChess960 => variant == 'chess960';
+
+  factory ApiMpGameState.fromJson(Map<String, dynamic> j) => ApiMpGameState(
+        gameId: j['game_id'] as String? ?? '',
+        roomCode: j['room_code'] as String?,
+        status: j['status'] as String? ?? 'waiting',
+        whiteUserId: j['white_user_id'] as String?,
+        blackUserId: j['black_user_id'] as String?,
+        whiteName: j['white_name'] as String? ?? 'White',
+        blackName: j['black_name'] as String? ?? 'Black',
+        whiteElo: (j['white_elo'] as num?)?.toInt() ?? 1200,
+        blackElo: (j['black_elo'] as num?)?.toInt() ?? 1200,
+        eloDeltaWhite: (j['elo_delta_white'] as num?)?.toInt(),
+        eloDeltaBlack: (j['elo_delta_black'] as num?)?.toInt(),
+        timeControlMs: (j['time_control_ms'] as num?)?.toInt() ?? 300000,
+        incrementMs: (j['increment_ms'] as num?)?.toInt() ?? 0,
+        whiteMs: (j['white_ms'] as num?)?.toInt() ?? 300000,
+        blackMs: (j['black_ms'] as num?)?.toInt() ?? 300000,
+        fen: j['fen'] as String? ??
+            'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        initialFen: j['initial_fen'] as String? ??
+            'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        variant: j['variant'] as String? ?? 'standard',
+        chess960Pos: (j['chess960_pos'] as num?)?.toInt(),
+        turn: j['turn'] as String? ?? 'w',
+        movesUci: (j['moves_uci'] as List<dynamic>? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
+        movesSan: (j['moves_san'] as List<dynamic>? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
+        pgn: j['pgn'] as String? ?? '',
+        result: j['result'] as String? ?? '*',
+        termination: j['termination'] as String?,
+        drawOfferBy: j['draw_offer_by'] as String?,
+        mySide: j['my_side'] as String?,
+      );
+}
+
+class ApiOnlinePlayer {
+  const ApiOnlinePlayer({
+    required this.userId,
+    required this.displayName,
+    required this.elo,
+    required this.status,
+  });
+
+  final String userId;
+  final String displayName;
+  final int elo;
+  final String status; // 'online' | 'queueing' | 'playing'
+
+  factory ApiOnlinePlayer.fromJson(Map<String, dynamic> j) => ApiOnlinePlayer(
+        userId: j['user_id'] as String? ?? '',
+        displayName: j['display_name'] as String? ?? 'Player',
+        elo: (j['elo'] as num?)?.toInt() ?? 1200,
+        status: j['status'] as String? ?? 'online',
+      );
+}
+
+class ApiMpChallenge {
+  const ApiMpChallenge({
+    required this.challengeId,
+    required this.fromUserId,
+    required this.fromName,
+    required this.fromElo,
+    required this.toUserId,
+    required this.toName,
+    required this.timeControlMs,
+    required this.incrementMs,
+    this.preferredSide = 'random',
+    this.variant = 'standard',
+    this.chess960Pos,
+  });
+
+  final String challengeId;
+  final String fromUserId;
+  final String fromName;
+  final int fromElo;
+  final String toUserId;
+  final String toName;
+  final int timeControlMs;
+  final int incrementMs;
+  final String preferredSide;
+  final String variant;
+  final int? chess960Pos;
+
+  String get timeControlLabel {
+    final mins = (timeControlMs / 60000).round();
+    final inc = (incrementMs / 1000).round();
+    return '$mins+$inc';
+  }
+
+  factory ApiMpChallenge.fromJson(Map<String, dynamic> j) => ApiMpChallenge(
+        challengeId: j['challenge_id'] as String? ?? '',
+        fromUserId: j['from_user_id'] as String? ?? '',
+        fromName: j['from_name'] as String? ?? 'Player',
+        fromElo: (j['from_elo'] as num?)?.toInt() ?? 1200,
+        toUserId: j['to_user_id'] as String? ?? '',
+        toName: j['to_name'] as String? ?? 'Player',
+        timeControlMs: (j['time_control_ms'] as num?)?.toInt() ?? 300000,
+        incrementMs: (j['increment_ms'] as num?)?.toInt() ?? 0,
+        preferredSide: j['preferred_side'] as String? ?? 'random',
+        variant: j['variant'] as String? ?? 'standard',
+        chess960Pos: (j['chess960_pos'] as num?)?.toInt(),
+      );
+}
+
+class ApiAuthProviders {
+  const ApiAuthProviders({
+    required this.googleEnabled,
+    required this.appleEnabled,
+    required this.emailResetEnabled,
+  });
+
+  final bool googleEnabled;
+  final bool appleEnabled;
+  final bool emailResetEnabled;
+
+  factory ApiAuthProviders.fromJson(Map<String, dynamic> j) => ApiAuthProviders(
+        googleEnabled: j['google_enabled'] as bool? ?? false,
+        appleEnabled: j['apple_enabled'] as bool? ?? false,
+        emailResetEnabled: j['email_reset_enabled'] as bool? ?? false,
+      );
+}
+
+class ApiPasswordForgotResult {
+  const ApiPasswordForgotResult({
+    required this.emailSent,
+    required this.smtpConfigured,
+    this.devCode,
+  });
+
+  final bool emailSent;
+  final bool smtpConfigured;
+  final String? devCode;
+}
+
+class ApiSocialPlayer {
+  const ApiSocialPlayer({
+    required this.userId,
+    required this.displayName,
+    required this.onlineElo,
+    required this.gamesPlayed,
+    this.presence = 'offline',
+    this.relation = 'none',
+  });
+
+  final String userId;
+  final String displayName;
+  final int onlineElo;
+  final int gamesPlayed;
+  final String presence; // 'online' | 'queueing' | 'playing' | 'offline'
+  final String relation; // 'none' | 'friend' | 'incoming_pending' | 'outgoing_pending'
+
+  bool get isOnline => presence != 'offline';
+
+  factory ApiSocialPlayer.fromJson(Map<String, dynamic> j) => ApiSocialPlayer(
+        userId: j['user_id'] as String? ?? '',
+        displayName: j['display_name'] as String? ?? 'Player',
+        onlineElo: (j['online_elo'] as num?)?.toInt() ?? 1200,
+        gamesPlayed: (j['games_played'] as num?)?.toInt() ?? 0,
+        presence: j['presence'] as String? ?? 'offline',
+        relation: j['relation'] as String? ?? 'none',
+      );
+}
+
+class ApiFriendsBundle {
+  const ApiFriendsBundle({
+    required this.friends,
+    required this.incomingRequests,
+    required this.outgoingRequests,
+  });
+
+  final List<ApiSocialPlayer> friends;
+  final List<ApiSocialPlayer> incomingRequests;
+  final List<ApiSocialPlayer> outgoingRequests;
+
+  factory ApiFriendsBundle.fromJson(Map<String, dynamic> j) => ApiFriendsBundle(
+        friends: (j['friends'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ApiSocialPlayer.fromJson)
+            .toList(growable: false),
+        incomingRequests: (j['incoming_requests'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ApiSocialPlayer.fromJson)
+            .toList(growable: false),
+        outgoingRequests: (j['outgoing_requests'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ApiSocialPlayer.fromJson)
+            .toList(growable: false),
+      );
+}
+
+class ApiLeaderboardEntry {
+  const ApiLeaderboardEntry({
+    required this.rank,
+    required this.userId,
+    required this.displayName,
+    required this.score,
+    required this.gamesPlayed,
+    required this.wins,
+    required this.isMe,
+  });
+
+  final int rank;
+  final String userId;
+  final String displayName;
+  final int score;
+  final int gamesPlayed;
+  final int wins;
+  final bool isMe;
+
+  factory ApiLeaderboardEntry.fromJson(Map<String, dynamic> j) =>
+      ApiLeaderboardEntry(
+        rank: (j['rank'] as num?)?.toInt() ?? 1,
+        userId: j['user_id'] as String? ?? '',
+        displayName: j['display_name'] as String? ?? 'Player',
+        score: (j['score'] as num?)?.toInt() ?? 0,
+        gamesPlayed: (j['games_played'] as num?)?.toInt() ?? 0,
+        wins: (j['wins'] as num?)?.toInt() ?? 0,
+        isMe: j['is_me'] as bool? ?? false,
+      );
+}
+
+class ApiLeaderboardResponse {
+  const ApiLeaderboardResponse({
+    required this.board,
+    required this.total,
+    required this.entries,
+    this.myEntry,
+  });
+
+  final String board;
+  final int total;
+  final List<ApiLeaderboardEntry> entries;
+  final ApiLeaderboardEntry? myEntry;
+
+  factory ApiLeaderboardResponse.fromJson(Map<String, dynamic> j) =>
+      ApiLeaderboardResponse(
+        board: j['board'] as String? ?? 'online_elo',
+        total: (j['total'] as num?)?.toInt() ?? 0,
+        entries: (j['entries'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ApiLeaderboardEntry.fromJson)
+            .toList(growable: false),
+        myEntry: j['my_entry'] is Map<String, dynamic>
+            ? ApiLeaderboardEntry.fromJson(
+                j['my_entry'] as Map<String, dynamic>,
+              )
+            : null,
+      );
+}
+
+class ApiClubSummary {
+  const ApiClubSummary({
+    required this.clubId,
+    required this.name,
+    required this.slug,
+    required this.description,
+    required this.ownerUserId,
+    required this.badgeColor,
+    required this.isPublic,
+    required this.memberCount,
+    required this.isMember,
+    required this.createdAt,
+  });
+
+  final String clubId;
+  final String name;
+  final String slug;
+  final String description;
+  final String ownerUserId;
+  final String badgeColor;
+  final bool isPublic;
+  final int memberCount;
+  final bool isMember;
+  final String createdAt;
+
+  factory ApiClubSummary.fromJson(Map<String, dynamic> j) => ApiClubSummary(
+        clubId: j['club_id'] as String? ?? '',
+        name: j['name'] as String? ?? 'Club',
+        slug: j['slug'] as String? ?? '',
+        description: j['description'] as String? ?? '',
+        ownerUserId: j['owner_user_id'] as String? ?? '',
+        badgeColor: j['badge_color'] as String? ?? 'blue',
+        isPublic: j['is_public'] as bool? ?? true,
+        memberCount: (j['member_count'] as num?)?.toInt() ?? 1,
+        isMember: j['is_member'] as bool? ?? false,
+        createdAt: j['created_at'] as String? ?? '',
+      );
+}
+
+class ApiClubMember {
+  const ApiClubMember({
+    required this.userId,
+    required this.displayName,
+    required this.role,
+    required this.onlineElo,
+  });
+
+  final String userId;
+  final String displayName;
+  final String role;
+  final int onlineElo;
+
+  factory ApiClubMember.fromJson(Map<String, dynamic> j) => ApiClubMember(
+        userId: j['user_id'] as String? ?? '',
+        displayName: j['display_name'] as String? ?? 'Player',
+        role: j['role'] as String? ?? 'member',
+        onlineElo: (j['online_elo'] as num?)?.toInt() ?? 1200,
+      );
+}
+
+class ApiClubMessage {
+  const ApiClubMessage({
+    required this.msgId,
+    required this.userId,
+    required this.displayName,
+    required this.body,
+    required this.createdAt,
+  });
+
+  final int msgId;
+  final String userId;
+  final String displayName;
+  final String body;
+  final String createdAt;
+
+  factory ApiClubMessage.fromJson(Map<String, dynamic> j) => ApiClubMessage(
+        msgId: (j['msg_id'] as num?)?.toInt() ?? 0,
+        userId: j['user_id'] as String? ?? '',
+        displayName: j['display_name'] as String? ?? 'Player',
+        body: j['body'] as String? ?? '',
+        createdAt: j['created_at'] as String? ?? '',
+      );
+}
+
+class ApiClubDetail {
+  const ApiClubDetail({
+    required this.summary,
+    this.myRole,
+    required this.members,
+    required this.messages,
+  });
+
+  final ApiClubSummary summary;
+  final String? myRole;
+  final List<ApiClubMember> members;
+  final List<ApiClubMessage> messages;
+
+  factory ApiClubDetail.fromJson(Map<String, dynamic> j) => ApiClubDetail(
+        summary: ApiClubSummary.fromJson(j),
+        myRole: j['my_role'] as String?,
+        members: (j['members'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ApiClubMember.fromJson)
+            .toList(growable: false),
+        messages: (j['messages'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ApiClubMessage.fromJson)
+            .toList(growable: false),
+      );
+}
+
+class ApiMpQueueResponse {
+  const ApiMpQueueResponse({
+    required this.status,
+    this.gameId,
+    this.mySide,
+    required this.queueSize,
+    this.game,
+  });
+
+  final String status; // 'queued' | 'matched' | 'idle'
+  final String? gameId;
+  final String? mySide;
+  final int queueSize;
+  final ApiMpGameState? game;
+
+  factory ApiMpQueueResponse.fromJson(Map<String, dynamic> j) =>
+      ApiMpQueueResponse(
+        status: j['status'] as String? ?? 'idle',
+        gameId: j['game_id'] as String?,
+        mySide: j['my_side'] as String?,
+        queueSize: (j['queue_size'] as num?)?.toInt() ?? 0,
+        game: j['game'] is Map<String, dynamic>
+            ? ApiMpGameState.fromJson(j['game'] as Map<String, dynamic>)
+            : null,
+      );
+}
+
+class ApiMpHistoryResponse {
+  const ApiMpHistoryResponse({
+    required this.rating,
+    required this.gamesPlayed,
+    required this.wins,
+    required this.losses,
+    required this.draws,
+    required this.games,
+  });
+
+  final int rating;
+  final int gamesPlayed;
+  final int wins;
+  final int losses;
+  final int draws;
+  final List<ApiMpGameState> games;
+
+  factory ApiMpHistoryResponse.fromJson(Map<String, dynamic> j) {
+    final rat = j['rating'] as Map<String, dynamic>? ?? const {};
+    final rawGames = j['games'] as List<dynamic>? ?? const [];
+    return ApiMpHistoryResponse(
+      rating: (rat['rating'] as num?)?.toInt() ?? 1200,
+      gamesPlayed: (rat['games_played'] as num?)?.toInt() ?? 0,
+      wins: (rat['wins'] as num?)?.toInt() ?? 0,
+      losses: (rat['losses'] as num?)?.toInt() ?? 0,
+      draws: (rat['draws'] as num?)?.toInt() ?? 0,
+      games: rawGames
+          .whereType<Map<String, dynamic>>()
+          .map(ApiMpGameState.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+class ApiDailyStats {
+  const ApiDailyStats({
+    required this.dayUtc,
+    required this.totalPlayers,
+    required this.solvedCount,
+    required this.solveRatePercent,
+    this.fasterThanPercent,
+    this.userRank,
+    this.medianTimeMs,
+    this.myTimeMs,
+  });
+
+  final String dayUtc;
+  final int totalPlayers;
+  final int solvedCount;
+  final double solveRatePercent;
+  final int? fasterThanPercent;
+  final int? userRank;
+  final int? medianTimeMs;
+  final int? myTimeMs;
+
+  factory ApiDailyStats.fromJson(Map<String, dynamic> j) => ApiDailyStats(
+        dayUtc: j['day_utc'] as String? ?? '',
+        totalPlayers: (j['total_players'] as num?)?.toInt() ?? 0,
+        solvedCount: (j['solved_count'] as num?)?.toInt() ?? 0,
+        solveRatePercent: (j['solve_rate_percent'] as num?)?.toDouble() ?? 0.0,
+        fasterThanPercent: (j['faster_than_percent'] as num?)?.toInt(),
+        userRank: (j['user_rank'] as num?)?.toInt(),
+        medianTimeMs: (j['median_time_ms'] as num?)?.toInt(),
+        myTimeMs: (j['my_time_ms'] as num?)?.toInt(),
+      );
+}
+
+class ApiSharedGameLink {
+  const ApiSharedGameLink({
+    required this.shareId,
+    required this.path,
+    required this.url,
+  });
+
+  final String shareId;
+  final String path;
+  final String url;
+
+  factory ApiSharedGameLink.fromJson(Map<String, dynamic> j) =>
+      ApiSharedGameLink(
+        shareId: j['share_id'] as String? ?? '',
+        path: j['path'] as String? ?? '',
+        url: j['url'] as String? ?? '',
+      );
+}
+
 class ApiSyncResponse {
   const ApiSyncResponse({
     required this.schemaVersion,
@@ -397,6 +934,22 @@ class ApiAiCoachResponse {
   final String provider;
   final String model;
   final bool cached;
+}
+
+class ApiNnueManifest {
+  const ApiNnueManifest({
+    required this.available,
+    required this.filename,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.downloadPath,
+  });
+
+  final bool available;
+  final String filename;
+  final int sizeBytes;
+  final String sha256;
+  final String downloadPath;
 }
 
 /// Unified client for the ChessMind v1 FastAPI + Stockfish 17 + SQLite/FTS5 server.
@@ -513,8 +1066,135 @@ class ChessMindApiClient {
       ApiAiCoachResponse(
         answer: r['answer'] as String,
         provider: r['provider'] as String? ?? 'sovereigneg',
-        model: r['model'] as String? ?? 'gpt-oss-20b',
+        model: r['model'] as String? ?? 'SovereignEG/Qwen3.8-27B-FP8',
         cached: r['cached'] as bool? ?? false,
+      ),
+    );
+  }
+
+  /// Streams real-time SSE chunks from `/v1/ai/coach/stream` so responses
+  /// begin rendering in <1s when online.
+  Stream<({String delta, String? model, bool done, bool cached, String? errorCode})>
+      askAiCoachStream({
+    required String fen,
+    required String question,
+    String? lastMove,
+    String? bestMove,
+    String? evalText,
+    required bool isArabic,
+  }) async* {
+    if (!hasApiKey) {
+      final ok = await ensureSession();
+      if (!ok || !hasApiKey) return;
+    }
+
+    final uri = Uri.parse('$_baseUrl/v1/ai/coach/stream');
+    final client = http.Client();
+    try {
+      final req = http.Request('POST', uri)
+        ..headers['Accept'] = 'text/event-stream'
+        ..headers['Content-Type'] = 'application/json; charset=utf-8'
+        ..headers['Authorization'] = 'Bearer $_apiKey'
+        ..headers[authHeaderName] = _apiKey;
+      if (!kIsWeb) {
+        req.headers['User-Agent'] = 'ChessMind-Flutter/8.9';
+      }
+      req.body = jsonEncode({
+          'fen': fen,
+          'question': question,
+          if (lastMove != null && lastMove.isNotEmpty) 'last_move': lastMove,
+          if (bestMove != null && bestMove.isNotEmpty) 'best_move': bestMove,
+          if (evalText != null && evalText.isNotEmpty) 'eval_text': evalText,
+          'locale': isArabic ? 'ar' : 'en',
+        });
+
+      final streamed = await client.send(req).timeout(const Duration(seconds: 25));
+      if (streamed.statusCode == 429) {
+        yield (
+          delta: '',
+          model: null,
+          done: true,
+          cached: false,
+          errorCode: 'AI_QUOTA_EXCEEDED',
+        );
+        return;
+      }
+      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+        return;
+      }
+
+      lastServerReachable = true;
+      _offlineUntil = null;
+      await for (final line in streamed.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())) {
+        final trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        final payloadRaw = trimmed.substring(5).trim();
+        if (payloadRaw.isEmpty) continue;
+        final obj = _decodeObject(payloadRaw);
+        if (obj == null) continue;
+        final errStr = obj['error'] as String?;
+        if (errStr != null && errStr.isNotEmpty) {
+          yield (
+            delta: '',
+            model: obj['model'] as String?,
+            done: true,
+            cached: false,
+            errorCode: errStr,
+          );
+          return;
+        }
+        final delta = obj['delta'] as String? ?? '';
+        final done = obj['done'] as bool? ?? false;
+        final cached = obj['cached'] as bool? ?? false;
+        final model = obj['model'] as String?;
+        if (delta.isNotEmpty || done) {
+          yield (
+            delta: delta,
+            model: model,
+            done: done,
+            cached: cached,
+            errorCode: null,
+          );
+        }
+        if (done) return;
+      }
+    } catch (_) {
+      // Caller falls back cleanly to unary askAiCoach or local offline coach.
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<ChessMindApiResult<ApiNnueManifest>> getNnueManifest() async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/nnue/manifest',
+      requireAuth: false,
+      timeout: const Duration(seconds: 6),
+      maxRetries: 1,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(
+          httpStatus: 500,
+          code: 'PARSE_ERROR',
+          message: 'Invalid JSON from /v1/nnue/manifest',
+        ),
+      );
+    }
+    return ChessMindApiResult.ok(
+      ApiNnueManifest(
+        available: r['available'] as bool? ?? false,
+        filename: r['filename'] as String? ?? 'nn-1a298aa575a0.nnue',
+        sizeBytes: (r['size_bytes'] as num?)?.toInt() ?? 0,
+        sha256: r['sha256'] as String? ?? '',
+        downloadPath:
+            r['download_path'] as String? ?? '/download/nnue/nn-1a298aa575a0.nnue',
       ),
     );
   }
@@ -696,6 +1376,137 @@ class ChessMindApiClient {
     _apiKey = '';
     if (!res.success) return ChessMindApiResult.fail(res.error!);
     return const ChessMindApiResult.ok(true);
+  }
+
+  Future<ChessMindApiResult<ApiAuthProviders>> getAuthProviders() async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/auth/providers',
+      requireAuth: false,
+      timeout: const Duration(seconds: 6),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.ok(
+        ApiAuthProviders(
+          googleEnabled: false,
+          appleEnabled: false,
+          emailResetEnabled: false,
+        ),
+      );
+    }
+    return ChessMindApiResult.ok(ApiAuthProviders.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiAuthResponse>> loginWithGoogleIdToken({
+    required String idToken,
+    String? deviceId,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/auth/oauth/google',
+      body: {
+        'id_token': idToken.trim(),
+        if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        'client_app': 'flutter',
+        'platform': _currentPlatformName(),
+      },
+      requireAuth: false,
+      timeout: const Duration(seconds: 12),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final parsed = _parseAuthResponse(res.data!);
+    if (parsed.success && parsed.data != null) {
+      _apiKey = parsed.data!.sessionToken;
+    }
+    return parsed;
+  }
+
+  Future<ChessMindApiResult<ApiAuthResponse>> loginWithAppleToken({
+    required String identityToken,
+    String? displayName,
+    String? deviceId,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/auth/oauth/apple',
+      body: {
+        'identity_token': identityToken.trim(),
+        if (displayName != null && displayName.trim().isNotEmpty)
+          'display_name': displayName.trim(),
+        if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        'client_app': 'flutter',
+        'platform': _currentPlatformName(),
+      },
+      requireAuth: false,
+      timeout: const Duration(seconds: 12),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final parsed = _parseAuthResponse(res.data!);
+    if (parsed.success && parsed.data != null) {
+      _apiKey = parsed.data!.sessionToken;
+    }
+    return parsed;
+  }
+
+  Future<ChessMindApiResult<ApiPasswordForgotResult>> requestPasswordReset({
+    required String email,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/auth/password/forgot',
+      body: {'email': email.trim()},
+      requireAuth: false,
+      timeout: const Duration(seconds: 10),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!) ?? const <String, dynamic>{};
+    return ChessMindApiResult.ok(
+      ApiPasswordForgotResult(
+        emailSent: r['email_sent'] as bool? ?? false,
+        smtpConfigured: r['smtp_configured'] as bool? ?? false,
+        devCode: r['dev_code'] as String?,
+      ),
+    );
+  }
+
+  Future<ChessMindApiResult<ApiAuthResponse>> confirmPasswordReset({
+    required String email,
+    required String code,
+    required String newPassword,
+    String? deviceId,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/auth/password/reset',
+      body: {
+        'email': email.trim(),
+        'code': code.trim(),
+        'new_password': newPassword,
+        if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        'client_app': 'flutter',
+        'platform': _currentPlatformName(),
+      },
+      requireAuth: false,
+      timeout: const Duration(seconds: 12),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final parsed = _parseAuthResponse(res.data!);
+    if (parsed.success && parsed.data != null) {
+      _apiKey = parsed.data!.sessionToken;
+    }
+    return parsed;
   }
 
   Future<ChessMindApiResult<ApiAuthMe>> getMe() async {
@@ -1334,6 +2145,301 @@ class ChessMindApiClient {
     return ChessMindApiResult.ok(parsed);
   }
 
+  // --- Wave 2: Live Multiplayer, Daily Percentiles & Shareable Web Links ---
+
+  Uri buildMpWebSocketUri(String gameId) {
+    final parsed = Uri.parse(_baseUrl);
+    final scheme = parsed.scheme == 'https' ? 'wss' : 'ws';
+    return parsed.replace(
+      scheme: scheme,
+      path: '${parsed.path}/v1/mp/ws/$gameId',
+      queryParameters: _apiKey.isNotEmpty ? {'token': _apiKey} : null,
+    );
+  }
+
+  Uri buildMpLobbyWebSocketUri({String? displayName}) {
+    final parsed = Uri.parse(_baseUrl);
+    final scheme = parsed.scheme == 'https' ? 'wss' : 'ws';
+    final qp = <String, String>{};
+    if (_apiKey.isNotEmpty) qp['token'] = _apiKey;
+    if (displayName != null && displayName.trim().isNotEmpty) {
+      qp['name'] = displayName.trim();
+    }
+    return parsed.replace(
+      scheme: scheme,
+      path: '${parsed.path}/v1/mp/lobby/ws',
+      queryParameters: qp.isEmpty ? null : qp,
+    );
+  }
+
+  Future<ChessMindApiResult<List<ApiOnlinePlayer>>> getMpOnlinePlayers() async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/mp/online',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/online'),
+      );
+    }
+    final list = (r['players'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ApiOnlinePlayer.fromJson)
+        .toList(growable: false);
+    return ChessMindApiResult.ok(list);
+  }
+
+  Future<ChessMindApiResult<ApiMpGameState>> createMpRoom({
+    int timeControlMs = 300000,
+    int incrementMs = 0,
+    String preferredSide = 'random',
+    String? displayName,
+    String variant = 'standard',
+    int? chess960Pos,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/mp/rooms',
+      body: {
+        'time_control_ms': timeControlMs,
+        'increment_ms': incrementMs,
+        'preferred_side': preferredSide,
+        'variant': variant,
+        'chess960_pos': ?chess960Pos,
+        if (displayName != null && displayName.trim().isNotEmpty)
+          'display_name': displayName.trim(),
+      },
+      requireAuth: true,
+      timeout: const Duration(seconds: 10),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/rooms'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiMpGameState.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiMpGameState>> joinMpRoom(
+    String roomCode, {
+    String? displayName,
+  }) async {
+    final cleanCode = Uri.encodeComponent(roomCode.trim().toUpperCase());
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/mp/rooms/$cleanCode/join',
+      body: {
+        if (displayName != null && displayName.trim().isNotEmpty)
+          'display_name': displayName.trim(),
+      },
+      requireAuth: true,
+      timeout: const Duration(seconds: 10),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/rooms/join'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiMpGameState.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiMpQueueResponse>> joinMpQueue({
+    int timeControlMs = 300000,
+    int incrementMs = 0,
+    String? displayName,
+    String variant = 'standard',
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/mp/queue',
+      body: {
+        'time_control_ms': timeControlMs,
+        'increment_ms': incrementMs,
+        'variant': variant,
+        if (displayName != null && displayName.trim().isNotEmpty)
+          'display_name': displayName.trim(),
+      },
+      requireAuth: true,
+      timeout: const Duration(seconds: 10),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/queue'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiMpQueueResponse.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiMpQueueResponse>> getMpQueueStatus() async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/mp/queue/status',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/queue/status'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiMpQueueResponse.fromJson(r));
+  }
+
+  Future<void> leaveMpQueue() async {
+    await _send(
+      method: 'DELETE',
+      pathAndQuery: '/v1/mp/queue',
+      requireAuth: true,
+      timeout: const Duration(seconds: 6),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+  }
+
+  Future<ChessMindApiResult<ApiMpGameState>> getMpGame(String gameId) async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/mp/games/${Uri.encodeComponent(gameId)}',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/games'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiMpGameState.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiMpHistoryResponse>> getMpHistory({int limit = 20}) async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/mp/history?limit=$limit',
+      requireAuth: true,
+      timeout: const Duration(seconds: 10),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/history'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiMpHistoryResponse.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiDailyStats>> submitDailyAttempt({
+    String? dayUtc,
+    required bool solved,
+    required int timeMs,
+    int mistakes = 0,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/daily/attempt',
+      body: {
+        if (dayUtc != null && dayUtc.isNotEmpty) 'day_utc': dayUtc,
+        'solved': solved,
+        'time_ms': timeMs.clamp(100, 3600000),
+        'mistakes': mistakes,
+      },
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/daily/attempt'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiDailyStats.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiDailyStats>> getDailyStats({String? dayUtc}) async {
+    final q = (dayUtc != null && dayUtc.isNotEmpty) ? '?day_utc=${Uri.encodeQueryComponent(dayUtc)}' : '';
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/daily/stats$q',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/daily/stats'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiDailyStats.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiSharedGameLink>> shareGame({
+    required String title,
+    required String white,
+    required String black,
+    required String result,
+    required String pgn,
+    double? whiteAccuracy,
+    double? blackAccuracy,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/games/share',
+      body: {
+        'title': title,
+        'white': white,
+        'black': black,
+        'result': const {'1-0', '0-1', '1/2-1/2', '*'}.contains(result) ? result : '*',
+        'pgn': pgn,
+        'white_accuracy': ?whiteAccuracy,
+        'black_accuracy': ?blackAccuracy,
+      },
+      requireAuth: true,
+      timeout: const Duration(seconds: 12),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/games/share'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiSharedGameLink.fromJson(r));
+  }
+
   Future<ChessMindApiResult<ApiSyncResponse>> pullSync() async {
     final res = await _send(
       method: 'GET',
@@ -1448,7 +2554,7 @@ class ChessMindApiClient {
       attempt++;
       try {
         final headers = <String, String>{
-          'User-Agent': 'ChessMind-Flutter/7.1',
+          if (!kIsWeb) 'User-Agent': 'ChessMind-Flutter/8.9',
           'Accept': 'application/json',
         };
         if (requireAuth && _apiKey.isNotEmpty) {
@@ -1468,6 +2574,8 @@ class ChessMindApiClient {
                 body: body != null ? jsonEncode(body) : null,
               )
               .timeout(timeout);
+        } else if (method == 'DELETE') {
+          resp = await http.delete(uri, headers: headers).timeout(timeout);
         } else {
           resp = await http.get(uri, headers: headers).timeout(timeout);
         }
@@ -1577,10 +2685,240 @@ class ChessMindApiClient {
         source: it['source'] as String? ?? 'lotus',
       );
 
-  static String _currentPlatformName() {
-    if (kIsWeb) return 'linux';
-    return currentPlatformName;
+  Future<ChessMindApiResult<List<ApiSocialPlayer>>> searchSocialUsers(
+    String query,
+  ) async {
+    final q = Uri.encodeQueryComponent(query.trim());
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/social/users/search?q=$q',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    final items = (r?['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ApiSocialPlayer.fromJson)
+        .toList(growable: false);
+    return ChessMindApiResult.ok(items);
   }
+
+  Future<ChessMindApiResult<ApiFriendsBundle>> getSocialFriends() async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/social/friends',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/social/friends'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiFriendsBundle.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<String>> sendFriendRequest(String toUserId) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/social/friends/request',
+      body: {'to_user_id': toUserId},
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    return ChessMindApiResult.ok(r?['status'] as String? ?? 'pending');
+  }
+
+  Future<ChessMindApiResult<bool>> respondFriendRequest(
+    String requesterUserId, {
+    required bool accept,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/social/friends/respond',
+      body: {'requester_user_id': requesterUserId, 'accept': accept},
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    return const ChessMindApiResult.ok(true);
+  }
+
+  Future<ChessMindApiResult<bool>> removeFriend(String friendUserId) async {
+    final res = await _send(
+      method: 'DELETE',
+      pathAndQuery: '/v1/social/friends/${Uri.encodeComponent(friendUserId)}',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    return const ChessMindApiResult.ok(true);
+  }
+
+  Future<ChessMindApiResult<ApiLeaderboardResponse>> getLeaderboard(
+    String board, {
+    int limit = 50,
+  }) async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/social/leaderboard?board=${Uri.encodeQueryComponent(board)}&limit=$limit',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/social/leaderboard'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiLeaderboardResponse.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<List<ApiClubSummary>>> listClubs({String? query}) async {
+    final q = (query != null && query.trim().isNotEmpty)
+        ? '?q=${Uri.encodeQueryComponent(query.trim())}'
+        : '';
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/social/clubs$q',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    final items = (r?['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ApiClubSummary.fromJson)
+        .toList(growable: false);
+    return ChessMindApiResult.ok(items);
+  }
+
+  Future<ChessMindApiResult<ApiClubDetail>> createClub({
+    required String name,
+    String description = '',
+    String badgeColor = 'blue',
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/social/clubs',
+      body: {
+        'name': name.trim(),
+        'description': description.trim(),
+        'badge_color': badgeColor,
+        'is_public': true,
+      },
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/social/clubs'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiClubDetail.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiClubDetail>> getClubDetail(String clubId) async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/social/clubs/${Uri.encodeComponent(clubId)}',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/social/clubs/detail'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiClubDetail.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<ApiClubDetail>> joinClub(String clubId) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/social/clubs/${Uri.encodeComponent(clubId)}/join',
+      body: const {},
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from joinClub'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiClubDetail.fromJson(r));
+  }
+
+  Future<ChessMindApiResult<bool>> leaveClub(String clubId) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/social/clubs/${Uri.encodeComponent(clubId)}/leave',
+      body: const {},
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    return const ChessMindApiResult.ok(true);
+  }
+
+  Future<ChessMindApiResult<ApiClubMessage>> postClubMessage(
+    String clubId,
+    String body,
+  ) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/social/clubs/${Uri.encodeComponent(clubId)}/messages',
+      body: {'body': body.trim()},
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from postClubMessage'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiClubMessage.fromJson(r));
+  }
+
+  static String _currentPlatformName() => currentPlatformName;
 }
 
 final chessMindApiClientProvider = Provider<ChessMindApiClient>((ref) {

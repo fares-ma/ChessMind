@@ -313,7 +313,7 @@ class AppStrings {
       case 'mistake':
         return isArabic ? 'خطأ' : 'Mistake';
       case 'blunder':
-        return isArabic ? 'غلطة فادحة' : 'Blunder';
+        return isArabic ? 'خطأ فادح' : 'Blunder';
       default:
         return key;
     }

@@ -20,7 +20,7 @@ import '../review/online_import_service.dart';
 import '../train/placement_and_roadmap.dart';
 
 /// Impeccable Pure Lotus First-Launch Onboarding:
-/// - Step 0: Direct Welcome + Instant Chess.com / Lichess Calibration (or 1-tap Stage 1 / 5-position Placement Test).
+/// - Step 0: Direct Welcome + Instant Chess.com / Lichess Calibration (or 1-tap Stage 1 / 8-position Placement Test).
 /// - Step 1: Personalized Path Reveal (verified avatar, calibrated Stage 1..14, skipped stages, icon-based Elo target with zero missing glyphs, and 1-tap Start).
 /// - Step 2: Optional Email + Password Cloud Account (only if explicitly requested).
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -43,7 +43,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   String? _statusMessage;
   VerifiedChessProfile? _verifiedProfile;
   int _importedGamesCount = 0;
-  int _estimatedElo = 1000;
+  int _estimatedElo = 200;
 
   @override
   void dispose() {
@@ -105,11 +105,16 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       }
 
       List<OnlineImportedGame> games = const [];
+      String? gamesImportWarning;
       try {
         games = _platform == 'lichess'
             ? await svc.fetchLichessGames(verified.username, maxGames: 50)
             : await svc.fetchChessComGames(verified.username, maxGames: 50);
-      } catch (_) {}
+      } catch (_) {
+        gamesImportWarning = isAr
+            ? 'تم ربط الحساب (${verified.username}) لكن تعذّر سحب المباريات الآن (حد المعدل أو الشبكة) — سنحاول المزامنة لاحقاً.'
+            : 'Linked ${verified.username}, but recent games could not be fetched right now (rate limit or network) — we will sync later.';
+      }
 
       final statsCtrl = ref.read(userStatsProvider.notifier);
       if (games.isNotEmpty) {
@@ -163,7 +168,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         _verifiedProfile = verified;
         _busy = false;
         _isError = false;
-        _statusMessage = null;
+        _statusMessage = gamesImportWarning;
         _step = 1;
       });
     } catch (_) {
@@ -214,6 +219,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       _statusMessage = null;
     });
 
+    if (!_isLoginTab && _nameCtrl.text.trim().isNotEmpty) {
+      ref.read(settingsProvider.notifier).setDisplayName(_nameCtrl.text.trim());
+    }
+
     final statsCtrl = ref.read(userStatsProvider.notifier);
     final res = _isLoginTab
         ? await statsCtrl.loginAccount(email: email, password: password)
@@ -231,8 +240,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         _isError = true;
         _statusMessage = res.error?.message ??
             (isAr
-                ? 'تعذّر الاتصال بالسيرفر — يمكنك المتابعة فوراً أوفلاين.'
-                : 'Server unreachable — you can start offline right away.');
+                ? 'تعذّر الاتصال بالسيرفر — تم حفظ الاسم محلياً ويمكنك المتابعة فوراً أوفلاين.'
+                : 'Server unreachable — saved locally and you can start offline right away.');
       });
       return;
     }
@@ -539,11 +548,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     : () {
                         ref
                             .read(userStatsProvider.notifier)
-                            .saveOnlineCalibrationElo(550);
+                            .saveOnlineCalibrationElo(100);
                         _continueAsGuest();
                       },
                 child: Text(
-                  isAr ? 'أنا مبتدئ (المرحلة 1)' : 'Start at Stage 1',
+                  isAr ? 'مبتدئ من الصفر (المرحلة 1)' : 'Start from Zero (Stage 1)',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1010,6 +1019,23 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       : (isAr ? 'إنشاء الحساب والبدء' : 'Create Account & Start'),
                 ),
               ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => showForgotPasswordSheet(
+                          context,
+                          ref,
+                          isAr,
+                          initialEmail: _emailCtrl.text.trim(),
+                        ),
+                child: Text(
+                  isAr ? 'نسيت كلمة المرور؟' : 'Forgot Password?',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+              const Divider(height: 22),
+              _OAuthButtonsRow(busy: _busy, isAr: isAr),
             ],
           ),
         ),
@@ -1304,6 +1330,25 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                                       : 'Reset Password')),
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => showForgotPasswordSheet(
+                                  context,
+                                  ref,
+                                  isAr,
+                                  initialEmail: _emailCtrl.text.trim(),
+                                ),
+                        child: Text(
+                          isAr
+                              ? 'استعادة كلمة المرور بكود البريد الإلكتروني'
+                              : 'Forgot Password? Reset via Email Code',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                      const Divider(height: 22),
+                      _OAuthButtonsRow(busy: _busy, isAr: isAr),
                     ],
                   ),
                 ),
@@ -1383,6 +1428,332 @@ Future<void> _showRecoveryCodeDialog(
           child: Text(isAr ? 'تم الحفظ' : 'Saved'),
         ),
       ],
+    ),
+  );
+}
+
+class _OAuthButtonsRow extends ConsumerStatefulWidget {
+  const _OAuthButtonsRow({required this.busy, required this.isAr});
+
+  final bool busy;
+  final bool isAr;
+
+  @override
+  ConsumerState<_OAuthButtonsRow> createState() => _OAuthButtonsRowState();
+}
+
+class _OAuthButtonsRowState extends ConsumerState<_OAuthButtonsRow> {
+  ApiAuthProviders _providers = const ApiAuthProviders(
+    googleEnabled: false,
+    appleEnabled: false,
+    emailResetEnabled: false,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final api = ref.read(chessMindApiClientProvider);
+      if (!api.isConfigured) return;
+      final res = await api.getAuthProviders();
+      if (mounted && res.success && res.data != null) {
+        setState(() => _providers = res.data!);
+      }
+    });
+  }
+
+  Future<void> _handleOAuthTap(String provider) async {
+    final isAr = widget.isAr;
+    final enabled = provider == 'apple'
+        ? _providers.appleEnabled
+        : _providers.googleEnabled;
+    if (!enabled) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            provider == 'apple'
+                ? (isAr ? 'تسجيل الدخول عبر Apple' : 'Sign in with Apple')
+                : (isAr ? 'تسجيل الدخول عبر Google' : 'Continue with Google'),
+          ),
+          content: Text(
+            isAr
+                ? 'نقطة التحقق جاهزة على السيرفر، وتعمل تلقائياً فور إضافة ${provider == 'apple' ? 'APPLE_CLIENT_ID' : 'GOOGLE_OAUTH_CLIENT_ID'} في إعدادات السيرفر (.env).'
+                : 'Backend OAuth verification is ready and activates automatically once ${provider == 'apple' ? 'APPLE_CLIENT_ID' : 'GOOGLE_OAUTH_CLIENT_ID'} is configured in server .env.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(isAr ? 'حسناً' : 'OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final tokenCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          provider == 'apple'
+              ? (isAr ? 'رمز تحقق Apple' : 'Apple Identity Token')
+              : (isAr ? 'رمز تحقق Google ID' : 'Google ID Token'),
+        ),
+        content: TextField(
+          controller: tokenCtrl,
+          decoration: InputDecoration(
+            hintText: isAr ? 'ألصق الـ ID Token هنا' : 'Paste ID token',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'إلغاء' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isAr ? 'متابعة' : 'Continue'),
+          ),
+        ],
+      ),
+    );
+    if (submitted != true || tokenCtrl.text.trim().isEmpty || !mounted) return;
+    final res = await ref.read(userStatsProvider.notifier).signInWithOAuth(
+          provider: provider,
+          idToken: tokenCtrl.text.trim(),
+        );
+    if (!mounted) return;
+    if (!res.success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.error?.message ?? 'OAuth failed')),
+      );
+    } else if (mounted) {
+      context.go('/train');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isAr = widget.isAr;
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: widget.busy ? null : () => _handleOAuthTap('google'),
+            icon: const Icon(Icons.g_mobiledata_rounded, size: 22),
+            label: Text(
+              isAr ? 'Google' : 'Google',
+              maxLines: 1,
+              softWrap: false,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: widget.busy ? null : () => _handleOAuthTap('apple'),
+            icon: const Icon(Icons.apple_rounded, size: 19),
+            label: Text(
+              isAr ? 'Apple' : 'Apple',
+              maxLines: 1,
+              softWrap: false,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> showForgotPasswordSheet(
+  BuildContext context,
+  WidgetRef ref,
+  bool isAr, {
+  String initialEmail = '',
+}) async {
+  final emailCtrl = TextEditingController(text: initialEmail);
+  final codeCtrl = TextEditingController();
+  final passCtrl = TextEditingController();
+  var step = 0; // 0 = email, 1 = verify code + new password
+  var busy = false;
+  String? error;
+  String? notice;
+
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setSheet) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          24 + MediaQuery.viewInsetsOf(ctx).bottom,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isAr ? 'استعادة كلمة المرور بالإيميل' : 'Email Password Reset',
+                style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                step == 0
+                    ? (isAr
+                        ? 'أدخل بريدك الإلكتروني لإرسال كود التحقق المكوّن من 6 أرقام.'
+                        : 'Enter your email to receive a 6-digit verification code.')
+                    : (isAr
+                        ? 'أدخل الكود المكوّن من 6 أرقام وكلمة المرور الجديدة.'
+                        : 'Enter the 6-digit code and your new password.'),
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: emailCtrl,
+                enabled: step == 0,
+                keyboardType: TextInputType.emailAddress,
+                decoration: InputDecoration(
+                  hintText: isAr ? 'البريد الإلكتروني' : 'Email',
+                  prefixIcon: const Icon(Icons.email_outlined, size: 19),
+                ),
+              ),
+              if (step == 1) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: codeCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    hintText: isAr ? 'كود التحقق (6 أرقام)' : '6-digit code',
+                    prefixIcon: const Icon(Icons.pin_outlined, size: 19),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    hintText: isAr ? 'كلمة المرور الجديدة (6+ أحرف)' : 'New Password (6+ chars)',
+                    prefixIcon: const Icon(Icons.lock_reset_rounded, size: 19),
+                  ),
+                ),
+              ],
+              if (notice != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  notice!,
+                  style: const TextStyle(color: AppColors.emerald, fontSize: 12.5),
+                ),
+              ],
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  error!,
+                  style: const TextStyle(color: AppColors.coral, fontSize: 12.5),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final email = emailCtrl.text.trim();
+                        if (step == 0) {
+                          if (!email.contains('@')) {
+                            setSheet(() => error = isAr ? 'أدخل بريداً صحيحاً' : 'Enter a valid email');
+                            return;
+                          }
+                          setSheet(() {
+                            busy = true;
+                            error = null;
+                          });
+                          final res = await ref
+                              .read(chessMindApiClientProvider)
+                              .requestPasswordReset(email: email);
+                          if (!ctx.mounted) return;
+                          setSheet(() => busy = false);
+                          if (!res.success || res.data == null) {
+                            setSheet(() => error = res.error?.message ?? 'Failed');
+                            return;
+                          }
+                          final data = res.data!;
+                          if (data.devCode != null && data.devCode!.isNotEmpty) {
+                            codeCtrl.text = data.devCode!;
+                          }
+                          setSheet(() {
+                            step = 1;
+                            notice = data.emailSent
+                                ? (isAr
+                                    ? 'تم إرسال الكود إلى بريدك الإلكتروني.'
+                                    : 'Verification code sent to your email.')
+                                : (data.devCode != null
+                                    ? (isAr ? 'تم إنشاء كود التحقق.' : 'Verification code generated.')
+                                    : (isAr
+                                        ? 'السيرفر أنشأ الطلب؛ استخدم كود الاستعادة إذا لم يكن SMTP مفعّلاً.'
+                                        : 'Request created (if SMTP is off, use your Recovery Code tab).'));
+                          });
+                        } else {
+                          if (codeCtrl.text.trim().length < 4 ||
+                              passCtrl.text.length < 6) {
+                            setSheet(() => error = isAr
+                                ? 'تحقق من الكود وكلمة المرور (6+ أحرف)'
+                                : 'Enter code and 6+ char password');
+                            return;
+                          }
+                          setSheet(() {
+                            busy = true;
+                            error = null;
+                          });
+                          final res = await ref
+                              .read(userStatsProvider.notifier)
+                              .confirmEmailPasswordReset(
+                                email: email,
+                                code: codeCtrl.text.trim(),
+                                newPassword: passCtrl.text,
+                              );
+                          if (!ctx.mounted) return;
+                          setSheet(() => busy = false);
+                          if (!res.success) {
+                            setSheet(() => error = res.error?.message ?? 'Reset failed');
+                            return;
+                          }
+                          Navigator.of(ctx).pop();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isAr
+                                      ? 'تم تحديث كلمة المرور وتسجيل الدخول ✓'
+                                      : 'Password updated & signed in ✓',
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                child: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        step == 0
+                            ? (isAr ? 'إرسال الكود' : 'Send Code')
+                            : (isAr ? 'تأكيد وتغيير كلمة المرور' : 'Confirm & Reset'),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
   );
 }

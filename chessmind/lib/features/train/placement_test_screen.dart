@@ -33,7 +33,7 @@ class PlacementTestScreen extends ConsumerStatefulWidget {
 class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
   // Phase 0: Style & Experience | Phase 1: Interactive Positions | Phase 2: Integrated Diagnosis
   int _phase = 0;
-  PlayerExperienceBand _experience = PlayerExperienceBand.casual;
+  PlayerExperienceBand _experience = PlayerExperienceBand.absoluteBeginner;
   PlayerPlayStyle _style = PlayerPlayStyle.balanced;
 
   int _index = 0;
@@ -112,6 +112,15 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
     ref.invalidate(accountSyncProvider);
 
     if (!mounted) return;
+    final settings = ref.read(settingsProvider);
+    ref
+        .read(soundServiceProvider)
+        .playVoiceClip(
+          'placement_done',
+          isArabic: settings.isArabic,
+          voiceEnabled: settings.voiceCoachEnabled,
+        )
+        .ignore();
     setState(() {
       _diagnosis = diag;
       _phase = 2;
@@ -267,6 +276,22 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                 isAr
                     ? 'ابدأ المواقف الـ 8 الآن'
                     : 'Start 8 Interactive Positions',
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                ref.read(userStatsProvider.notifier).savePlacementResult(
+                      score: 0,
+                      explicitElo: 100,
+                    );
+                _enterGuidedApp();
+              },
+              icon: const Icon(Icons.school_outlined, size: 19),
+              label: Text(
+                isAr
+                    ? 'لا أعرف قواعد الشطرنج بعد — ابدأ من الصفر'
+                    : "I don't know chess rules yet — Start from 0",
               ),
             ),
           ],

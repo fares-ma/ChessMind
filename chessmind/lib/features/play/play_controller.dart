@@ -6,10 +6,13 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess960.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/native/chessmind_rust_bridge.dart';
 import '../../core/storage/app_storage.dart';
+import '../../data/binary_opening_book.dart';
 import '../../data/opening_stats_loader.dart';
+import 'human_bot_selector.dart';
 
 /// Isolated clock state so 1-second timer ticks ONLY rebuild the clock pill
 /// and NEVER rebuild the chessboard or move list on low-spec tablets.
@@ -113,22 +116,47 @@ class PlayedMoveRecord {
 }
 
 enum TimeControlOption {
-  unlimited(0, 0, '∞', '∞'),
-  blitz3plus2(180, 2, '3+2', '3+2'),
-  blitz5(300, 0, '5+0', '5+0'),
-  rapid10(600, 0, '10+0', '10+0');
+  unlimited(0, 0, '∞', '∞', 'unlimited'),
+  bullet1(60, 0, '1+0', '1+0', 'bullet'),
+  bullet2plus1(120, 1, '2+1', '2+1', 'bullet'),
+  blitz3plus2(180, 2, '3+2', '3+2', 'blitz'),
+  blitz5(300, 0, '5+0', '5+0', 'blitz'),
+  rapid10(600, 0, '10+0', '10+0', 'rapid'),
+  rapid15plus10(900, 10, '15+10', '15+10', 'rapid');
 
   const TimeControlOption(
     this.initialSeconds,
     this.incrementSeconds,
     this.labelAr,
     this.labelEn,
+    this.category,
   );
 
   final int initialSeconds;
   final int incrementSeconds;
   final String labelAr;
   final String labelEn;
+  final String category;
+
+  String categoryLabel(bool isArabic) => switch (category) {
+    'bullet' => isArabic ? 'طلقة (Bullet)' : 'Bullet',
+    'blitz' => isArabic ? 'خاطف (Blitz)' : 'Blitz',
+    'rapid' => isArabic ? 'سريع (Rapid)' : 'Rapid',
+    _ => isArabic ? 'بدون وقت' : 'Unlimited',
+  };
+}
+
+enum GameVariant {
+  standard('standard'),
+  chess960('chess960');
+
+  const GameVariant(this.slug);
+  final String slug;
+
+  String label(bool isArabic) => switch (this) {
+        GameVariant.standard => isArabic ? 'شطرنج عادي' : 'Standard',
+        GameVariant.chess960 => isArabic ? 'شطرنج فيشر 960' : 'Chess960',
+      };
 }
 
 class PlayState {
@@ -143,12 +171,16 @@ class PlayState {
     required this.timeControl,
     required this.whiteRemainingMs,
     required this.blackRemainingMs,
+    this.variant = GameVariant.standard,
+    this.chess960Position,
+    this.initialFen = kInitialFEN,
     this.displayedValidMoves = const {},
     this.isEngineThinking = false,
     this.hintMove,
     this.evaluation,
     this.resignedSide,
     this.timeoutWinner,
+    this.isDrawAgreed = false,
     this.gameSaved = false,
     this.gameId = '',
     this.coachFeedback,
@@ -164,20 +196,29 @@ class PlayState {
   final TimeControlOption timeControl;
   final int whiteRemainingMs;
   final int blackRemainingMs;
+  final GameVariant variant;
+  final int? chess960Position;
+  final String initialFen;
   final ValidMoves displayedValidMoves;
   final bool isEngineThinking;
   final Move? hintMove;
   final EngineEvaluation? evaluation;
   final Side? resignedSide;
   final Side? timeoutWinner;
+  final bool isDrawAgreed;
   final bool gameSaved;
   final String gameId;
   final LiveCoachFeedback? coachFeedback;
 
+  bool get isChess960 => variant == GameVariant.chess960;
+
   bool get isViewingLive => viewPly == history.length;
 
+  Position get _startPosition =>
+      isChess960 ? Chess960.parseFenPosition(initialFen) : Chess.initial;
+
   Position get displayedPosition {
-    if (viewPly <= 0) return Chess.initial;
+    if (viewPly <= 0) return _startPosition;
     if (viewPly >= history.length) return position;
     return Chess.fromSetup(Setup.parseFen(history[viewPly - 1].fenAfter));
   }
@@ -188,7 +229,10 @@ class PlayState {
   }
 
   bool get isGameOver =>
-      position.isGameOver || resignedSide != null || timeoutWinner != null;
+      position.isGameOver ||
+      resignedSide != null ||
+      timeoutWinner != null ||
+      isDrawAgreed;
 
   String pgnString() {
     final result = _pgnResult();
@@ -197,6 +241,11 @@ class PlayState {
     buf.writeln('[Site "ChessMind App"]');
     buf.writeln('[White "${isLocalTwoPlayer || playerSide == Side.white ? "Player" : botLevel.nameEn}"]');
     buf.writeln('[Black "${isLocalTwoPlayer || playerSide == Side.black ? "Player" : botLevel.nameEn}"]');
+    if (isChess960) {
+      buf.writeln('[Variant "Chess960"]');
+      buf.writeln('[SetUp "1"]');
+      buf.writeln('[FEN "$initialFen"]');
+    }
     buf.writeln('[Result "$result"]');
     buf.writeln();
     for (var i = 0; i < history.length; i++) {
@@ -210,6 +259,9 @@ class PlayState {
   }
 
   String _pgnResult() {
+    if (isDrawAgreed) {
+      return '1/2-1/2';
+    }
     if (resignedSide != null) {
       return resignedSide == Side.white ? '0-1' : '1-0';
     }
@@ -234,6 +286,10 @@ class PlayState {
     TimeControlOption? timeControl,
     int? whiteRemainingMs,
     int? blackRemainingMs,
+    GameVariant? variant,
+    int? chess960Position,
+    bool clearChess960Pos = false,
+    String? initialFen,
     ValidMoves? displayedValidMoves,
     bool? isEngineThinking,
     Move? hintMove,
@@ -243,6 +299,7 @@ class PlayState {
     bool clearResigned = false,
     Side? timeoutWinner,
     bool clearTimeout = false,
+    bool? isDrawAgreed,
     bool? gameSaved,
     String? gameId,
     LiveCoachFeedback? coachFeedback,
@@ -258,12 +315,16 @@ class PlayState {
     timeControl: timeControl ?? this.timeControl,
     whiteRemainingMs: whiteRemainingMs ?? this.whiteRemainingMs,
     blackRemainingMs: blackRemainingMs ?? this.blackRemainingMs,
+    variant: variant ?? this.variant,
+    chess960Position: clearChess960Pos ? null : (chess960Position ?? this.chess960Position),
+    initialFen: initialFen ?? this.initialFen,
     displayedValidMoves: displayedValidMoves ?? this.displayedValidMoves,
     isEngineThinking: isEngineThinking ?? this.isEngineThinking,
     hintMove: clearHint ? null : (hintMove ?? this.hintMove),
     evaluation: evaluation ?? this.evaluation,
     resignedSide: clearResigned ? null : (resignedSide ?? this.resignedSide),
     timeoutWinner: clearTimeout ? null : (timeoutWinner ?? this.timeoutWinner),
+    isDrawAgreed: isDrawAgreed ?? this.isDrawAgreed,
     gameSaved: gameSaved ?? this.gameSaved,
     gameId: gameId ?? this.gameId,
     coachFeedback: clearCoach ? null : (coachFeedback ?? this.coachFeedback),
@@ -307,10 +368,18 @@ class PlayController extends Notifier<PlayState> {
     required BotLevel botLevel,
     required bool isLocalTwoPlayer,
     required TimeControlOption timeControl,
+    GameVariant variant = GameVariant.standard,
+    int? chess960Position,
   }) {
     final initMs = timeControl.initialSeconds * 1000;
+    final resolvedSp = variant == GameVariant.chess960
+        ? (chess960Position ?? Chess960.randomNumber()) % 960
+        : null;
+    final startPos = resolvedSp != null
+        ? Chess960.positionForNumber(resolvedSp)
+        : Chess.initial;
     return PlayState(
-      position: Chess.initial,
+      position: startPos,
       history: const [],
       viewPly: 0,
       playerSide: playerSide,
@@ -318,9 +387,12 @@ class PlayController extends Notifier<PlayState> {
       botLevel: botLevel,
       isLocalTwoPlayer: isLocalTwoPlayer,
       timeControl: timeControl,
+      variant: variant,
+      chess960Position: resolvedSp,
+      initialFen: startPos.fen,
       whiteRemainingMs: initMs,
       blackRemainingMs: initMs,
-      displayedValidMoves: makeLegalMoves(Chess.initial),
+      displayedValidMoves: makeLegalMoves(startPos),
       evaluation: const EngineEvaluation(centipawns: 20, depth: 0),
       gameId: 'game_${DateTime.now().millisecondsSinceEpoch}',
     );
@@ -332,6 +404,8 @@ class PlayController extends Notifier<PlayState> {
     BotLevel? botLevel,
     bool? isLocalTwoPlayer,
     TimeControlOption? timeControl,
+    GameVariant? variant,
+    int? chess960Position,
   }) {
     _sessionToken++;
     _clockTimer?.cancel();
@@ -341,23 +415,37 @@ class PlayController extends Notifier<PlayState> {
     final chosenBot = botLevel ?? state.botLevel;
     final twoPlayer = isLocalTwoPlayer ?? state.isLocalTwoPlayer;
     final tc = timeControl ?? state.timeControl;
+    final chosenVariant = variant ?? state.variant;
+    final chosenSp = chosenVariant == GameVariant.chess960
+        ? (chess960Position ?? Chess960.randomNumber()) % 960
+        : null;
 
     state = _createFreshState(
       playerSide: chosenSide,
       botLevel: chosenBot,
       isLocalTwoPlayer: twoPlayer,
       timeControl: tc,
+      variant: chosenVariant,
+      chess960Position: chosenSp,
     );
     ref.read(playClockProvider.notifier).reset(
           initialMs: tc.initialSeconds * 1000,
           isUnlimited: tc == TimeControlOption.unlimited,
         );
     final settings = ref.read(settingsProvider);
-    ref.read(soundServiceProvider).play(
-          ChessSoundType.gameStart,
-          soundEnabled: settings.soundEnabled,
-          hapticsEnabled: settings.hapticsEnabled,
-        );
+    final sound = ref.read(soundServiceProvider);
+    sound.play(
+      ChessSoundType.gameStart,
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    );
+    unawaited(
+      sound.playVoiceClip(
+        chosenVariant == GameVariant.chess960 ? 'chess960_start' : 'game_start',
+        isArabic: settings.isArabic,
+        voiceEnabled: settings.voiceCoachEnabled,
+      ),
+    );
 
     _startClockIfNeeded();
 
@@ -385,11 +473,19 @@ class PlayController extends Notifier<PlayState> {
           );
       if (next == 15000) {
         final settings = ref.read(settingsProvider);
-        ref.read(soundServiceProvider).play(
-              ChessSoundType.lowTime,
-              soundEnabled: settings.soundEnabled,
-              hapticsEnabled: settings.hapticsEnabled,
-            );
+        final sound = ref.read(soundServiceProvider);
+        sound.play(
+          ChessSoundType.lowTime,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
+        unawaited(
+          sound.playVoiceClip(
+            'low_time',
+            isArabic: settings.isArabic,
+            voiceEnabled: settings.voiceCoachEnabled,
+          ),
+        );
       }
       if (next == 0) {
         _clockTimer?.cancel();
@@ -404,11 +500,19 @@ class PlayController extends Notifier<PlayState> {
           );
       if (next == 15000) {
         final settings = ref.read(settingsProvider);
-        ref.read(soundServiceProvider).play(
-              ChessSoundType.lowTime,
-              soundEnabled: settings.soundEnabled,
-              hapticsEnabled: settings.hapticsEnabled,
-            );
+        final sound = ref.read(soundServiceProvider);
+        sound.play(
+          ChessSoundType.lowTime,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
+        unawaited(
+          sound.playVoiceClip(
+            'low_time',
+            isArabic: settings.isArabic,
+            voiceEnabled: settings.voiceCoachEnabled,
+          ),
+        );
       }
       if (next == 0) {
         _clockTimer?.cancel();
@@ -484,8 +588,18 @@ class PlayController extends Notifier<PlayState> {
     try {
       final engine = ref.read(chessEngineProvider);
       final before = evalBefore ??
-          await engine.evaluate(fenBefore, depth: 8, moveTimeMs: 220);
-      final after = await engine.evaluate(fenAfter, depth: 8, moveTimeMs: 240);
+          await engine.evaluate(
+            fenBefore,
+            depth: 8,
+            moveTimeMs: 220,
+            isChess960: state.isChess960,
+          );
+      final after = await engine.evaluate(
+        fenAfter,
+        depth: 8,
+        moveTimeMs: 240,
+        isChess960: state.isChess960,
+      );
       if (token != _sessionToken) return;
 
       final beforeCp = before.effectiveCentipawns();
@@ -545,26 +659,20 @@ class PlayController extends Notifier<PlayState> {
         ),
       );
 
-      // Play crisp human-like neural Voice Coach clip for notable moves
+      final isPromotion = state.history.isNotEmpty &&
+          state.history.last.move is NormalMove &&
+          (state.history.last.move as NormalMove).promotion != null;
+      final effectiveClip = isPromotion && voiceClip == 'good'
+          ? 'promotion'
+          : voiceClip;
+
+      // Play crisp human-like neural Voice Coach clip for move events & tactics
       final settings = ref.read(settingsProvider);
       if (settings.voiceCoachEnabled &&
-          settings.voiceAutoRead &&
-          const {
-            'brilliant',
-            'great',
-            'inaccuracy',
-            'mistake',
-            'blunder',
-            'fork',
-            'pin',
-            'skewer',
-            'back_rank',
-            'sacrifice',
-            'checkmate',
-          }.contains(voiceClip)) {
+          ChessSoundService.bundledVoiceClips.contains(effectiveClip)) {
         unawaited(
           ref.read(soundServiceProvider).playVoiceClip(
-                voiceClip,
+                effectiveClip,
                 isArabic: settings.isArabic,
                 voiceEnabled: settings.voiceCoachEnabled,
               ),
@@ -582,7 +690,9 @@ class PlayController extends Notifier<PlayState> {
         normalized is NormalMove && prevPos.board.pieceAt(normalized.to) != null;
     final isCastle = normalized is NormalMove &&
         prevPos.board.roleAt(normalized.from) == Role.king &&
-        (normalized.from.file.value - normalized.to.file.value).abs() > 1;
+        ((normalized.from.file.value - normalized.to.file.value).abs() > 1 ||
+            (prevPos.board.pieceAt(normalized.to)?.role == Role.rook &&
+                prevPos.board.pieceAt(normalized.to)?.color == prevPos.turn));
 
     final (nextPos, san) = prevPos.makeSan(normalized);
 
@@ -636,10 +746,32 @@ class PlayController extends Notifier<PlayState> {
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
     if (nextPos.isGameOver) {
+      final winner = nextPos.outcome?.winner;
+      final endSound = winner == null
+          ? ChessSoundType.gameDraw
+          : (state.isLocalTwoPlayer || winner == state.playerSide
+                ? ChessSoundType.gameWin
+                : ChessSoundType.gameLoss);
       sound.play(
-        ChessSoundType.gameEnd,
+        endSound,
         soundEnabled: settings.soundEnabled,
         hapticsEnabled: settings.hapticsEnabled,
+      );
+      final endVoice = nextPos.isCheckmate
+          ? 'checkmate'
+          : (nextPos.isStalemate
+              ? 'stalemate'
+              : (winner == null
+                  ? 'draw'
+                  : (state.isLocalTwoPlayer || winner == state.playerSide
+                      ? 'win'
+                      : 'loss')));
+      unawaited(
+        sound.playVoiceClip(
+          endVoice,
+          isArabic: settings.isArabic,
+          voiceEnabled: settings.voiceCoachEnabled,
+        ),
       );
     } else if (nextPos.isCheck) {
       sound.play(
@@ -647,12 +779,30 @@ class PlayController extends Notifier<PlayState> {
         soundEnabled: settings.soundEnabled,
         hapticsEnabled: settings.hapticsEnabled,
       );
+      if (!settings.isCoachingMode) {
+        unawaited(
+          sound.playVoiceClip(
+            'check',
+            isArabic: settings.isArabic,
+            voiceEnabled: settings.voiceCoachEnabled,
+          ),
+        );
+      }
     } else if (isCastle) {
       sound.play(
         ChessSoundType.castle,
         soundEnabled: settings.soundEnabled,
         hapticsEnabled: settings.hapticsEnabled,
       );
+      if (!settings.isCoachingMode) {
+        unawaited(
+          sound.playVoiceClip(
+            'castle',
+            isArabic: settings.isArabic,
+            voiceEnabled: settings.voiceCoachEnabled,
+          ),
+        );
+      }
     } else if (isCapture) {
       sound.play(
         ChessSoundType.capture,
@@ -676,8 +826,13 @@ class PlayController extends Notifier<PlayState> {
 
     try {
       Move? chosenMove;
-      if (state.history.length < 10) {
-        chosenMove = _pickHumanBookMove(
+      final bookPlyLimit = state.botLevel.elo <= 700
+          ? 2
+          : (state.botLevel.elo < 1000
+              ? 4
+              : (state.botLevel.elo < 1350 ? 8 : 14));
+      if (!state.isChess960 && state.history.length < bookPlyLimit) {
+        chosenMove = await _pickHumanBookMove(
           state.position,
           state.history,
           state.botLevel,
@@ -686,12 +841,43 @@ class PlayController extends Notifier<PlayState> {
 
       if (chosenMove == null) {
         final engine = ref.read(chessEngineProvider);
-        final bestUci = await engine.chooseBotMove(
-          state.position.fen,
-          state.botLevel,
-        );
-        if (bestUci != null) {
-          final parsed = Move.parse(bestUci);
+        final clock = ref.read(playClockProvider);
+        final botSide = state.playerSide.opposite;
+        final botMs = botSide == Side.white
+            ? clock.whiteRemainingMs
+            : clock.blackRemainingMs;
+        final isTimeTrouble = !clock.isUnlimited && botMs < 30000;
+
+        String? selectedUci;
+        if (state.botLevel.elo >= 1320) {
+          selectedUci = await engine.chooseBotMove(
+            state.position.fen,
+            state.botLevel,
+            isChess960: state.isChess960,
+          );
+        }
+        if (selectedUci == null) {
+          final multiPvLines = await engine.evaluateMultiPv(
+            state.position.fen,
+            depth: state.botLevel.depth,
+            multiPv: state.botLevel.elo < 1320 ? 6 : 4,
+            moveTimeMs: state.botLevel.moveTimeMs,
+            isChess960: state.isChess960,
+          );
+          selectedUci = HumanBotMoveSelector.pickMove(
+            lines: multiPvLines,
+            sideToMove: state.position.turn,
+            botElo: state.botLevel.elo,
+            isTimeTrouble: isTimeTrouble,
+          );
+          selectedUci ??= await engine.chooseBotMove(
+            state.position.fen,
+            state.botLevel,
+            isChess960: state.isChess960,
+          );
+        }
+        if (selectedUci != null) {
+          final parsed = Move.parse(selectedUci);
           if (parsed != null && state.position.isLegal(parsed)) {
             chosenMove = parsed;
           }
@@ -725,11 +911,26 @@ class PlayController extends Notifier<PlayState> {
     }
   }
 
-  Move? _pickHumanBookMove(
+  Future<Move?> _pickHumanBookMove(
     Position pos,
     List<PlayedMoveRecord> history,
     BotLevel bot,
-  ) {
+  ) async {
+    final binaryStats = await BinaryOpeningBook.instance.lookupByFen(pos.fen);
+    if (binaryStats != null && binaryStats.moves.isNotEmpty) {
+      final band = bot.elo < 1400
+          ? OpeningRatingBand.under1400
+          : (bot.elo < 1900
+              ? OpeningRatingBand.elo1400to1900
+              : OpeningRatingBand.plus1900);
+      final picked = _sampleWeightedMove(
+        pos,
+        binaryStats.forBand(band).moves,
+        bot.elo,
+      );
+      if (picked != null) return picked;
+    }
+
     final db =
         ref.read(openingStatsDatabaseProvider).value ??
         OpeningStatsDatabase.starterFallback;
@@ -740,14 +941,20 @@ class PlayController extends Notifier<PlayState> {
         : (bot.elo < 1900
             ? OpeningRatingBand.elo1400to1900
             : OpeningRatingBand.plus1900);
-    final stats = rawStats.forBand(band);
+    return _sampleWeightedMove(pos, rawStats.forBand(band).moves, bot.elo);
+  }
 
-    final exponent = bot.elo >= 1350 ? 1.4 : 0.65;
+  Move? _sampleWeightedMove(
+    Position pos,
+    List<OpeningMoveStat> statsMoves,
+    int botElo,
+  ) {
+    final exponent = botElo >= 1350 ? 1.4 : 0.65;
     final candidates = <({Move move, double weight})>[];
     var totalLegalGames = 0;
     var totalWeight = 0.0;
 
-    for (final stat in stats.moves) {
+    for (final stat in statsMoves) {
       if (stat.totalGames <= 0) continue;
       final move = Move.parse(stat.uci);
       if (move != null && pos.isLegal(move)) {
@@ -779,7 +986,12 @@ class PlayController extends Notifier<PlayState> {
     final fen = state.position.fen;
     try {
       final engine = ref.read(chessEngineProvider);
-      final eval = await engine.evaluate(fen, depth: 8, moveTimeMs: 280);
+      final eval = await engine.evaluate(
+        fen,
+        depth: 8,
+        moveTimeMs: 280,
+        isChess960: state.isChess960,
+      );
       if (token == _sessionToken && state.position.fen == fen) {
         state = state.copyWith(evaluation: eval);
       }
@@ -792,7 +1004,12 @@ class PlayController extends Notifier<PlayState> {
     final fen = state.displayedPosition.fen;
     try {
       final engine = ref.read(chessEngineProvider);
-      final eval = await engine.evaluate(fen, depth: 10, moveTimeMs: 450);
+      final eval = await engine.evaluate(
+        fen,
+        depth: 10,
+        moveTimeMs: 450,
+        isChess960: state.isChess960,
+      );
       if (token == _sessionToken && eval.bestMoveUci != null) {
         final m = Move.parse(eval.bestMoveUci!);
         if (m != null) {
@@ -821,7 +1038,7 @@ class PlayController extends Notifier<PlayState> {
       math.max(0, state.history.length - popCount),
     );
     final newPos = remaining.isEmpty
-        ? Chess.initial
+        ? state._startPosition
         : Chess.fromSetup(Setup.parseFen(remaining.last.fenAfter));
 
     state = state.copyWith(
@@ -850,7 +1067,7 @@ class PlayController extends Notifier<PlayState> {
       return;
     }
     final displayedPos = clamped <= 0
-        ? Chess.initial
+        ? state._startPosition
         : (clamped >= state.history.length
             ? state.position
             : Chess.fromSetup(Setup.parseFen(state.history[clamped - 1].fenAfter)));
@@ -861,6 +1078,46 @@ class PlayController extends Notifier<PlayState> {
     );
   }
 
+  bool offerDraw() {
+    if (state.isGameOver ||
+        state.isEngineThinking ||
+        state.history.length < 2) {
+      return false;
+    }
+
+    final agreed = state.isLocalTwoPlayer || _botAcceptsDraw();
+    if (!agreed) return false;
+
+    _sessionToken++;
+    _clockTimer?.cancel();
+    state = state.copyWith(isDrawAgreed: true, isEngineThinking: false);
+    final settings = ref.read(settingsProvider);
+    ref.read(soundServiceProvider).play(
+      ChessSoundType.gameDraw,
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    );
+    _onGameCompleted();
+    return true;
+  }
+
+  bool _botAcceptsDraw() {
+    if (state.history.length < 16) return false;
+    final evalCp = state.evaluation?.effectiveCentipawns() ?? 0;
+    final playerPovCp = state.playerSide == Side.white ? evalCp : -evalCp;
+    return playerPovCp >= -75;
+  }
+
+  void rematch({bool swapSides = false}) {
+    startNewGame(
+      playerSide: swapSides ? state.playerSide.opposite : state.playerSide,
+      botLevel: state.botLevel,
+      isLocalTwoPlayer: state.isLocalTwoPlayer,
+      timeControl: state.timeControl,
+      variant: state.variant,
+    );
+  }
+
   void resign() {
     if (state.isGameOver) return;
     _clockTimer?.cancel();
@@ -868,7 +1125,7 @@ class PlayController extends Notifier<PlayState> {
     state = state.copyWith(resignedSide: loser, isEngineThinking: false);
     final settings = ref.read(settingsProvider);
     ref.read(soundServiceProvider).play(
-      ChessSoundType.gameEnd,
+      state.isLocalTwoPlayer ? ChessSoundType.gameWin : ChessSoundType.gameLoss,
       soundEnabled: settings.soundEnabled,
       hapticsEnabled: settings.hapticsEnabled,
     );

@@ -12,7 +12,9 @@ import '../../core/audio/voice_coach_service.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/engine/cloud_eval_service.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/network/chessmind_api_client.dart';
 import '../../core/services/external_ai_coach_service.dart';
+import '../../core/services/share_card_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
@@ -62,6 +64,78 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   List<_MultiPvDisplayLine> _multiPvLines = const [];
   int _multiPvToken = 0;
   bool _showAdvancedAnalysis = false;
+  bool _showAccuracyOverlay = false;
+  final GlobalKey _accuracyCardKey = GlobalKey();
+
+  Future<void> _shareAccuracyCard(
+    BuildContext context,
+    GameReviewReport report,
+    Side side,
+    bool isAr,
+  ) async {
+    final acc = side == Side.white ? report.whiteAccuracy : report.blackAccuracy;
+    final fallback = isAr
+        ? 'تحليل ChessMind • دقتي ${acc.toStringAsFixed(1)}% (${report.moves.length} نقلة)'
+        : 'ChessMind Review • Accuracy ${acc.toStringAsFixed(1)}% (${report.moves.length} plies)';
+    final outcome = await ShareCardService.shareWidgetAsPng(
+      boundaryKey: _accuracyCardKey,
+      fileName: 'chessmind_game_highlight.png',
+      fallbackText: fallback,
+    );
+    if (!context.mounted) return;
+    final msg = switch (outcome) {
+      ShareCardOutcome.sharedNative =>
+        isAr ? 'تمت مشاركة بطاقة الدقة!' : 'Accuracy card shared!',
+      ShareCardOutcome.copiedFallback =>
+        isAr ? 'تم نسخ ملخص الدقة للحافظة' : 'Accuracy summary copied to clipboard',
+      ShareCardOutcome.failed =>
+        isAr ? 'تعذرت المشاركة' : 'Could not share',
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _shareWebGameLink(
+    BuildContext context,
+    GameReviewReport report,
+    String pgn,
+    bool isAr,
+  ) async {
+    final res = await ref.read(chessMindApiClientProvider).shareGame(
+          title: '${report.whiteName} vs ${report.blackName}',
+          white: report.whiteName,
+          black: report.blackName,
+          result: report.result,
+          pgn: pgn,
+          whiteAccuracy: report.whiteAccuracy,
+          blackAccuracy: report.blackAccuracy,
+        );
+    if (!context.mounted) return;
+    if (res.success && res.data != null && res.data!.url.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: res.data!.url));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr
+                ? 'تم نسخ رابط المباراة التفاعلي: ${res.data!.url}'
+                : 'Interactive link copied: ${res.data!.url}',
+          ),
+        ),
+      );
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: pgn));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isAr
+              ? 'تعذر رفع الرابط (أوفلاين) — تم نسخ PGN للحافظة'
+              : 'Offline fallback: PGN copied to clipboard',
+        ),
+      ),
+    );
+  }
 
   // Interactive Lotus "Show why / أظهر السبب" refutation stepper state
   List<String> _showWhyMovesUci = const [];
@@ -310,7 +384,15 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   }) async {
     final token = ++_speakToken;
     setState(() => _isSpeaking = true);
-    final ok = await _voiceCoach.speak(text, isArabic: isArabic);
+    final ok = await _voiceCoach.speak(
+      text,
+      isArabic: isArabic,
+      onFinished: () {
+        if (mounted && token == _speakToken) {
+          setState(() => _isSpeaking = false);
+        }
+      },
+    );
     if (!mounted || token != _speakToken) return;
     if (!ok) {
       setState(() => _isSpeaking = false);
@@ -383,6 +465,17 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           !identical(prev?.report, next.report)) {
         final statsNotifier = ref.read(userStatsProvider.notifier);
         statsNotifier.recordGameReviewed();
+        final curSettings = ref.read(settingsProvider);
+        final avgAcc =
+            (next.report!.whiteAccuracy + next.report!.blackAccuracy) / 2.0;
+        ref
+            .read(soundServiceProvider)
+            .playVoiceClip(
+              avgAcc >= 80.0 ? 'review_great' : 'review_improve',
+              isArabic: curSettings.isArabic,
+              voiceEnabled: curSettings.voiceCoachEnabled,
+            )
+            .ignore();
         final nowIso = DateTime.now().toUtc().toIso8601String();
         for (final m in _mistakeMoves(next.report!)) {
           String bestSan = m.bestMoveUci!;
@@ -426,6 +519,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         if (_inShowWhy || _showWhyLoading) {
           _exitShowWhy();
         }
+      }
+
+      if (!identical(prev?.report, next.report)) {
+        setState(() => _showAccuracyOverlay = next.report != null);
+      } else if (next.selectedPly != prev?.selectedPly && _showAccuracyOverlay) {
+        setState(() => _showAccuracyOverlay = false);
       }
 
       if (next.selectedPly != prev?.selectedPly) {
@@ -550,6 +649,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         actions: [
           if (report != null) ...[
             IconButton(
+              tooltip: isAr ? 'ملخص الدقة' : 'Accuracy summary',
+              onPressed: () =>
+                  setState(() => _showAccuracyOverlay = !_showAccuracyOverlay),
+              icon: Icon(
+                _showAccuracyOverlay
+                    ? Icons.analytics_rounded
+                    : Icons.analytics_outlined,
+              ),
+            ),
+            IconButton(
               tooltip: s.importPgn,
               onPressed: () => _openImportDialog(context, review, s, isAr),
               icon: const Icon(Icons.upload_file_outlined),
@@ -574,6 +683,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 isAr: isAr,
                 errorKey: review.errorKey,
                 savedGames: ref.watch(userStatsProvider).savedGames,
+                ecoDb: ref.watch(ecoDatabaseProvider).value,
                 lichessUser: settings.lichessUsername,
                 chessComUser: settings.chessComUsername,
                 isSyncing: ref.watch(accountSyncProvider).isSyncing,
@@ -1057,6 +1167,205 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     );
                   }
 
+                  Widget buildLotusReviewInsightsStrip(GameReviewReport rep) {
+                    final hasBadges = rep.badges.isNotEmpty;
+                    final hasDev = rep.firstTheoryDeviationPly != null;
+                    final hasHighlights = rep.highlights.isNotEmpty;
+                    if (!hasBadges && !hasDev && !hasHighlights) {
+                      return const SizedBox.shrink();
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (hasBadges) ...[
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final b in rep.badges)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: b.color.withValues(alpha: 0.13),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: b.color.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(b.icon, size: 14, color: b.color),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        b.label(isAr),
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: b.color,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (hasDev) ...[
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () {
+                              _exitShowWhy();
+                              ctrl.selectPly(rep.firstTheoryDeviationPly!);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .primary
+                                    .withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .primary
+                                      .withValues(alpha: 0.32),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.menu_book_rounded,
+                                    size: 17,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      isAr
+                                          ? 'انحراف عن نظريتك في النقلة #${rep.firstTheoryDeviationPly}${rep.theoryDeviationExpectedSan != null ? ' (المسار: ${rep.theoryDeviationExpectedSan})' : ''}'
+                                          : 'Left Your Theory on ply #${rep.firstTheoryDeviationPly}${rep.theoryDeviationExpectedSan != null ? ' (repertoire: ${rep.theoryDeviationExpectedSan})' : ''}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    Directionality.of(context) == TextDirection.rtl
+                                        ? Icons.chevron_left_rounded
+                                        : Icons.chevron_right_rounded,
+                                    size: 18,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (hasHighlights)
+                          SizedBox(
+                            height: 68,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: rep.highlights.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (context, idx) {
+                                final h = rep.highlights[idx];
+                                final hColor = switch (h.kind) {
+                                  GameHighlightKind.onlyMove =>
+                                    const Color(0xFF0A84FF),
+                                  GameHighlightKind.checkmateFinish =>
+                                    AppColors.emerald,
+                                  GameHighlightKind.decisiveBlunder =>
+                                    AppColors.coral,
+                                  GameHighlightKind.turningPoint =>
+                                    Theme.of(context).colorScheme.primary,
+                                };
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () {
+                                    _exitShowWhy();
+                                    ctrl.selectPly(h.ply);
+                                  },
+                                  child: Container(
+                                    width: 215,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: hColor.withValues(alpha: 0.09),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: hColor.withValues(alpha: 0.30),
+                                      ),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                h.title(isAr),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: hColor,
+                                                ),
+                                              ),
+                                            ),
+                                            Text(
+                                              '#${h.ply} ${h.san}',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: Theme.of(context)
+                                                    .hintColor,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          h.subtitle(isAr),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: Theme.of(context).hintColor,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                      ],
+                    );
+                  }
+
                   Widget buildAskAiRow(Position curPos) => Row(
                     children: [
                       Expanded(
@@ -1128,6 +1437,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                 const SizedBox(height: 8),
                                 buildKeyMomentsBar(report),
                                 const SizedBox(height: 8),
+                                buildLotusReviewInsightsStrip(report),
+                                const SizedBox(height: 8),
                               ],
                               if (currentMove != null &&
                                   currentExplanation != null) ...[
@@ -1190,7 +1501,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                           size: 18,
                                         ),
                                         label: Text(
-                                          isAr ? 'اعرض السبب / Playout' : 'Show Why / Playout',
+                                          isAr ? 'اعرض السبب / استكمل الدور' : 'Show Why / Playout',
                                         ),
                                       ),
                                       OutlinedButton.icon(
@@ -1238,82 +1549,255 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     );
                   }
 
+                  final portraitBoardSize = math
+                      .min(constraints.maxWidth, 520.0)
+                      .clamp(220.0, 520.0)
+                      .toDouble();
+
+                  Widget buildLotusPortraitHeader(GameReviewReport r) {
+                    final viewingWhite = review.orientation == Side.white;
+                    final opponent = viewingWhite ? r.blackName : r.whiteName;
+                    final String outcomeText;
+                    final Color outcomeColor;
+                    if (r.result == '1-0') {
+                      outcomeText = viewingWhite
+                          ? (isAr ? 'فوز' : 'Won')
+                          : (isAr ? 'خسارة' : 'Lost');
+                      outcomeColor =
+                          viewingWhite ? AppColors.emerald : AppColors.coral;
+                    } else if (r.result == '0-1') {
+                      outcomeText = !viewingWhite
+                          ? (isAr ? 'فوز' : 'Won')
+                          : (isAr ? 'خسارة' : 'Lost');
+                      outcomeColor =
+                          !viewingWhite ? AppColors.emerald : AppColors.coral;
+                    } else {
+                      outcomeText = isAr ? 'تعادل' : 'Draw';
+                      outcomeColor = AppColors.amber;
+                    }
+                    final playerAcc =
+                        viewingWhite ? r.whiteAccuracy : r.blackAccuracy;
+
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              isAr ? 'ضد $opponent' : 'vs. $opponent',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => setState(
+                              () => _showAccuracyOverlay = !_showAccuracyOverlay,
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: outcomeColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                '$outcomeText • ${playerAcc.toStringAsFixed(0)}%',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: outcomeColor,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
                   return ResponsiveContentBox(
                     maxWidth: 820,
                     child: ListView(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                      padding: const EdgeInsets.only(bottom: 20),
                       children: [
-                        if (review.isAnalyzing) ...[
-                          buildProgressCard(),
-                          const SizedBox(height: 10),
-                        ],
-                        if (report != null) ...[
-                          buildSummaryCard(report),
-                          const SizedBox(height: 8),
-                          buildKeyMomentsBar(report),
-                          const SizedBox(height: 8),
-                        ],
-                        Center(child: buildBoardWithEval()),
-                        const SizedBox(height: 8),
-                        if (report != null) ...[
-                          buildPlaybackRow(report),
-                          const SizedBox(height: 8),
-                        ],
-                        if (currentMove != null && currentExplanation != null)
-                          _CoachExplanationCard(
-                            move: currentMove,
-                            explanation: currentExplanation,
-                            s: s,
-                            isAr: isAr,
-                            isSpeaking: _isSpeaking,
-                            voiceEnabled: settings.voiceCoachEnabled,
-                            inShowWhy: _inShowWhy,
-                            showWhyLoading: _showWhyLoading,
-                            showWhyStep: _showWhyCursor,
-                            showWhyTotal: _showWhyMovesUci.length,
-                            repertoireMatch: repertoireMatch,
-                            onStartShowWhy: () => _startShowWhy(currentMove),
-                            onShowWhyNext:
-                                _showWhyCursor < _showWhyMovesUci.length
-                                    ? () => setState(() => _showWhyCursor++)
-                                    : null,
-                            onExitShowWhy: _exitShowWhy,
-                            onToggleSpeak: () {
-                              if (_isSpeaking) {
-                                _stopSpeaking();
-                              } else {
-                                _speakExplanation(
-                                  currentExplanation,
-                                  isArabic: isAr,
-                                );
-                              }
-                            },
+                        if (review.isAnalyzing)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                            child: buildProgressCard(),
                           ),
-                        if (report != null && !review.isAnalyzing) ...[
-                          const SizedBox(height: 8),
-                          buildAskAiRow(pos),
-                          const SizedBox(height: 10),
-                          buildAdvancedToggleCard(pos),
-                          if (_showAdvancedAnalysis) ...[
-                            const SizedBox(height: 10),
-                            buildEvalChartCard(report),
-                            const SizedBox(height: 8),
-                            _MultiPvEngineCard(
-                              s: s,
-                              isLoading: _multiPvLoading,
-                              isCloud: _multiPvIsCloud,
-                              depth: _multiPvDepth,
-                              lines: _multiPvLines,
-                              onRefresh: () => _loadMultiPv(
-                                pos,
-                                settings,
-                                force: true,
-                              ),
+                        if (report != null) buildLotusPortraitHeader(report),
+                        Center(
+                          child: SizedBox(
+                            width: portraitBoardSize,
+                            height: portraitBoardSize,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                ChessBoardWrapper(
+                                  size: portraitBoardSize,
+                                  edgeToEdge: true,
+                                  orientation: review.orientation,
+                                  boardTheme: settings.boardTheme,
+                                  pieceSet: settings.pieceSet,
+                                  showCoordinates: settings.showCoordinates,
+                                  shapes: shapes,
+                                  annotations: annotations,
+                                  animateMoves: false,
+                                  gameData: GameData(
+                                    fen: pos.fen,
+                                    playerSide: PlayerSide.none,
+                                    sideToMove: pos.turn,
+                                    validMoves: const {},
+                                    lastMove: currentMove?.move,
+                                    kingSquareInCheck: pos.isCheck
+                                        ? pos.board.kingOf(pos.turn)
+                                        : null,
+                                  ),
+                                ),
+                                if (report != null && _showAccuracyOverlay)
+                                  Positioned.fill(
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () => setState(
+                                        () => _showAccuracyOverlay = false,
+                                      ),
+                                      child: Container(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.14),
+                                        alignment: Alignment.center,
+                                        child: GestureDetector(
+                                          onTap: () => setState(
+                                            () => _showAccuracyOverlay = false,
+                                          ),
+                                          child: RepaintBoundary(
+                                            key: _accuracyCardKey,
+                                            child: _LotusAccuracyPopupCard(
+                                              report: report,
+                                              side: review.orientation,
+                                              maxWidth: math.min(
+                                                portraitBoardSize - 36,
+                                                290.0,
+                                              ),
+                                              isAr: isAr,
+                                              onShare: () => _shareAccuracyCard(
+                                                context,
+                                                report,
+                                                review.orientation,
+                                                isAr,
+                                              ),
+                                              onShareWebLink: () => _shareWebGameLink(
+                                                context,
+                                                report,
+                                                review.pgnInput,
+                                                isAr,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
-                            const SizedBox(height: 8),
-                            buildMoveChips(report),
-                          ],
-                        ],
+                          ),
+                        ),
+                        if (report != null)
+                          SizedBox(
+                            height: 82,
+                            child: _EvalChart(
+                              report: report,
+                              selectedPly: review.selectedPly,
+                              onSelectPly: (ply) {
+                                if (_showAccuracyOverlay) {
+                                  setState(() => _showAccuracyOverlay = false);
+                                }
+                                ctrl.selectPly(ply);
+                              },
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (report != null) ...[
+                                buildPlaybackRow(report),
+                                const SizedBox(height: 8),
+                                buildKeyMomentsBar(report),
+                                const SizedBox(height: 8),
+                                buildLotusReviewInsightsStrip(report),
+                                const SizedBox(height: 8),
+                              ],
+                              if (currentMove != null &&
+                                  currentExplanation != null)
+                                _CoachExplanationCard(
+                                  move: currentMove,
+                                  explanation: currentExplanation,
+                                  s: s,
+                                  isAr: isAr,
+                                  isSpeaking: _isSpeaking,
+                                  voiceEnabled: settings.voiceCoachEnabled,
+                                  inShowWhy: _inShowWhy,
+                                  showWhyLoading: _showWhyLoading,
+                                  showWhyStep: _showWhyCursor,
+                                  showWhyTotal: _showWhyMovesUci.length,
+                                  repertoireMatch: repertoireMatch,
+                                  onStartShowWhy: () =>
+                                      _startShowWhy(currentMove),
+                                  onShowWhyNext:
+                                      _showWhyCursor < _showWhyMovesUci.length
+                                          ? () =>
+                                              setState(() => _showWhyCursor++)
+                                          : null,
+                                  onExitShowWhy: _exitShowWhy,
+                                  onToggleSpeak: () {
+                                    if (_isSpeaking) {
+                                      _stopSpeaking();
+                                    } else {
+                                      _speakExplanation(
+                                        currentExplanation,
+                                        isArabic: isAr,
+                                      );
+                                    }
+                                  },
+                                ),
+                              if (report != null && !review.isAnalyzing) ...[
+                                const SizedBox(height: 8),
+                                buildAskAiRow(pos),
+                                const SizedBox(height: 10),
+                                buildAdvancedToggleCard(pos),
+                                if (_showAdvancedAnalysis) ...[
+                                  const SizedBox(height: 10),
+                                  _MultiPvEngineCard(
+                                    s: s,
+                                    isLoading: _multiPvLoading,
+                                    isCloud: _multiPvIsCloud,
+                                    depth: _multiPvDepth,
+                                    lines: _multiPvLines,
+                                    onRefresh: () => _loadMultiPv(
+                                      pos,
+                                      settings,
+                                      force: true,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  buildMoveChips(report),
+                                ],
+                              ],
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   );
@@ -2796,6 +3280,7 @@ class _EmptyReviewPrompt extends StatefulWidget {
     required this.isAr,
     required this.errorKey,
     required this.savedGames,
+    this.ecoDb,
     required this.lichessUser,
     required this.chessComUser,
     required this.isSyncing,
@@ -2810,6 +3295,7 @@ class _EmptyReviewPrompt extends StatefulWidget {
   final bool isAr;
   final String? errorKey;
   final List<SavedGame> savedGames;
+  final EcoDatabase? ecoDb;
   final String lichessUser;
   final String chessComUser;
   final bool isSyncing;
@@ -3059,6 +3545,63 @@ class _EmptyReviewPromptState extends State<_EmptyReviewPrompt> {
                     isAr: isAr,
                     onTrainOpenings: () => context.push('/openings'),
                     onDrillMistakes: () => context.push('/flashcards'),
+                  ),
+                );
+              },
+            ),
+
+            Builder(
+              builder: (context) {
+                final openingSummary = LocalOpeningStatsHelper.summarize(
+                  savedGames,
+                  ecoDb: widget.ecoDb,
+                  userHandles: {lichessUser, chessComUser},
+                );
+                if (openingSummary == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: LotusElevatedCard(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          isAr
+                              ? 'أقوى وأضعف افتتاحياتك (${openingSummary.totalGamesAnalyzed} مباراة)'
+                              : 'Your Openings Performance (${openingSummary.totalGamesAnalyzed} games)',
+                          style:
+                              Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _LocalOpeningStatTile(
+                                label: isAr ? 'الأقوى' : 'Strongest',
+                                opening: openingSummary.strongest.name,
+                                detail:
+                                    '${openingSummary.strongest.winRatePct.round()}% (${openingSummary.strongest.games})',
+                                color: AppColors.emerald,
+                              ),
+                            ),
+                            if (openingSummary.weakest != null) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _LocalOpeningStatTile(
+                                  label: isAr ? 'تحتاج تحسين' : 'Needs Work',
+                                  opening: openingSummary.weakest!.name,
+                                  detail:
+                                      '${openingSummary.weakest!.winRatePct.round()}% (${openingSummary.weakest!.games})',
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -3490,6 +4033,162 @@ class _AccuracyPill extends StatelessWidget {
   }
 }
 
+class _LotusAccuracyPopupCard extends StatelessWidget {
+  const _LotusAccuracyPopupCard({
+    required this.report,
+    required this.side,
+    required this.maxWidth,
+    required this.isAr,
+    this.onShare,
+    this.onShareWebLink,
+  });
+
+  final GameReviewReport report;
+  final Side side;
+  final double maxWidth;
+  final bool isAr;
+  final VoidCallback? onShare;
+  final VoidCallback? onShareWebLink;
+
+  static const _orderedClasses = <MoveClassification>[
+    MoveClassification.book,
+    MoveClassification.brilliant,
+    MoveClassification.best,
+    MoveClassification.good,
+    MoveClassification.inaccuracy,
+    MoveClassification.mistake,
+    MoveClassification.blunder,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final acc = side == Side.white ? report.whiteAccuracy : report.blackAccuracy;
+    final cardBg = isDark ? AppColors.darkSurface : Colors.white;
+    final headerBg = isDark
+        ? AppColors.lotusExplanationBarDark
+        : AppColors.lotusExplanationBarLight;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        width: maxWidth,
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.22),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: double.infinity,
+              color: headerBg,
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+              child: Column(
+                children: [
+                  Text(
+                    '${acc.toStringAsFixed(1)}%',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? AppColors.darkText : AppColors.lightText,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    isAr
+                        ? 'دقتك • الأداء التقديري ${report.performanceEloFor(side)} Elo'
+                        : 'Your Accuracy • Est. ${report.performanceEloFor(side)} Elo',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < _orderedClasses.length; i++) ...[
+                    if (i == 4) const SizedBox(height: 6),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3.5),
+                      child: Row(
+                        children: [
+                          LotusMoveClassCircle(
+                            classification: _orderedClasses[i],
+                            size: 21,
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            width: 24,
+                            child: Text(
+                              '${report.countFor(side, _orderedClasses[i])}',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: _orderedClasses[i].color,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _orderedClasses[i].lotusLabel(isAr),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (onShare != null) ...[
+                    const SizedBox(height: 6),
+                    TextButton.icon(
+                      onPressed: onShare,
+                      icon: const Icon(Icons.ios_share_rounded, size: 16),
+                      label: Text(
+                        isAr ? 'مشاركة بطاقة الدقة' : 'Share Accuracy Card',
+                      ),
+                    ),
+                  ],
+                  if (onShareWebLink != null)
+                    TextButton.icon(
+                      onPressed: onShareWebLink,
+                      icon: const Icon(Icons.link_rounded, size: 16),
+                      label: Text(
+                        isAr ? 'رابط ويب تفاعلي' : 'Share Web Link',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _EvalChart extends StatelessWidget {
   const _EvalChart({
     required this.report,
@@ -3508,6 +4207,7 @@ class _EvalChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final spots = <FlSpot>[
       FlSpot(0, _toChartY(report.initialEval)),
       ...report.moves.map(
@@ -3530,14 +4230,14 @@ class _EvalChart extends StatelessWidget {
             HorizontalLine(
               y: 0,
               color: Colors.grey.withValues(alpha: 0.35),
-              strokeWidth: 1,
+              strokeWidth: 0.9,
             ),
           ],
           verticalLines: [
             VerticalLine(
               x: selectedPly.toDouble(),
-              color: AppColors.amber,
-              strokeWidth: 2,
+              color: Colors.grey.withValues(alpha: 0.55),
+              strokeWidth: 1.2,
             ),
           ],
         ),
@@ -3553,26 +4253,91 @@ class _EvalChart extends StatelessWidget {
         lineBarsData: [
           LineChartBarData(
             spots: spots,
-            isCurved: true,
-            curveSmoothness: 0.18,
-            color: AppColors.emerald,
-            barWidth: 2.2,
+            isCurved: false,
+            color: Theme.of(context).colorScheme.primary,
+            barWidth: 1.6,
             dotData: const FlDotData(show: false),
             belowBarData: BarAreaData(
               show: true,
               cutOffY: 0,
               applyCutOffY: true,
-              color: Colors.white.withValues(alpha: 0.24),
+              color: Colors.white.withValues(alpha: isDark ? 0.14 : 0.48),
             ),
             aboveBarData: BarAreaData(
               show: true,
               cutOffY: 0,
               applyCutOffY: true,
-              color: Colors.black.withValues(alpha: 0.35),
+              color: const Color(0xFF0A1219).withValues(alpha: isDark ? 0.85 : 0.94),
             ),
           ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+
+class _LocalOpeningStatTile extends StatelessWidget {
+  const _LocalOpeningStatTile({
+    required this.label,
+    required this.opening,
+    required this.detail,
+    required this.color,
+  });
+
+  final String label;
+  final String opening;
+  final String detail;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ),
+              Text(
+                detail,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            opening,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }

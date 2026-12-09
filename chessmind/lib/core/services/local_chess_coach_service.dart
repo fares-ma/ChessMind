@@ -131,8 +131,10 @@ class LocalChessCoachService {
       }
     }
 
-    final mainPvSan = topLine != null ? _pvToSan(pos, topLine.pv) : (bestSan ?? '');
-    final altPvSan = altLine != null ? _pvToSan(pos, altLine.pv, maxPlies: 3) : '';
+    final mainPvSan =
+        '\u2066${topLine != null ? _pvToSan(pos, topLine.pv) : (bestSan ?? '')}\u2069';
+    final altPvSan =
+        altLine != null ? '\u2066${_pvToSan(pos, altLine.pv, maxPlies: 3)}\u2069' : '';
     final scoreLabel = topLine?.scoreLabel() ?? context.evaluationText ?? '0.0';
 
     // Detect undefended / hanging pieces of the side to move
@@ -253,9 +255,11 @@ class LocalChessCoachService {
     } else {
       // Strategic plan + top candidate moves
       if (bestSan != null && bestSan.isNotEmpty) {
+        final isolatedBest = '\u2066$bestSan\u2069';
+        final isolatedScore = '\u2066$scoreLabel\u2069';
         sentences.add(
           isArabic
-              ? 'أفضل نقلة لـ$sideAr في هذا الموقف هي $bestSan (التقييم: $scoreLabel)، مع التكملة الرئيسية: $mainPvSan.'
+              ? 'أفضل نقلة لـ$sideAr في هذا الموقف هي $isolatedBest (التقييم: $isolatedScore)، مع التكملة الرئيسية: $mainPvSan.'
               : 'The top move for $sideEn here is $bestSan (eval: $scoreLabel), following the main line: $mainPvSan.',
         );
       }

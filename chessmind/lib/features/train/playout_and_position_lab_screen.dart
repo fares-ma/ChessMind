@@ -298,44 +298,62 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isAr ? 'ميدان Playout و«اعرض السبب»' : 'Coach Playout & Show Why',
+          isAr ? 'ميدان الاستكمال و«اعرض السبب»' : 'Coach Playout & Show Why',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final boardSize = math
-                .min(constraints.maxWidth - 24, constraints.maxHeight * 0.48)
-                .clamp(200.0, 440.0);
+            final isPhonePortrait = constraints.maxWidth < 600;
+            final boardSize = isPhonePortrait
+                ? constraints.maxWidth
+                : math
+                    .min(constraints.maxWidth - 24, constraints.maxHeight * 0.48)
+                    .clamp(200.0, 440.0);
             return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              padding: EdgeInsets.fromLTRB(
+                isPhonePortrait ? 0 : 16,
+                8,
+                isPhonePortrait ? 0 : 16,
+                24,
+              ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 920),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final m in PlayoutChallengeMode.values)
-                              Padding(
-                                padding: const EdgeInsetsDirectional.only(end: 8),
-                                child: ChoiceChip(
-                                  label: Text(m.title(isAr)),
-                                  selected: _mode == m,
-                                  onSelected: (_) => setState(() => _loadMode(m)),
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isPhonePortrait ? 16 : 0,
+                        ),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final m in PlayoutChallengeMode.values)
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(end: 8),
+                                  child: ChoiceChip(
+                                    label: Text(m.title(isAr)),
+                                    selected: _mode == m,
+                                    onSelected: (_) => setState(() => _loadMode(m)),
+                                  ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),
                       if (_mode == PlayoutChallengeMode.surviveDraw25)
                         Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
+                          padding: EdgeInsets.fromLTRB(
+                            isPhonePortrait ? 16 : 0,
+                            0,
+                            isPhonePortrait ? 16 : 0,
+                            8,
+                          ),
                           child: Chip(
                             label: Text(
                               isAr
@@ -347,6 +365,7 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
                       Center(
                         child: ChessBoardWrapper(
                           size: boardSize,
+                          edgeToEdge: isPhonePortrait,
                           gameData: gd,
                           orientation: _playerSide,
                           boardTheme: settings.boardTheme,
@@ -576,19 +595,26 @@ class _PositionAnalyzerScreenState
       }
     }
 
-    Widget buildBoardPane(double size) => Row(
+    Widget buildBoardPane(
+      double size, {
+      bool edgeToEdge = false,
+      double evalWidth = 22,
+      double evalGap = 8,
+    }) =>
+        Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             ChessEvalBar(
               centipawns: _eval?.centipawns,
               mateIn: _eval?.mateIn,
               orientationWhiteBottom: _orientation == Side.white,
-              width: 22,
+              width: evalWidth,
               height: size,
             ),
-            const SizedBox(width: 8),
+            if (evalGap > 0) SizedBox(width: evalGap),
             ChessBoardWrapper(
               size: size,
+              edgeToEdge: edgeToEdge,
               gameData: gd,
               orientation: _orientation,
               boardTheme: settings.boardTheme,
@@ -650,7 +676,11 @@ class _PositionAnalyzerScreenState
                           padding: const EdgeInsets.only(bottom: 4),
                           child: Text(
                             '${l.rank}. [${l.scoreLabel()}] ${l.pv.take(5).join(' ')}',
-                            style: const TextStyle(fontFamily: 'monospace'),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                     ],
@@ -692,7 +722,7 @@ class _PositionAnalyzerScreenState
                     );
                   },
                   icon: const Icon(Icons.play_arrow_rounded),
-                  label: Text(isAr ? 'Playout هنا' : 'Playout Here'),
+                  label: Text(isAr ? 'استكمل الدور هنا' : 'Playout Here'),
                 ),
                 FilledButton.icon(
                   onPressed: () {
@@ -752,6 +782,29 @@ class _PositionAnalyzerScreenState
                     ),
                   ),
                 ],
+              );
+            }
+            final isPhonePortrait = c.maxWidth < 600;
+            if (isPhonePortrait) {
+              const evalWidth = 12.0;
+              final boardSize = (c.maxWidth - evalWidth).clamp(180.0, 600.0);
+              return SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  children: [
+                    buildBoardPane(
+                      boardSize,
+                      edgeToEdge: true,
+                      evalWidth: evalWidth,
+                      evalGap: 0,
+                    ),
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: buildTelemetryPanel(),
+                    ),
+                  ],
+                ),
               );
             }
             final boardSize = math

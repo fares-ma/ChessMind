@@ -4,13 +4,15 @@ import UIKit
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, AVSpeechSynthesizerDelegate {
   private let tts = AVSpeechSynthesizer()
   private let reminderIdentifier = "chessmind_daily_reminder"
   private let coachAnalysisIdentifier = "chessmind_coach_analysis"
 
   private var oauthChannel: FlutterMethodChannel?
   private var reminderChannel: FlutterMethodChannel?
+  private var ttsChannel: FlutterMethodChannel?
+  private var appIconChannel: FlutterMethodChannel?
   private var pendingOAuthCallbackUri: String?
   private var pendingNotificationRoute: String?
 
@@ -19,6 +21,7 @@ import UserNotifications
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
+    tts.delegate = self
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -97,6 +100,7 @@ import UserNotifications
       name: "com.chessmind.chessmind/tts",
       binaryMessenger: messenger
     )
+    self.ttsChannel = channel
 
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
@@ -105,6 +109,7 @@ import UserNotifications
       case "stop":
         if let self = self {
           _ = self.tts.stopSpeaking(at: .immediate)
+          try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         result(true)
       case "speak":
@@ -121,16 +126,48 @@ import UserNotifications
         _ = self.tts.stopSpeaking(at: .immediate)
 
         let utterance = AVSpeechUtterance(string: text)
-        let voiceLang = lang.lowercased().hasPrefix("ar") ? "ar-SA" : "en-US"
-        utterance.voice = AVSpeechSynthesisVoice(language: voiceLang)
-          ?? AVSpeechSynthesisVoice(language: "en-US")
+        utterance.voice = self.bestVoice(for: lang)
         utterance.rate = self.clampedRate(rate)
 
-        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setCategory(
+          .playback,
+          options: [.duckOthers, .mixWithOthers]
+        )
         try? AVAudioSession.sharedInstance().setActive(true)
 
         self.tts.speak(utterance)
         result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    let iconCh = FlutterMethodChannel(
+      name: "com.chessmind.chessmind/app_icon",
+      binaryMessenger: messenger
+    )
+    self.appIconChannel = iconCh
+    iconCh.setMethodCallHandler { call, result in
+      switch call.method {
+      case "supportsAlternateIcons":
+        result(UIApplication.shared.supportsAlternateIcons)
+      case "setAlternateIcon":
+        guard UIApplication.shared.supportsAlternateIcons else {
+          result(false)
+          return
+        }
+        let args = call.arguments as? [String: Any]
+        let iconName = (args?["iconName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target: String? = (iconName?.isEmpty == false) ? iconName : nil
+        if UIApplication.shared.alternateIconName == target {
+          result(true)
+          return
+        }
+        UIApplication.shared.setAlternateIconName(target) { error in
+          DispatchQueue.main.async {
+            result(error == nil)
+          }
+        }
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -277,5 +314,35 @@ import UserNotifications
 
   private func clampedRate(_ r: Double) -> Float {
     return min(max(Float(r * 0.5), 0.25), 0.65)
+  }
+
+  private func bestVoice(for lang: String) -> AVSpeechSynthesisVoice? {
+    let all = AVSpeechSynthesisVoice.speechVoices()
+    let isArabic = lang.lowercased().hasPrefix("ar")
+    let prefixes = isArabic ? ["ar-eg", "ar-sa", "ar"] : ["en-us", "en-gb", "en"]
+    for prefix in prefixes {
+      let matches = all
+        .filter { $0.language.lowercased().hasPrefix(prefix) }
+        .sorted { $0.quality.rawValue > $1.quality.rawValue }
+      if let top = matches.first {
+        return top
+      }
+    }
+    return AVSpeechSynthesisVoice(language: isArabic ? "ar-SA" : "en-US")
+      ?? AVSpeechSynthesisVoice(language: "en-US")
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    DispatchQueue.main.async { [weak self] in
+      self?.ttsChannel?.invokeMethod("onFinished", arguments: nil)
+    }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    DispatchQueue.main.async { [weak self] in
+      self?.ttsChannel?.invokeMethod("onFinished", arguments: nil)
+    }
   }
 }

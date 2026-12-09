@@ -42,8 +42,12 @@ def default_sync_state() -> dict[str, Any]:
         "xp": 0,
         "streak_score": 0,
         "last_trained_date": None,
+        "last_streak_recovery_date": None,
         "trained_dates": [],
         "daily_activity": {},
+        "preferred_moves": {},
+        "accent_theme": "lotusOrange",
+        "app_icon": "classic",
         "daily_checklist": {
             "date": None,
             "opening_done": False,
@@ -1141,12 +1145,17 @@ def merge_sync_state(
 
     s_elo_dt = try_parse_iso_utc(sp.get("puzzle_elo_updated_at")) or server_dt
     c_elo_dt = clamp_ts(cp.get("puzzle_elo_updated_at"), max_dt, clamped_client_dt, "profile_stats.puzzle_elo_updated_at", conflicts)
-    if "puzzle_elo" in (client_state_raw.get("profile_stats") or {}) and (c_elo_dt > s_elo_dt or server_state_raw is None):
-        mp["puzzle_elo"] = max(400, min(2800, int(cp.get("puzzle_elo", 800) or 800)))
+    raw_cp = client_state_raw.get("profile_stats") or {}
+    if "puzzle_elo" in raw_cp and (c_elo_dt > s_elo_dt or server_state_raw is None):
+        mp["puzzle_elo"] = max(100, min(2800, int(cp.get("puzzle_elo", 200) or 200)))
         mp["puzzle_streak"] = max(0, int(cp.get("puzzle_streak", 0) or 0))
         mp["puzzle_elo_updated_at"] = fmt_iso(c_elo_dt)
     else:
-        mp["puzzle_elo"] = max(400, min(2800, int(sp.get("puzzle_elo", 800) or 800)))
+        mp["puzzle_elo"] = max(100, min(2800, int(sp.get("puzzle_elo", 200) or 200)))
+        if "puzzle_streak" in raw_cp and (c_elo_dt > s_elo_dt or server_state_raw is None):
+            mp["puzzle_streak"] = max(0, int(cp.get("puzzle_streak", 0) or 0))
+        else:
+            mp["puzzle_streak"] = max(0, int(sp.get("puzzle_streak", 0) or 0))
         mp["puzzle_elo_updated_at"] = fmt_iso(s_elo_dt)
 
     # theme_stats: fold camelCase/aliases onto canonical snake_case keys
@@ -1230,10 +1239,16 @@ def merge_sync_state(
     c_set = _deep_fill(default_sync_state()["settings"], c.get("settings"))
     s_set_dt = try_parse_iso_utc(s_set.get("updated_at")) or server_dt
     c_set_dt = clamp_ts(c_set.get("updated_at"), max_dt, clamped_client_dt, "settings.updated_at", conflicts)
-    has_client_settings = bool(client_state_raw.get("settings"))
+    raw_c_settings = client_state_raw.get("settings")
+    has_client_settings = isinstance(raw_c_settings, dict) and len(raw_c_settings) > 0
     if has_client_settings and (c_set_dt > s_set_dt or server_state_raw is None):
-        c_set["updated_at"] = fmt_iso(c_set_dt)
-        merged["settings"] = c_set
+        merged_set = deepcopy(s_set)
+        for k, v in raw_c_settings.items():
+            if v is not None:
+                merged_set[k] = deepcopy(v)
+        merged_set = _deep_fill(default_sync_state()["settings"], merged_set)
+        merged_set["updated_at"] = fmt_iso(c_set_dt)
+        merged["settings"] = merged_set
     else:
         merged["settings"] = s_set
 
@@ -1349,4 +1364,47 @@ def merge_sync_state(
         merged["placement_result"] = deepcopy(spl)
 
     new_server_ts = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # Merge last_streak_recovery_date (lexicographically latest valid YYYY-MM-DD)
+    s_rec = s.get("last_streak_recovery_date")
+    c_rec = c.get("last_streak_recovery_date")
+    rec_candidates = [
+        str(x).strip()
+        for x in (s_rec, c_rec)
+        if isinstance(x, str) and len(x.strip()) == 10
+    ]
+    merged["last_streak_recovery_date"] = max(rec_candidates) if rec_candidates else None
+
+    # Merge preferred_moves (union of Fen4 -> UCI overrides; newer client wins per key)
+    s_pref = s.get("preferred_moves") if isinstance(s.get("preferred_moves"), dict) else {}
+    c_pref = c.get("preferred_moves") if isinstance(c.get("preferred_moves"), dict) else {}
+    m_pref: dict[str, str] = {}
+    for k_raw, v_raw in s_pref.items():
+        if isinstance(k_raw, str) and isinstance(v_raw, str) and k_raw.strip() and v_raw.strip():
+            m_pref[k_raw.strip()] = v_raw.strip().lower()
+    if clamped_client_dt >= server_dt or server_state_raw is None:
+        for k_raw, v_raw in c_pref.items():
+            if isinstance(k_raw, str) and isinstance(v_raw, str) and k_raw.strip() and v_raw.strip():
+                m_pref[k_raw.strip()] = v_raw.strip().lower()
+    else:
+        for k_raw, v_raw in c_pref.items():
+            if isinstance(k_raw, str) and isinstance(v_raw, str) and k_raw.strip() and v_raw.strip():
+                m_pref.setdefault(k_raw.strip(), v_raw.strip().lower())
+    merged["preferred_moves"] = m_pref
+
+    # Merge top-level appearance preferences (client wins when newer, preserves 27-key settings contract)
+    s_accent = s.get("accent_theme") if isinstance(s.get("accent_theme"), str) and s.get("accent_theme").strip() else "lotusOrange"
+    c_accent = c.get("accent_theme") if isinstance(c.get("accent_theme"), str) and c.get("accent_theme").strip() else None
+    if c_accent is not None and (clamped_client_dt > server_dt or server_state_raw is None):
+        merged["accent_theme"] = c_accent.strip()
+    else:
+        merged["accent_theme"] = s_accent
+
+    s_icon = s.get("app_icon") if isinstance(s.get("app_icon"), str) and s.get("app_icon").strip() else "classic"
+    c_icon = c.get("app_icon") if isinstance(c.get("app_icon"), str) and c.get("app_icon").strip() else None
+    if c_icon is not None and (clamped_client_dt > server_dt or server_state_raw is None):
+        merged["app_icon"] = c_icon.strip()
+    else:
+        merged["app_icon"] = s_icon
+
     return new_server_ts, merged, conflicts

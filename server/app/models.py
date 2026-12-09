@@ -268,7 +268,7 @@ ALLOWED_SETTINGS_KEYS: frozenset[str] = frozenset(
 class GuestAuthRequest(StrictModel):
     device_id: str = Field(..., min_length=4, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
-    platform: Literal["android", "ios", "windows", "macos", "linux"] = "android"
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
 
 
 class RegisterRequest(StrictModel):
@@ -277,7 +277,7 @@ class RegisterRequest(StrictModel):
     display_name: str | None = Field(default=None, max_length=64)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
-    platform: Literal["android", "ios", "windows", "macos", "linux"] = "android"
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
     guest_token: str | None = Field(default=None, max_length=256)
     client_updated_at: str | None = Field(default=None, max_length=64)
     client_state: dict[str, Any] | None = None
@@ -288,7 +288,7 @@ class LoginRequest(StrictModel):
     password: str = Field(..., min_length=1, max_length=128)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
-    platform: Literal["android", "ios", "windows", "macos", "linux"] = "android"
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
     guest_token: str | None = Field(default=None, max_length=256)
     client_updated_at: str | None = Field(default=None, max_length=64)
     client_state: dict[str, Any] | None = None
@@ -305,7 +305,7 @@ class RecoverPasswordRequest(StrictModel):
     new_password: str = Field(..., min_length=6, max_length=128)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
-    platform: Literal["android", "ios", "windows", "macos", "linux"] = "android"
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
 
 
 class AuthResponse(StrictModel):
@@ -347,7 +347,7 @@ class SyncPushRequest(StrictModel):
     schema_version: Literal[1] = 1
     client_app: Literal["maui", "flutter"]
     device_id: str = Field(..., min_length=1, max_length=128)
-    platform: Literal["android", "ios", "windows", "macos", "linux"]
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"]
     client_updated_at: str
     state: dict[str, Any]
 
@@ -363,3 +363,88 @@ class SyncPushRequest(StrictModel):
                     f"Unexpected properties in state.settings (additionalProperties: false): {', '.join(extra_keys)}"
                 )
         return self
+
+
+class MpCreateRoomRequest(StrictModel):
+    time_control_ms: int = Field(default=300_000, ge=30_000, le=3_600_000)
+    increment_ms: int = Field(default=0, ge=0, le=60_000)
+    preferred_side: Literal["random", "white", "black"] = "random"
+    display_name: str | None = Field(default=None, max_length=48)
+    variant: Literal["standard", "chess960"] = "standard"
+    chess960_pos: int | None = Field(default=None, ge=0, le=959)
+
+
+class MpJoinRoomRequest(StrictModel):
+    display_name: str | None = Field(default=None, max_length=48)
+
+
+class MpQueueRequest(StrictModel):
+    time_control_ms: int = Field(default=300_000, ge=30_000, le=3_600_000)
+    increment_ms: int = Field(default=0, ge=0, le=60_000)
+    display_name: str | None = Field(default=None, max_length=48)
+    variant: Literal["standard", "chess960"] = "standard"
+
+
+class FriendRequestBody(StrictModel):
+    to_user_id: str = Field(..., min_length=2, max_length=64)
+
+
+class FriendRespondBody(StrictModel):
+    requester_user_id: str = Field(..., min_length=2, max_length=64)
+    accept: bool = True
+
+
+class CreateClubRequest(StrictModel):
+    name: str = Field(..., min_length=2, max_length=64)
+    description: str = Field(default="", max_length=280)
+    badge_color: Literal["blue", "emerald", "gold", "purple", "crimson", "obsidian"] = "blue"
+    is_public: bool = True
+
+
+class ClubMessageRequest(StrictModel):
+    body: str = Field(..., min_length=1, max_length=400)
+
+
+class OAuthGoogleRequest(StrictModel):
+    id_token: str = Field(..., min_length=10, max_length=4096)
+    device_id: str | None = Field(default=None, max_length=128)
+    client_app: Literal["maui", "flutter"] = "flutter"
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
+
+
+class OAuthAppleRequest(StrictModel):
+    identity_token: str = Field(..., min_length=10, max_length=4096)
+    display_name: str | None = Field(default=None, max_length=64)
+    device_id: str | None = Field(default=None, max_length=128)
+    client_app: Literal["maui", "flutter"] = "flutter"
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "ios"
+
+
+class ForgotPasswordRequest(StrictModel):
+    email: str = Field(..., min_length=5, max_length=254)
+
+
+class ResetPasswordRequest(StrictModel):
+    email: str = Field(..., min_length=5, max_length=254)
+    code: str = Field(..., min_length=4, max_length=16)
+    new_password: str = Field(..., min_length=6, max_length=128)
+    device_id: str | None = Field(default=None, max_length=128)
+    client_app: Literal["maui", "flutter"] = "flutter"
+    platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
+
+
+class DailyAttemptRequest(StrictModel):
+    day_utc: str | None = Field(default=None, max_length=16)
+    solved: bool = True
+    time_ms: int = Field(..., ge=100, le=3_600_000)
+    mistakes: int = Field(default=0, ge=0, le=50)
+
+
+class ShareGameRequest(StrictModel):
+    title: str = Field(default="ChessMind Game", max_length=140)
+    white: str = Field(default="White", max_length=80)
+    black: str = Field(default="Black", max_length=80)
+    result: Literal["1-0", "0-1", "1/2-1/2", "*"] = "*"
+    pgn: str = Field(..., min_length=2, max_length=65_536)
+    white_accuracy: float | None = Field(default=None, ge=0.0, le=100.0)
+    black_accuracy: float | None = Field(default=None, ge=0.0, le=100.0)

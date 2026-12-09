@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/network/chessmind_api_client.dart';
+import '../../core/platform/platform_compat.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/storage/local_chess_db.dart';
 import '../../core/theme/app_theme.dart';
@@ -35,6 +36,8 @@ class PuzzlesState {
     this.rushScore = 0,
     this.rushStrikesLeft = 3,
     this.rushSecondsLeft = 180,
+    this.isDailyPuzzle = false,
+    this.dailyStats,
   });
 
   final String? selectedTheme;
@@ -61,6 +64,8 @@ class PuzzlesState {
   final int rushScore;
   final int rushStrikesLeft;
   final int rushSecondsLeft;
+  final bool isDailyPuzzle;
+  final ApiDailyStats? dailyStats;
 
   ChessPuzzle get currentPuzzle => filteredPuzzles[puzzleIndex];
 
@@ -119,6 +124,9 @@ class PuzzlesState {
     int? rushScore,
     int? rushStrikesLeft,
     int? rushSecondsLeft,
+    bool? isDailyPuzzle,
+    ApiDailyStats? dailyStats,
+    bool clearDailyStats = false,
   }) => PuzzlesState(
     selectedTheme: clearTheme ? null : (selectedTheme ?? this.selectedTheme),
     selectedBracketId: clearBracket
@@ -141,6 +149,8 @@ class PuzzlesState {
     rushScore: rushScore ?? this.rushScore,
     rushStrikesLeft: rushStrikesLeft ?? this.rushStrikesLeft,
     rushSecondsLeft: rushSecondsLeft ?? this.rushSecondsLeft,
+    isDailyPuzzle: isDailyPuzzle ?? this.isDailyPuzzle,
+    dailyStats: clearDailyStats ? null : (dailyStats ?? this.dailyStats),
   );
 }
 
@@ -151,6 +161,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   Timer? _rushTimer;
   bool _disposed = false;
   int _shardLoadToken = 0;
+  DateTime _puzzleStartedAt = DateTime.now();
   PuzzlesDatabase _activeDb = PuzzlesDatabase.fallback;
 
   static Move _norm(Position pos, Move m) =>
@@ -378,7 +389,9 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     int rushScore = 0,
     int rushStrikesLeft = rushMaxStrikes,
     int rushSecondsLeft = rushDurationSeconds,
+    bool isDailyPuzzle = false,
   }) {
+    _puzzleStartedAt = DateTime.now();
     final puzzle = list[index];
     Position pos = Chess.fromSetup(Setup.parseFen(puzzle.fen));
     Move? setupMove;
@@ -414,6 +427,8 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       rushScore: rushScore,
       rushStrikesLeft: rushStrikesLeft,
       rushSecondsLeft: rushSecondsLeft,
+      isDailyPuzzle: isDailyPuzzle,
+      dailyStats: null,
     );
   }
 
@@ -585,10 +600,10 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     }
   }
 
-  void openCustomPuzzle(ChessPuzzle puzzle) {
+  void openCustomPuzzle(ChessPuzzle puzzle, {bool isDaily = false}) {
     _cancelRushTimer();
     final existingIdx = _activeDb.allPuzzles.indexWhere((p) => p.id == puzzle.id);
-    if (existingIdx >= 0) {
+    if (existingIdx >= 0 && !isDaily) {
       openPuzzleById(puzzle.id);
       return;
     }
@@ -598,7 +613,34 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       list: <ChessPuzzle>[puzzle, ..._activeDb.allPuzzles],
       index: 0,
       nearMyElo: false,
+      isDailyPuzzle: isDaily,
     );
+  }
+
+  void setDailyStatsForTest(ApiDailyStats stats) {
+    state = state.copyWith(dailyStats: stats);
+  }
+
+  void _maybeSubmitDailyAttempt(bool solvedCleanly) {
+    if (!state.isDailyPuzzle || isFlutterTestEnv) return;
+    if (!ref.read(settingsProvider).useCloudServer) return;
+    final api = ref.read(chessMindApiClientProvider);
+    if (!api.isConfigured) return;
+    final elapsedMs = DateTime.now()
+        .difference(_puzzleStartedAt)
+        .inMilliseconds
+        .clamp(300, 3600000);
+    api
+        .submitDailyAttempt(
+          solved: true,
+          timeMs: elapsedMs,
+          mistakes: solvedCleanly ? 0 : 1,
+        )
+        .then((res) {
+      if (!_disposed && res.success && res.data != null) {
+        state = state.copyWith(dailyStats: res.data);
+      }
+    }).ignore();
   }
 
   void retryPuzzle() {
@@ -655,6 +697,20 @@ class PuzzlesController extends Notifier<PuzzlesState> {
 
   void showHint() {
     if (state.isRushMode || state.status == PuzzleStatus.solved) return;
+    final settings = ref.read(settingsProvider);
+    final sound = ref.read(soundServiceProvider);
+    sound.play(
+      ChessSoundType.hint,
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    );
+    sound
+        .playVoiceClip(
+          'puzzle_hint',
+          isArabic: settings.isArabic,
+          voiceEnabled: settings.voiceCoachEnabled,
+        )
+        .ignore();
     final nextHint = (state.hintStep + 1).clamp(1, 2);
     state = state.copyWith(hintStep: nextHint, madeMistakeInAttempt: true);
   }
@@ -720,6 +776,13 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         ChessSoundType.wrong,
         soundEnabled: settings.soundEnabled,
         hapticsEnabled: settings.hapticsEnabled,
+      );
+      unawaited(
+        sound.playVoiceClip(
+          'puzzle_retry',
+          isArabic: settings.isArabic,
+          voiceEnabled: settings.voiceCoachEnabled,
+        ),
       );
 
       if (state.isRushMode) {
@@ -794,6 +857,26 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         puzzleRating: state.currentPuzzle.rating,
         solvedCleanly: clean,
       );
+      final updatedStreak = ref.read(userStatsProvider).puzzleStreak;
+      final String voiceClip;
+      if (state.isDailyPuzzle) {
+        voiceClip = 'daily_complete';
+      } else if (clean && updatedStreak == 10) {
+        voiceClip = 'streak_10';
+      } else if (clean && updatedStreak == 5) {
+        voiceClip = 'streak_5';
+      } else if (clean && updatedStreak > 0 && updatedStreak % 3 == 0) {
+        voiceClip = 'streak_up';
+      } else {
+        voiceClip = 'puzzle_correct';
+      }
+      unawaited(
+        sound.playVoiceClip(
+          voiceClip,
+          isArabic: settings.isArabic,
+          voiceEnabled: settings.voiceCoachEnabled,
+        ),
+      );
       state = state.copyWith(
         position: currentPos,
         moveCursor: nextCursor,
@@ -801,6 +884,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         hintStep: 0,
         lastMove: lastMove,
       );
+      _maybeSubmitDailyAttempt(clean);
       return;
     }
 

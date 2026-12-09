@@ -5,23 +5,245 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/engine/chess_engine_service.dart';
+import '../../core/native/chessmind_rust_bridge.dart';
+import '../../core/network/chessmind_api_client.dart';
+import '../../core/platform/platform_compat.dart';
+import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/binary_opening_book.dart';
+import '../../data/eco_database_loader.dart';
+import '../../data/openings_data.dart';
 import '../../data/sample_games_data.dart';
+import '../openings/openings_controller.dart';
 
 enum MoveClassification {
-  brilliant('brilliant', '!!', Color(0xFF22D3EE)),
-  best('best', '★', AppColors.emerald),
-  book('book', '📖', Color(0xFFA78BFA)),
-  good('good', '✓', Color(0xFF4ADE80)),
-  inaccuracy('inaccuracy', '?!', AppColors.amber),
-  mistake('mistake', '?', AppColors.orange),
-  blunder('blunder', '??', AppColors.coral);
+  brilliant('brilliant', '!', Color(0xFF3B82F6)),
+  best('best', '★', Color(0xFF22C55E)),
+  book('book', '📖', Color(0xFFFF6A00)),
+  good('good', '✓', Color(0xFF4BBA3A)),
+  inaccuracy('inaccuracy', '?', Color(0xFFF59E0B)),
+  mistake('mistake', '✕', Color(0xFFFB923C)),
+  blunder('blunder', '??', Color(0xFFEF4444));
 
   const MoveClassification(this.key, this.symbol, this.color);
 
   final String key;
   final String symbol;
   final Color color;
+
+  String lotusLabel(bool isArabic) => switch (this) {
+    MoveClassification.book => isArabic ? 'نقلة نظرية' : 'Your Theory',
+    MoveClassification.brilliant => isArabic ? 'نقلة عبقرية' : 'Brilliant',
+    MoveClassification.best => isArabic ? 'الأفضل' : 'Best Move',
+    MoveClassification.good => isArabic ? 'نقلة جيدة' : 'Good Move',
+    MoveClassification.inaccuracy => isArabic ? 'غير دقيقة' : 'Inaccuracy',
+    MoveClassification.mistake => isArabic ? 'خطأ' : 'Mistake',
+    MoveClassification.blunder => isArabic ? 'خطأ فادح' : 'Blunder',
+  };
+}
+
+enum GameHighlightKind { onlyMove, turningPoint, decisiveBlunder, checkmateFinish }
+
+class GameHighlight {
+  const GameHighlight({
+    required this.kind,
+    required this.ply,
+    required this.san,
+    required this.moverSide,
+    required this.titleAr,
+    required this.titleEn,
+    required this.subtitleAr,
+    required this.subtitleEn,
+  });
+
+  final GameHighlightKind kind;
+  final int ply;
+  final String san;
+  final Side moverSide;
+  final String titleAr;
+  final String titleEn;
+  final String subtitleAr;
+  final String subtitleEn;
+
+  String title(bool isArabic) => isArabic ? titleAr : titleEn;
+  String subtitle(bool isArabic) => isArabic ? subtitleAr : subtitleEn;
+}
+
+enum PostGameBadgeKind {
+  giantSlayer,
+  sprinter,
+  marathon,
+  sharpshooter;
+
+  String label(bool isArabic) => switch (this) {
+    PostGameBadgeKind.giantSlayer => isArabic ? 'قاتل العمالقة' : 'Giant Slayer',
+    PostGameBadgeKind.sprinter => isArabic ? 'حسم سريع' : 'Sprinter',
+    PostGameBadgeKind.marathon => isArabic ? 'ماراثون صمود' : 'Marathon',
+    PostGameBadgeKind.sharpshooter => isArabic ? 'دقة قناص' : 'Sharpshooter',
+  };
+
+  IconData get icon => switch (this) {
+    PostGameBadgeKind.giantSlayer => Icons.bolt_rounded,
+    PostGameBadgeKind.sprinter => Icons.speed_rounded,
+    PostGameBadgeKind.marathon => Icons.timer_rounded,
+    PostGameBadgeKind.sharpshooter => Icons.gps_fixed_rounded,
+  };
+
+  Color get color => switch (this) {
+    PostGameBadgeKind.giantSlayer => AppColors.lotusOrange,
+    PostGameBadgeKind.sprinter => AppColors.emerald,
+    PostGameBadgeKind.marathon => const Color(0xFF0A84FF),
+    PostGameBadgeKind.sharpshooter => AppColors.violet,
+  };
+}
+
+class LocalOpeningWinRate {
+  const LocalOpeningWinRate({
+    required this.name,
+    required this.games,
+    required this.wins,
+    required this.draws,
+    required this.losses,
+  });
+
+  final String name;
+  final int games;
+  final int wins;
+  final int draws;
+  final int losses;
+
+  double get winRatePct => games <= 0 ? 0.0 : (wins * 100.0) / games;
+  double get scoreRatePct =>
+      games <= 0 ? 0.0 : ((wins + 0.5 * draws) * 100.0) / games;
+}
+
+class LocalOpeningSummary {
+  const LocalOpeningSummary({
+    required this.totalGamesAnalyzed,
+    required this.strongest,
+    this.weakest,
+  });
+
+  final int totalGamesAnalyzed;
+  final LocalOpeningWinRate strongest;
+  final LocalOpeningWinRate? weakest;
+}
+
+class LocalOpeningStatsHelper {
+  const LocalOpeningStatsHelper._();
+
+  static String _normalizePgnSlug(String urlOrName) {
+    final seg = urlOrName.trim().split('/').last;
+    return seg
+        .replaceAll('-', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static LocalOpeningSummary? summarize(
+    List<SavedGame> games, {
+    EcoDatabase? ecoDb,
+    Set<String> userHandles = const {},
+  }) {
+    if (games.isEmpty) return null;
+
+    final handles = userHandles
+        .map((h) => h.trim().toLowerCase())
+        .where((h) => h.isNotEmpty)
+        .toSet()
+      ..addAll(const {'you', 'player', 'أنت'});
+
+    final buckets = <String, ({int w, int d, int l})>{};
+
+    for (final g in games) {
+      if (g.pgn.trim().isEmpty) continue;
+      try {
+        final parsed = PgnGame.parsePgn(g.pgn);
+        var opening = (parsed.headers['Opening'] ?? '').trim();
+        if (opening.isEmpty || opening == '?') {
+          final ecoUrl = (parsed.headers['ECOUrl'] ?? '').trim();
+          if (ecoUrl.isNotEmpty) {
+            opening = _normalizePgnSlug(ecoUrl);
+          }
+        }
+        if ((opening.isEmpty || opening == '?') && ecoDb != null) {
+          Position pos = PgnGame.startingPosition(parsed.headers);
+          final ucis = <String>[];
+          for (final node in parsed.moves.mainline()) {
+            final mv = pos.parseSan(node.san);
+            if (mv == null) break;
+            final norm = mv is NormalMove ? pos.normalizeMove(mv) : mv;
+            ucis.add(norm.uci);
+            pos = pos.playUnchecked(norm);
+            if (ucis.length >= 16) break;
+          }
+          opening = ecoDb.detect(ucis)?.nameEn ?? '';
+        }
+        if (opening.isEmpty || opening == '?') continue;
+
+        final wLower = g.white.trim().toLowerCase();
+        final bLower = g.black.trim().toLowerCase();
+        final isW = handles.contains(wLower);
+        final isB = handles.contains(bLower);
+        final res = g.result.trim();
+
+        int addW = 0, addD = 0, addL = 0;
+        if (res == '1/2-1/2') {
+          addD = 1;
+        } else if (isB && !isW) {
+          if (res == '0-1') {
+            addW = 1;
+          } else if (res == '1-0') {
+            addL = 1;
+          } else {
+            continue;
+          }
+        } else {
+          if (res == '1-0') {
+            addW = 1;
+          } else if (res == '0-1') {
+            addL = 1;
+          } else {
+            continue;
+          }
+        }
+
+        final cur = buckets[opening] ?? (w: 0, d: 0, l: 0);
+        buckets[opening] = (
+          w: cur.w + addW,
+          d: cur.d + addD,
+          l: cur.l + addL,
+        );
+      } catch (_) {}
+    }
+
+    if (buckets.isEmpty) return null;
+
+    final list = buckets.entries
+        .map(
+          (e) => LocalOpeningWinRate(
+            name: e.key,
+            games: e.value.w + e.value.d + e.value.l,
+            wins: e.value.w,
+            draws: e.value.d,
+            losses: e.value.l,
+          ),
+        )
+        .toList(growable: false);
+
+    list.sort((a, b) {
+      final cmp = b.scoreRatePct.compareTo(a.scoreRatePct);
+      if (cmp != 0) return cmp;
+      return b.games.compareTo(a.games);
+    });
+
+    final totalAnalyzed = list.fold<int>(0, (acc, e) => acc + e.games);
+    return LocalOpeningSummary(
+      totalGamesAnalyzed: totalAnalyzed,
+      strongest: list.first,
+      weakest: list.length >= 2 ? list.last : null,
+    );
+  }
 }
 
 class AnalyzedMove {
@@ -38,6 +260,10 @@ class AnalyzedMove {
     required this.bestMoveUci,
     required this.centipawnLoss,
     required this.classification,
+    this.secondBestGapCp,
+    this.isOnlyMove = false,
+    this.isUserRepertoireMove = false,
+    this.expectedTheorySan,
   });
 
   final int ply;
@@ -52,6 +278,10 @@ class AnalyzedMove {
   final String? bestMoveUci;
   final int centipawnLoss;
   final MoveClassification classification;
+  final int? secondBestGapCp;
+  final bool isOnlyMove;
+  final bool isUserRepertoireMove;
+  final String? expectedTheorySan;
 }
 
 class GameReviewReport {
@@ -64,6 +294,13 @@ class GameReviewReport {
     required this.moves,
     required this.whiteAccuracy,
     required this.blackAccuracy,
+    this.estimatedWhiteElo,
+    this.estimatedBlackElo,
+    this.highlights = const [],
+    this.badges = const [],
+    this.firstTheoryDeviationPly,
+    this.theoryDeviationExpectedSan,
+    this.openingName,
   });
 
   final String whiteName;
@@ -74,6 +311,24 @@ class GameReviewReport {
   final List<AnalyzedMove> moves;
   final double whiteAccuracy;
   final double blackAccuracy;
+  final int? estimatedWhiteElo;
+  final int? estimatedBlackElo;
+  final List<GameHighlight> highlights;
+  final List<PostGameBadgeKind> badges;
+  final int? firstTheoryDeviationPly;
+  final String? theoryDeviationExpectedSan;
+  final String? openingName;
+
+  int performanceEloFor(Side side) {
+    final explicit = side == Side.white ? estimatedWhiteElo : estimatedBlackElo;
+    if (explicit != null) return explicit;
+    final acc = side == Side.white ? whiteAccuracy : blackAccuracy;
+    return GameReviewService.estimatePerformanceElo(
+      accuracy: acc,
+      blunders: countFor(side, MoveClassification.blunder),
+      mistakes: countFor(side, MoveClassification.mistake),
+    );
+  }
 
   int countFor(Side side, MoveClassification cls) =>
       moves.where((m) => m.moverSide == side && m.classification == cls).length;
@@ -148,6 +403,33 @@ class ReviewState {
 }
 
 class GameReviewService {
+  static String normalizeFen4(String fen) {
+    final parts = fen.trim().split(RegExp(r'\s+'));
+    if (parts.length < 4) return fen.trim();
+    return '${parts[0]} ${parts[1]} ${parts[2]} ${parts[3]}';
+  }
+
+  static Map<String, Map<String, String>> buildRepertoireLookup(
+    Iterable<OpeningLine> lines,
+  ) {
+    final map = <String, Map<String, String>>{};
+    for (final line in lines) {
+      try {
+        Position pos = Chess.initial;
+        for (final rawUci in line.movesUci) {
+          final mv = Move.parse(rawUci);
+          if (mv == null || !pos.isLegal(mv)) break;
+          final norm = mv is NormalMove ? pos.normalizeMove(mv) : mv;
+          final key = normalizeFen4(pos.fen);
+          final (nextPos, san) = pos.makeSan(norm);
+          map.putIfAbsent(key, () => <String, String>{})[norm.uci] = san;
+          pos = nextPos;
+        }
+      } catch (_) {}
+    }
+    return map;
+  }
+
   static double _winPct(EngineEvaluation eval, Side side) {
     final wProb = eval.whiteWinProbability();
     return side == Side.white ? wProb * 100.0 : (1.0 - wProb) * 100.0;
@@ -158,15 +440,36 @@ class GameReviewService {
     return (103.1668 * math.exp(-0.04354 * clamped) - 3.1669).clamp(0.0, 100.0);
   }
 
+  static int estimatePerformanceElo({
+    required double accuracy,
+    required int blunders,
+    required int mistakes,
+  }) {
+    final acc = accuracy.clamp(0.0, 100.0);
+    // Calibrated curve: 50% -> ~650, 70% -> ~1150, 82% -> ~1500, 92% -> ~1950, 98% -> ~2400.
+    final raw = (250 + math.pow(acc / 100.0, 1.85) * 2250).round();
+    final penalty = blunders * 140 + mistakes * 60;
+    return (raw - penalty).clamp(100, 2600);
+  }
+
   static MoveClassification classify({
     required int ply,
     required int centipawnLoss,
     required bool isBestMove,
     required bool gaveMate,
     required double winDrop,
+    int? secondBestGapCp,
+    bool isRepertoireMove = false,
+    bool isBookMove = false,
   }) {
-    if (gaveMate || (isBestMove && centipawnLoss == 0 && ply > 8 && winDrop <= 0.5)) {
-      return ply > 12 && gaveMate ? MoveClassification.brilliant : MoveClassification.best;
+    if ((isRepertoireMove || isBookMove) && centipawnLoss <= 35) {
+      return MoveClassification.book;
+    }
+    if (gaveMate && (secondBestGapCp ?? 0) >= 220 && ply > 8) {
+      return MoveClassification.brilliant;
+    }
+    if (isBestMove && (secondBestGapCp ?? 0) >= 220 && ply > 6) {
+      return MoveClassification.brilliant;
     }
     if (ply <= 4 && centipawnLoss <= 30) return MoveClassification.book;
     if (isBestMove || centipawnLoss <= 15) return MoveClassification.best;
@@ -181,6 +484,9 @@ class GameReviewService {
     String black,
     String result,
     String initialFen,
+    String? openingName,
+    int? whiteElo,
+    int? blackElo,
     List<({Move move, String san, String fenBefore, String fenAfter, Side side})> plies,
   })? parsePgnMoves(String rawPgn) {
     final trimmed = rawPgn.trim();
@@ -210,11 +516,22 @@ class GameReviewService {
 
     if (plies.isEmpty) return null;
 
+    final opHdr = (game.headers['Opening'] ?? '').trim();
+    final ecoUrl = (game.headers['ECOUrl'] ?? '').trim();
+    final opName = opHdr.isNotEmpty && opHdr != '?'
+        ? opHdr
+        : (ecoUrl.isNotEmpty
+            ? ecoUrl.split('/').last.replaceAll('-', ' ').trim()
+            : null);
+
     return (
       white: game.headers['White'] ?? 'White',
       black: game.headers['Black'] ?? 'Black',
       result: game.headers['Result'] ?? '*',
       initialFen: initialFen,
+      openingName: opName,
+      whiteElo: int.tryParse((game.headers['WhiteElo'] ?? '').trim()),
+      blackElo: int.tryParse((game.headers['BlackElo'] ?? '').trim()),
       plies: plies,
     );
   }
@@ -226,6 +543,11 @@ class GameReviewService {
     int? moveTimeMs,
     void Function(int completed, int total)? onProgress,
     bool Function()? isCancelled,
+    Map<String, Map<String, String>>? userRepertoireByFenKey,
+    int? userRating,
+    int? opponentRating,
+    Side? userSide,
+    String? openingName,
   }) async {
     final parsed = parsePgnMoves(pgn);
     if (parsed == null) {
@@ -234,37 +556,69 @@ class GameReviewService {
 
     final total = parsed.plies.length;
     final evals = <EngineEvaluation>[];
-
-    final initEval = await engine.evaluate(
-      parsed.initialFen,
-      depth: depth,
-      moveTimeMs: moveTimeMs,
-    );
-    evals.add(initEval);
-    onProgress?.call(0, total);
+    final secondGaps = <int?>[];
 
     for (var i = 0; i < total; i++) {
       if (isCancelled?.call() == true) {
         throw StateError('cancelled');
       }
       final ply = parsed.plies[i];
-      final ev = await engine.evaluate(
-        ply.fenAfter,
+      final lines = await engine.evaluateMultiPv(
+        ply.fenBefore,
         depth: depth,
+        multiPv: 2,
         moveTimeMs: moveTimeMs,
       );
-      evals.add(ev);
-      onProgress?.call(i + 1, total);
+      if (lines.isNotEmpty) {
+        final l1 = lines.first;
+        final ev = EngineEvaluation(
+          centipawns: l1.centipawns,
+          mateIn: l1.mateIn,
+          bestMoveUci: l1.pv.isNotEmpty ? l1.pv.first : null,
+          pv: l1.pv,
+          depth: l1.depth,
+        );
+        evals.add(ev);
+        if (lines.length >= 2) {
+          final sign = ply.side == Side.white ? 1 : -1;
+          final s1 = lines[0].effectiveCentipawns() * sign;
+          final s2 = lines[1].effectiveCentipawns() * sign;
+          secondGaps.add(math.max(0, s1 - s2));
+        } else {
+          secondGaps.add(null);
+        }
+      } else {
+        final ev = await engine.evaluate(
+          ply.fenBefore,
+          depth: depth,
+          moveTimeMs: moveTimeMs,
+        );
+        evals.add(ev);
+        secondGaps.add(null);
+      }
+      onProgress?.call(i, total);
     }
 
+    final finalEval = await engine.evaluate(
+      parsed.plies.last.fenAfter,
+      depth: depth,
+      moveTimeMs: moveTimeMs,
+    );
+    evals.add(finalEval);
+    onProgress?.call(total, total);
+
+    final initEval = evals.first;
     final analyzed = <AnalyzedMove>[];
     final whiteAccuracies = <double>[];
     final blackAccuracies = <double>[];
+    int? firstDeviationPly;
+    String? deviationExpectedSan;
 
     for (var i = 0; i < total; i++) {
       final ply = parsed.plies[i];
       final evalBefore = evals[i];
       final evalAfter = evals[i + 1];
+      final gapCp = secondGaps[i];
 
       final beforeScore = evalBefore.effectiveCentipawns();
       final afterScore = evalAfter.effectiveCentipawns();
@@ -283,8 +637,29 @@ class GameReviewService {
         blackAccuracies.add(moveAcc);
       }
 
-      final bestUci = evalBefore.bestMoveUci;
+      final fenKey = normalizeFen4(ply.fenBefore);
+      final repMap = userRepertoireByFenKey?[fenKey];
       final playedUci = ply.move.uci;
+      final isUserRep = repMap != null && repMap.containsKey(playedUci);
+      String? expectedSan;
+      if (repMap != null && repMap.isNotEmpty && !isUserRep) {
+        expectedSan = repMap.values.first;
+        if (firstDeviationPly == null) {
+          firstDeviationPly = i + 1;
+          deviationExpectedSan = expectedSan;
+        }
+      }
+
+      var isBook = false;
+      if (!isUserRep && i < 12) {
+        final bookLookup =
+            await BinaryOpeningBook.instance.lookupByFen(ply.fenBefore);
+        if (bookLookup != null) {
+          isBook = bookLookup.moves.any((m) => m.uci == playedUci);
+        }
+      }
+
+      final bestUci = evalBefore.bestMoveUci;
       final isBest = bestUci != null && bestUci == playedUci;
       final gaveMate = ply.san.endsWith('#');
 
@@ -294,7 +669,12 @@ class GameReviewService {
         isBestMove: isBest,
         gaveMate: gaveMate,
         winDrop: winDrop,
+        secondBestGapCp: gapCp,
+        isRepertoireMove: isUserRep,
+        isBookMove: isBook,
       );
+
+      final onlyMove = isBest && (gapCp ?? 0) >= 220 && (i + 1) > 6;
 
       analyzed.add(
         AnalyzedMove(
@@ -310,6 +690,10 @@ class GameReviewService {
           bestMoveUci: bestUci,
           centipawnLoss: cpl,
           classification: cls,
+          secondBestGapCp: gapCp,
+          isOnlyMove: onlyMove,
+          isUserRepertoireMove: isUserRep,
+          expectedTheorySan: expectedSan,
         ),
       );
     }
@@ -318,6 +702,24 @@ class GameReviewService {
         ? 100.0
         : (values.reduce((a, b) => a + b) / values.length).clamp(0.0, 100.0);
 
+    final whiteAcc = avg(whiteAccuracies);
+    final blackAcc = avg(blackAccuracies);
+
+    final highlights = _extractHighlights(analyzed);
+    final effUserSide = userSide ?? Side.white;
+    final effUserRating = userRating ??
+        (effUserSide == Side.white ? parsed.whiteElo : parsed.blackElo);
+    final effOppRating = opponentRating ??
+        (effUserSide == Side.white ? parsed.blackElo : parsed.whiteElo);
+    final badges = _computeBadges(
+      result: parsed.result,
+      totalPlies: total,
+      userSide: effUserSide,
+      userAccuracy: effUserSide == Side.white ? whiteAcc : blackAcc,
+      userRating: effUserRating,
+      opponentRating: effOppRating,
+    );
+
     return GameReviewReport(
       whiteName: parsed.white,
       blackName: parsed.black,
@@ -325,9 +727,285 @@ class GameReviewService {
       initialFen: parsed.initialFen,
       initialEval: initEval,
       moves: analyzed,
-      whiteAccuracy: avg(whiteAccuracies),
-      blackAccuracy: avg(blackAccuracies),
+      whiteAccuracy: whiteAcc,
+      blackAccuracy: blackAcc,
+      estimatedWhiteElo: estimatePerformanceElo(
+        accuracy: whiteAcc,
+        blunders: analyzed
+            .where((m) => m.moverSide == Side.white && m.classification == MoveClassification.blunder)
+            .length,
+        mistakes: analyzed
+            .where((m) => m.moverSide == Side.white && m.classification == MoveClassification.mistake)
+            .length,
+      ),
+      estimatedBlackElo: estimatePerformanceElo(
+        accuracy: blackAcc,
+        blunders: analyzed
+            .where((m) => m.moverSide == Side.black && m.classification == MoveClassification.blunder)
+            .length,
+        mistakes: analyzed
+            .where((m) => m.moverSide == Side.black && m.classification == MoveClassification.mistake)
+            .length,
+      ),
+      highlights: highlights,
+      badges: badges,
+      firstTheoryDeviationPly: firstDeviationPly,
+      theoryDeviationExpectedSan: deviationExpectedSan,
+      openingName: openingName ?? parsed.openingName,
     );
+  }
+
+  /// Hydrates a full [GameReviewReport] from a remote `/v1/engine/game` response
+  /// and caches ply evaluations in the local Rust Zobrist table.
+  static GameReviewReport fromServerReport(
+    ApiGameAnalysisResponse apiReport, {
+    required String pgn,
+    Map<String, Map<String, String>>? userRepertoireByFenKey,
+    int? userRating,
+    Side? userSide,
+    String? openingName,
+  }) {
+    final parsed = parsePgnMoves(pgn);
+    final pgnPlies = parsed?.plies;
+    final analyzed = <AnalyzedMove>[];
+    int? firstDeviationPly;
+    String? deviationExpectedSan;
+
+    for (var i = 0; i < apiReport.plies.length; i++) {
+      final p = apiReport.plies[i];
+      final side = p.moverSide == 'b' ? Side.black : Side.white;
+      final parsedPly = (pgnPlies != null && i < pgnPlies.length)
+          ? pgnPlies[i]
+          : null;
+      final move = parsedPly?.move ?? Move.parse(p.uci) ?? Move.parse('e2e4')!;
+
+      final evalBefore = EngineEvaluation(
+        centipawns: p.evalBeforeCp,
+        mateIn: p.mateBefore,
+        bestMoveUci: p.bestMoveUci,
+        pv: p.bestMoveUci != null ? [p.bestMoveUci!] : const [],
+        depth: 12,
+      );
+      final evalAfter = EngineEvaluation(
+        centipawns: p.evalAfterCp,
+        mateIn: p.mateAfter,
+        depth: 12,
+      );
+
+      final fenKey = normalizeFen4(p.fenBefore);
+      final repMap = userRepertoireByFenKey?[fenKey];
+      final isUserRep = repMap != null && repMap.containsKey(move.uci);
+      String? expectedSan;
+      if (repMap != null && repMap.isNotEmpty && !isUserRep) {
+        expectedSan = repMap.values.first;
+        if (firstDeviationPly == null) {
+          firstDeviationPly = p.ply;
+          deviationExpectedSan = expectedSan;
+        }
+      }
+
+      final cls = switch (p.classification) {
+        'book' => MoveClassification.book,
+        'brilliant' => MoveClassification.brilliant,
+        'best' => MoveClassification.best,
+        'good' => MoveClassification.good,
+        'inaccuracy' => MoveClassification.inaccuracy,
+        'mistake' => MoveClassification.mistake,
+        'blunder' => MoveClassification.blunder,
+        _ => MoveClassification.good,
+      };
+
+      analyzed.add(
+        AnalyzedMove(
+          ply: p.ply,
+          san: p.san,
+          uci: move.uci,
+          move: move,
+          fenBefore: p.fenBefore,
+          fenAfter: p.fenAfter,
+          moverSide: side,
+          evalBefore: evalBefore,
+          evalAfter: evalAfter,
+          centipawnLoss: p.centipawnLoss,
+          bestMoveUci: p.bestMoveUci,
+          classification: cls,
+          isOnlyMove: cls == MoveClassification.brilliant && p.ply > 6,
+          isUserRepertoireMove: isUserRep,
+          expectedTheorySan: expectedSan,
+        ),
+      );
+
+      try {
+        if (p.bestMoveUci != null && p.bestMoveUci!.isNotEmpty) {
+          ChessMindRustBridge.instance.putCachedEval(
+            p.fenBefore,
+            evalCp: p.evalBeforeCp,
+            mateIn: p.mateBefore,
+            bestMove: p.bestMoveUci!,
+            pv: [p.bestMoveUci!],
+            depth: 12,
+          );
+        }
+      } catch (_) {}
+    }
+
+    final firstPly = apiReport.plies.isNotEmpty ? apiReport.plies.first : null;
+    final initEval = firstPly != null
+        ? EngineEvaluation(
+            centipawns: firstPly.evalBeforeCp,
+            mateIn: firstPly.mateBefore,
+            bestMoveUci: firstPly.bestMoveUci,
+            pv: firstPly.bestMoveUci != null
+                ? [firstPly.bestMoveUci!]
+                : const [],
+            depth: 12,
+          )
+        : const EngineEvaluation(centipawns: 20, depth: 10);
+
+    final effUserSide = userSide ?? Side.white;
+    final effUserRating = userRating ??
+        (effUserSide == Side.white ? parsed?.whiteElo : parsed?.blackElo);
+    final effOppRating =
+        effUserSide == Side.white ? parsed?.blackElo : parsed?.whiteElo;
+
+    return GameReviewReport(
+      whiteName: apiReport.whiteName,
+      blackName: apiReport.blackName,
+      result: apiReport.result,
+      initialFen: apiReport.initialFen,
+      initialEval: initEval,
+      moves: analyzed,
+      whiteAccuracy: apiReport.accuracyWhite,
+      blackAccuracy: apiReport.accuracyBlack,
+      highlights: _extractHighlights(analyzed),
+      badges: _computeBadges(
+        result: apiReport.result,
+        totalPlies: analyzed.length,
+        userSide: effUserSide,
+        userAccuracy: effUserSide == Side.white
+            ? apiReport.accuracyWhite
+            : apiReport.accuracyBlack,
+        userRating: effUserRating,
+        opponentRating: effOppRating,
+      ),
+      firstTheoryDeviationPly: firstDeviationPly,
+      theoryDeviationExpectedSan: deviationExpectedSan,
+      openingName: openingName ?? parsed?.openingName,
+    );
+  }
+
+  static List<GameHighlight> _extractHighlights(List<AnalyzedMove> moves) {
+    final highlights = <GameHighlight>[];
+    final usedPlies = <int>{};
+
+    // 1) Brilliant / Only Move highlight
+    for (final m in moves) {
+      if (m.isOnlyMove || m.classification == MoveClassification.brilliant) {
+        usedPlies.add(m.ply);
+        highlights.add(
+          GameHighlight(
+            kind: m.san.endsWith('#')
+                ? GameHighlightKind.checkmateFinish
+                : GameHighlightKind.onlyMove,
+            ply: m.ply,
+            san: m.san,
+            moverSide: m.moverSide,
+            titleAr: m.san.endsWith('#') ? 'كش مات الحسم' : 'النقلة الوحيدة (!)',
+            titleEn: m.san.endsWith('#') ? 'Checkmate Finish' : 'Only Move (!)',
+            subtitleAr: 'نقلة ${m.san} حافظت على التفوق الحاسم',
+            subtitleEn: '${m.san} found the sole winning continuation',
+          ),
+        );
+        if (highlights.length >= 2) break;
+      }
+    }
+
+    // 2) Largest win-probability swing (Turning Point / Decisive Blunder)
+    AnalyzedMove? maxSwingMove;
+    var maxSwing = 0.0;
+    for (final m in moves) {
+      final wBefore = m.evalBefore.whiteWinProbability() * 100.0;
+      final wAfter = m.evalAfter.whiteWinProbability() * 100.0;
+      final swing = (wAfter - wBefore).abs();
+      if (swing > maxSwing && !usedPlies.contains(m.ply)) {
+        maxSwing = swing;
+        maxSwingMove = m;
+      }
+    }
+    if (maxSwingMove != null && maxSwing >= 18.0 && highlights.length < 3) {
+      usedPlies.add(maxSwingMove.ply);
+      final isBlunder =
+          maxSwingMove.classification == MoveClassification.blunder ||
+              maxSwingMove.classification == MoveClassification.mistake;
+      highlights.add(
+        GameHighlight(
+          kind: isBlunder
+              ? GameHighlightKind.decisiveBlunder
+              : GameHighlightKind.turningPoint,
+          ply: maxSwingMove.ply,
+          san: maxSwingMove.san,
+          moverSide: maxSwingMove.moverSide,
+          titleAr: isBlunder ? 'نقطة التحوّل (غلطة)' : 'نقطة التحوّل الحاسمة',
+          titleEn: isBlunder ? 'Decisive Mistake' : 'Turning Point',
+          subtitleAr:
+              'نقلة ${maxSwingMove.san} قلبت فرص الفوز بنسبة ${maxSwing.round()}%',
+          subtitleEn:
+              '${maxSwingMove.san} shifted win chances by ${maxSwing.round()}%',
+        ),
+      );
+    }
+
+    // 3) Checkmate finish if not already captured
+    if (moves.isNotEmpty &&
+        moves.last.san.endsWith('#') &&
+        !usedPlies.contains(moves.last.ply) &&
+        highlights.length < 3) {
+      final m = moves.last;
+      highlights.add(
+        GameHighlight(
+          kind: GameHighlightKind.checkmateFinish,
+          ply: m.ply,
+          san: m.san,
+          moverSide: m.moverSide,
+          titleAr: 'كش مات النهاية',
+          titleEn: 'Checkmate Finish',
+          subtitleAr: 'حُسمت المباراة بنقلة ${m.san}',
+          subtitleEn: 'Game sealed cleanly with ${m.san}',
+        ),
+      );
+    }
+
+    return highlights;
+  }
+
+  static List<PostGameBadgeKind> _computeBadges({
+    required String result,
+    required int totalPlies,
+    required Side userSide,
+    required double userAccuracy,
+    int? userRating,
+    int? opponentRating,
+  }) {
+    final won = (userSide == Side.white && result == '1-0') ||
+        (userSide == Side.black && result == '0-1');
+    final badges = <PostGameBadgeKind>[];
+
+    if (won &&
+        userRating != null &&
+        opponentRating != null &&
+        opponentRating - userRating >= 100) {
+      badges.add(PostGameBadgeKind.giantSlayer);
+    }
+    if (won && totalPlies > 0 && totalPlies <= 40) {
+      badges.add(PostGameBadgeKind.sprinter);
+    }
+    if (totalPlies >= 80) {
+      badges.add(PostGameBadgeKind.marathon);
+    }
+    if (userAccuracy >= 88.0 && totalPlies >= 16) {
+      badges.add(PostGameBadgeKind.sharpshooter);
+    }
+    return badges;
   }
 }
 
@@ -363,7 +1041,53 @@ class ReviewController extends Notifier<ReviewState> {
       clearError: true,
     );
 
+    Map<String, Map<String, String>>? repLookup;
     try {
+      final openingsState = ref.read(openingsControllerProvider);
+      final repLines = openingsState.repertoireLines;
+      if (repLines.isNotEmpty) {
+        repLookup = GameReviewService.buildRepertoireLookup(repLines);
+      }
+    } catch (_) {}
+
+    int? userRating;
+    try {
+      userRating = ref.read(userStatsProvider).effectiveElo;
+    } catch (_) {}
+
+    try {
+      final settings = ref.read(settingsProvider);
+      if (settings.useCloudServer && !isFlutterTestEnv) {
+        final api = ref.read(chessMindApiClientProvider);
+        if (api.isConfigured && !api.isInOfflineCooldown) {
+          final hasSess = await api.ensureSession();
+          if (hasSess) {
+            final cloudRes = await api.analyzeGame(
+              pgn: pgn,
+              depth: 12,
+              movetimeMs: 140,
+            );
+            if (token != _analysisToken) return;
+            if (cloudRes.success &&
+                cloudRes.data != null &&
+                cloudRes.data!.plies.isNotEmpty) {
+              final report = GameReviewService.fromServerReport(
+                cloudRes.data!,
+                pgn: pgn,
+                userRepertoireByFenKey: repLookup,
+                userRating: userRating,
+              );
+              state = state.copyWith(
+                report: report,
+                selectedPly: 0,
+                isAnalyzing: false,
+              );
+              return;
+            }
+          }
+        }
+      }
+
       final engine = ref.read(chessEngineProvider);
       final report = await GameReviewService.analyzePgn(
         pgn: pgn,
@@ -371,6 +1095,8 @@ class ReviewController extends Notifier<ReviewState> {
         depth: engine.isNativeStockfish ? 9 : 2,
         moveTimeMs: engine.isNativeStockfish ? 140 : null,
         isCancelled: () => token != _analysisToken,
+        userRepertoireByFenKey: repLookup,
+        userRating: userRating,
         onProgress: (done, total) {
           if (token == _analysisToken) {
             state = state.copyWith(analyzedCount: done, totalPlies: total);

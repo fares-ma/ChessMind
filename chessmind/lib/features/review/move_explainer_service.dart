@@ -46,14 +46,23 @@ class MoveExplainerService {
       mateAfter: move.evalAfter.mateIn,
       isBook: move.classification == MoveClassification.book,
     );
-    if (rust != null &&
-        const {'pin', 'skewer', 'sacrifice'}.contains(rust.primaryMotif) &&
-        rust.headline(isArabic).isNotEmpty &&
-        !base.contains(rust.headline(isArabic))) {
-      return '$base (${rust.headline(isArabic)})';
-    }
-    return base;
+    final out = (rust != null &&
+            const {'pin', 'skewer', 'sacrifice'}.contains(rust.primaryMotif) &&
+            rust.headline(isArabic).isNotEmpty &&
+            !base.contains(rust.headline(isArabic)))
+        ? '$base (${rust.headline(isArabic)})'
+        : base;
+    return isArabic ? _isolateArabicSan(out) : out;
   }
+
+  static final RegExp _sanBiDiRegex = RegExp(
+    r'(?<![A-Za-z0-9\u2066])(?:O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?)(?![A-Za-z0-9\u2069])',
+  );
+
+  static String _isolateArabicSan(String text) => text.replaceAllMapped(
+    _sanBiDiRegex,
+    (m) => '\u2066${m.group(0)}\u2069',
+  );
 
   static _PositionFacts _analyzeMovePosition(AnalyzedMove move) {
     try {

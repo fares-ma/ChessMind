@@ -11,7 +11,9 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
+import '../../core/widgets/lotus_components.dart';
 import '../../data/endgames_data.dart';
+import '../train/playout_and_position_lab_screen.dart';
 
 class EndgamesScreen extends ConsumerWidget {
   const EndgamesScreen({super.key});
@@ -183,9 +185,7 @@ class EndgamesScreen extends ConsumerWidget {
                                       ],
                                     ),
                                   ),
-                                  trailing: const Icon(
-                                    Icons.chevron_right_rounded,
-                                  ),
+                                  trailing: const LotusChevron(),
                                   onTap: () {
                                     Navigator.of(context).push(
                                       MaterialPageRoute<void>(
@@ -470,6 +470,12 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
 
   Future<void> _requestHint() async {
     if (_thinking || _resultBanner != null) return;
+    final settings = ref.read(settingsProvider);
+    ref.read(soundServiceProvider).play(
+          ChessSoundType.hint,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
     final token = _sessionToken;
     final engine = ref.read(chessEngineProvider);
     final eval = await engine.evaluate(
@@ -502,6 +508,19 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           _drill.title(isAr),
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
         ),
+        actions: [
+          IconButton(
+            tooltip: isAr ? 'استكمال الموقف + السبب' : 'Playout & Show Why',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PlayoutScreen(initialFen: _position.fen),
+                ),
+              );
+            },
+            icon: const Icon(Icons.psychology_alt_outlined),
+          ),
+        ],
       ),
       body: SafeArea(
         child: LayoutBuilder(
@@ -544,6 +563,12 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
               );
             }
 
+            final goalHeader = _drill.goal == EndgameGoal.draw
+                ? (isAr
+                    ? 'الوضع تعادل. حاول الصمود لـ $_drawSurviveTargetMoves نقلة! ($_playerMovesCount/$_drawSurviveTargetMoves)'
+                    : 'This is a draw. Try to survive $_drawSurviveTargetMoves moves! ($_playerMovesCount/$_drawSurviveTargetMoves)')
+                : '${isAr ? 'العب من أجل الفوز!' : 'Play to win!'} • ${_drill.goalText(isAr)}';
+
             return Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
@@ -551,32 +576,58 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: _buildObjectiveCard(s, isAr),
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                      child: Text(
+                        _drill.title(isAr),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontSize: 17.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 8),
                     Expanded(
                       child: LayoutBuilder(
                         builder: (context, boardConstraints) {
                           final rawSize = math.min(
-                            boardConstraints.maxWidth - 24,
-                            boardConstraints.maxHeight - 8,
+                            boardConstraints.maxWidth,
+                            boardConstraints.maxHeight,
                           );
                           final boardSize = rawSize <= 140
                               ? math.max(100.0, rawSize)
                               : rawSize.clamp(140.0, 560.0);
-                          return Center(
+                          return Align(
+                            alignment: Alignment.bottomCenter,
                             child: _buildBoard(
                               settings: settings,
                               shapes: shapes,
                               boardSize: boardSize,
+                              edgeToEdge: true,
                             ),
                           );
                         },
                       ),
                     ),
+                    if (_resultBanner != null)
+                      LotusFeedbackBanner(
+                        isSuccess: _succeeded,
+                        text: _resultBanner!,
+                      )
+                    else
+                      LotusExplanationBar(
+                        text: _showTip
+                            ? '${s.coachingTip}: ${_drill.tipText(isAr)}'
+                            : goalHeader,
+                      ),
+                    if (_inShowWhy || (_mistakeWarning && _resultBanner == null))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                        child: _buildObjectiveCard(s, isAr),
+                      ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
                       child: _buildControlsRow(s),
                     ),
                   ],
@@ -752,10 +803,12 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     required AppSettings settings,
     required Set<Shape> shapes,
     required double boardSize,
+    bool edgeToEdge = false,
   }) {
     final pos = _displayedPosition;
     return ChessBoardWrapper(
       size: boardSize,
+      edgeToEdge: edgeToEdge,
       orientation: _drill.playerSide,
       boardTheme: settings.boardTheme,
       pieceSet: settings.pieceSet,

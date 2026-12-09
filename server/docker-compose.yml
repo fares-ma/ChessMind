@@ -12,6 +12,12 @@ services:
     environment:
       - CHESSMIND_DB_PATH=/data/chessmind.db
       - STOCKFISH_PATH=/usr/local/bin/stockfish
+      - CHESSMIND_APK_PATH=/data/ChessMind-latest.apk
+      - CHESSMIND_APK_FULL_PATH=/data/ChessMind-latest.apk
+      - CHESSMIND_APK_LITE_PATH=/data/ChessMind-lite-latest.apk
+      - CHESSMIND_RELEASE_META=/data/release_meta.json
+      - CHESSMIND_NNUE_PATH=/data/nn-1a298aa575a0.nnue
+      - CHESSMIND_AI_DAILY_QUOTA=25
       - MAX_CONCURRENT_ANALYSES=2
       - MAX_ENGINE_QUEUE=12
       - STOCKFISH_HASH_MB=64

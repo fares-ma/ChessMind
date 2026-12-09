@@ -11,6 +11,7 @@ import '../../features/train/mistake_flashcards_service.dart';
 import '../../features/train/placement_and_roadmap.dart';
 import '../audio/chess_sound_service.dart';
 import '../network/chessmind_api_client.dart';
+import '../services/app_icon_service.dart';
 import '../services/external_ai_coach_service.dart';
 import '../theme/app_theme.dart';
 
@@ -73,7 +74,8 @@ class AppSettings {
   const AppSettings({
     this.locale = const Locale('ar'),
     this.themeMode = ThemeMode.system,
-    this.accentTheme = AppAccentTheme.lotusMonochrome,
+    this.accentTheme = AppAccentTheme.appleObsidian,
+    this.appIcon = AppIconOption.classic,
     this.boardTheme = BoardThemeOption.walnut,
     this.pieceSet = PieceSetOption.chessnut,
     this.soundEnabled = true,
@@ -110,12 +112,13 @@ class AppSettings {
     this.zenMode = false,
     this.colorBlindMode = false,
     this.autoCoachEnabled = true,
-    this.cloudAiCoachEnabled = false,
+    this.cloudAiCoachEnabled = true,
   });
 
   final Locale locale;
   final ThemeMode themeMode;
   final AppAccentTheme accentTheme;
+  final AppIconOption appIcon;
   final BoardThemeOption boardTheme;
   final PieceSetOption pieceSet;
   final bool soundEnabled;
@@ -162,6 +165,7 @@ class AppSettings {
     Locale? locale,
     ThemeMode? themeMode,
     AppAccentTheme? accentTheme,
+    AppIconOption? appIcon,
     BoardThemeOption? boardTheme,
     PieceSetOption? pieceSet,
     bool? soundEnabled,
@@ -204,6 +208,7 @@ class AppSettings {
         locale: locale ?? this.locale,
         themeMode: themeMode ?? this.themeMode,
         accentTheme: accentTheme ?? this.accentTheme,
+        appIcon: appIcon ?? this.appIcon,
         boardTheme: boardTheme ?? this.boardTheme,
         pieceSet: pieceSet ?? this.pieceSet,
         soundEnabled: soundEnabled ?? this.soundEnabled,
@@ -250,7 +255,7 @@ class AppSettings {
 
 class UserStats {
   const UserStats({
-    this.puzzleElo = 1000,
+    this.puzzleElo = 200,
     this.puzzleStreak = 0,
     this.bestStreak = 0,
     this.puzzlesSolvedIds = const {},
@@ -266,6 +271,7 @@ class UserStats {
     this.repertoireLinesCount = 0,
     this.streakScore = 0,
     this.lastTrainedDate,
+    this.lastStreakRecoveryDate,
     this.trainedDates = const [],
     this.mistakeCards = const {},
     this.placementCompleted = false,
@@ -293,6 +299,7 @@ class UserStats {
   final int repertoireLinesCount;
   final int streakScore;
   final String? lastTrainedDate;
+  final String? lastStreakRecoveryDate;
   final List<String> trainedDates;
   final Map<String, PersonalMistakeCard> mistakeCards;
   final bool placementCompleted;
@@ -348,6 +355,17 @@ class UserStats {
     );
     return math.max(computed, currentDailyStreak);
   }
+
+  bool canRecoverYesterdayAt(DateTime now) =>
+      PlayerRarityCalculator.canRecoverYesterday(
+        streakScore: streakScore,
+        lastTrainedDateKey: lastTrainedDate,
+        todayDateKey: dateKey(now),
+        dailyActivity: dailyActivity,
+        lastRecoveryDateKey: lastStreakRecoveryDate,
+      );
+
+  bool get canRecoverYesterdayStreak => canRecoverYesterdayAt(DateTime.now());
 
   int get effectiveElo =>
       placementEstimatedElo ?? puzzleElo;
@@ -413,6 +431,7 @@ class UserStats {
     int? repertoireLinesCount,
     int? streakScore,
     String? lastTrainedDate,
+    String? lastStreakRecoveryDate,
     List<String>? trainedDates,
     Map<String, PersonalMistakeCard>? mistakeCards,
     bool? placementCompleted,
@@ -442,6 +461,8 @@ class UserStats {
         repertoireLinesCount: repertoireLinesCount ?? this.repertoireLinesCount,
         streakScore: streakScore ?? this.streakScore,
         lastTrainedDate: lastTrainedDate ?? this.lastTrainedDate,
+        lastStreakRecoveryDate:
+            lastStreakRecoveryDate ?? this.lastStreakRecoveryDate,
         trainedDates: trainedDates ?? this.trainedDates,
         mistakeCards: mistakeCards ?? this.mistakeCards,
         placementCompleted: placementCompleted ?? this.placementCompleted,
@@ -498,6 +519,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   static const _kAccountEmail = 'settings_account_email';
   static const _kDisplayName = 'settings_display_name';
   static const _kAccentTheme = 'settings_accent_theme';
+  static const _kAppIcon = 'settings_app_icon';
   static const _kPlayMode = 'settings_play_mode';
   static const _kReduceEffects = 'settings_reduce_visual_effects';
   static const _kPuzzleRetry = 'settings_puzzle_retry_after_mistake';
@@ -532,7 +554,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final prefs = ref.watch(sharedPreferencesProvider);
     final lang = prefs.getString(_kLocale) ?? 'ar';
     final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
-    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.lotusMonochrome.index;
+    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.appleObsidian.index;
+    final appIconIdx = prefs.getInt(_kAppIcon) ?? AppIconOption.classic.index;
     final boardIdx = prefs.getInt(_kBoard) ?? BoardThemeOption.walnut.index;
     final pieceIdx = prefs.getInt(_kPiece) ?? PieceSetOption.chessnut.index;
     final baseUrl =
@@ -556,6 +579,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
           ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)],
       accentTheme: AppAccentTheme.values[
           accentIdx.clamp(0, AppAccentTheme.values.length - 1)],
+      appIcon: AppIconOption.values[
+          appIconIdx.clamp(0, AppIconOption.values.length - 1)],
       boardTheme:
           BoardThemeOption.values[boardIdx.clamp(
             0,
@@ -600,7 +625,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
       zenMode: prefs.getBool(_kZenMode) ?? false,
       colorBlindMode: prefs.getBool(_kColorBlind) ?? false,
       autoCoachEnabled: prefs.getBool(_kAutoCoach) ?? true,
-      cloudAiCoachEnabled: prefs.getBool(_kCloudAiCoach) ?? false,
+      cloudAiCoachEnabled: prefs.getBool(_kCloudAiCoach) ?? true,
     );
   }
 
@@ -771,6 +796,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
   void setAccentTheme(AppAccentTheme accent) {
     state = state.copyWith(accentTheme: accent);
     _prefs.setInt(_kAccentTheme, accent.index);
+  }
+
+  Future<void> setAppIcon(AppIconOption icon) async {
+    state = state.copyWith(appIcon: icon);
+    await _prefs.setInt(_kAppIcon, icon.index);
+    await AppIconService.applyIcon(icon);
   }
 
   void setReduceVisualEffects(bool val) {
@@ -1005,6 +1036,20 @@ class SettingsNotifier extends Notifier<AppSettings> {
     }
   }
 
+  Future<void> applySyncedAppearance({
+    String? accentTheme,
+    String? appIcon,
+  }) async {
+    final nextAccent = _parseAccentThemeWire(accentTheme) ?? state.accentTheme;
+    final nextAppIcon = _parseAppIconWire(appIcon) ?? state.appIcon;
+    if (nextAccent == state.accentTheme && nextAppIcon == state.appIcon) {
+      return;
+    }
+    state = state.copyWith(accentTheme: nextAccent, appIcon: nextAppIcon);
+    await _prefs.setInt(_kAccentTheme, nextAccent.index);
+    await _prefs.setInt(_kAppIcon, nextAppIcon.index);
+  }
+
   static BoardThemeOption? _parseBoardThemeWire(String? raw) {
     switch ((raw ?? '').trim().toLowerCase()) {
       case 'classic_green':
@@ -1036,6 +1081,22 @@ class SettingsNotifier extends Notifier<AppSettings> {
     }
     return null;
   }
+
+  static AppAccentTheme? _parseAccentThemeWire(String? raw) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    for (final a in AppAccentTheme.values) {
+      if (a.name.toLowerCase() == norm) return a;
+    }
+    return null;
+  }
+
+  static AppIconOption? _parseAppIconWire(String? raw) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    for (final i in AppIconOption.values) {
+      if (i.name.toLowerCase() == norm) return i;
+    }
+    return null;
+  }
 }
 
 final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
@@ -1059,6 +1120,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
   static const _kRepertoireCount = 'stats_repertoire_count';
   static const _kStreakScore = 'stats_streak_score';
   static const _kLastTrainedDate = 'stats_last_trained_date';
+  static const _kLastStreakRecovery = 'stats_last_streak_recovery';
   static const _kTrainedDates = 'stats_trained_dates';
   static const _kMistakeCards = 'stats_mistake_cards';
   static const _kPlacementDone = 'stats_placement_done';
@@ -1133,7 +1195,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
     }
 
     return UserStats(
-      puzzleElo: prefs.getInt(_kElo) ?? 1000,
+      puzzleElo: prefs.getInt(_kElo) ?? 200,
       puzzleStreak: prefs.getInt(_kStreak) ?? 0,
       bestStreak: prefs.getInt(_kBestStreak) ?? 0,
       puzzlesSolvedIds: (prefs.getStringList(_kSolved) ?? const []).toSet(),
@@ -1152,6 +1214,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
       repertoireLinesCount: prefs.getInt(_kRepertoireCount) ?? 0,
       streakScore: prefs.getInt(_kStreakScore) ?? 0,
       lastTrainedDate: prefs.getString(_kLastTrainedDate),
+      lastStreakRecoveryDate: prefs.getString(_kLastStreakRecovery),
       trainedDates: prefs.getStringList(_kTrainedDates) ?? const [],
       mistakeCards: mistakeCards,
       placementCompleted: prefs.getBool(_kPlacementDone) ?? false,
@@ -1215,6 +1278,54 @@ class UserStatsNotifier extends Notifier<UserStats> {
     );
   }
 
+  /// Recovers yesterday's missed training day under the forgiving `+1 / -1`
+  /// streak system (allowed at most once per day).
+  bool recoverYesterdayStreak({DateTime? now}) {
+    final targetNow = now ?? DateTime.now();
+    if (!state.canRecoverYesterdayAt(targetNow)) return false;
+
+    final todayKey = UserStats.dateKey(targetNow);
+    final yesterdayKey =
+        UserStats.dateKey(targetNow.subtract(const Duration(days: 1)));
+
+    final nextAct = Map<String, int>.from(state.dailyActivity);
+    nextAct[yesterdayKey] = (nextAct[yesterdayKey] ?? 0) + 1;
+    _prefs.setString(_kDailyActivity, jsonEncode(nextAct));
+
+    final restoredScore = math.max(
+      state.streakScore,
+      PlayerRarityCalculator.computeForgivingStreak(
+            currentScore: state.streakScore,
+            lastTrainedDateKey: state.lastTrainedDate,
+            todayDateKey: yesterdayKey,
+          ) +
+          1,
+    );
+    final nextLastTrained =
+        state.lastTrainedDate == todayKey ? todayKey : yesterdayKey;
+
+    final datesSet = {...state.trainedDates, yesterdayKey}.toList()..sort();
+    final trimmedDates = datesSet.length > 90
+        ? datesSet.sublist(datesSet.length - 90)
+        : datesSet;
+
+    _prefs.setInt(_kStreakScore, restoredScore);
+    _prefs.setString(_kLastTrainedDate, nextLastTrained);
+    _prefs.setString(_kLastStreakRecovery, todayKey);
+    _prefs.setStringList(_kTrainedDates, trimmedDates);
+
+    state = state.copyWith(
+      dailyActivity: nextAct,
+      streakScore: restoredScore,
+      lastTrainedDate: nextLastTrained,
+      lastStreakRecoveryDate: todayKey,
+      trainedDates: trimmedDates,
+      pendingSyncDirty: true,
+    );
+    _markDirty();
+    return true;
+  }
+
   void addXp(int amount, {bool countActivity = true}) {
     final nextXp = state.xp + amount;
     if (countActivity) {
@@ -1243,7 +1354,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
         1.0 / (1.0 + _pow10((puzzleRating - state.puzzleElo) / 400.0));
     final score = solvedCleanly ? 1.0 : 0.0;
     final delta = (28 * (score - expected)).round();
-    final newElo = (state.puzzleElo + delta).clamp(400, 2800);
+    final newElo = (state.puzzleElo + delta).clamp(100, 2800);
     final newStreak = solvedCleanly ? state.puzzleStreak + 1 : 0;
     final newBest = newStreak > state.bestStreak ? newStreak : state.bestStreak;
     final newSolved = solvedCleanly
@@ -1441,7 +1552,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
 
   void savePlacementResult({required int score, int? explicitElo}) {
     final clamped = score.clamp(0, kProficiencyQuestions.length);
-    final estElo = explicitElo?.clamp(450, 2500) ??
+    final estElo = explicitElo?.clamp(100, 2500) ??
         PlacementTestHelper.estimateElo(clamped);
     final act = _recordTodayActivity(state);
     final nextXp = state.xp + 40;
@@ -1469,7 +1580,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
   /// Persists the player's verified Elo from Lichess / Chess.com so the Snake
   /// Path and 90-day roadmap start at their true level (skipping beginner basics).
   void saveOnlineCalibrationElo(int elo) {
-    final clamped = elo.clamp(400, 3500);
+    final clamped = elo.clamp(100, 3500);
     final nowUtc = DateTime.now().toUtc().toIso8601String();
     state = state.copyWith(
       placementCompleted: true,
@@ -1871,12 +1982,31 @@ class UserStatsNotifier extends Notifier<UserStats> {
           )
         : null;
 
+    final preferredMovesWire = <String, String>{};
+    final rawPreferred = _prefs.getString('openings_preferred_moves');
+    if (rawPreferred != null && rawPreferred.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawPreferred);
+        if (decoded is Map<String, dynamic>) {
+          for (final e in decoded.entries) {
+            if (e.value is String && (e.value as String).isNotEmpty) {
+              preferredMovesWire[e.key] = e.value as String;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     return {
       'xp': state.xp,
       'streak_score': state.streakScore,
       'last_trained_date': state.lastTrainedDate,
+      'last_streak_recovery_date': state.lastStreakRecoveryDate,
       'trained_dates': state.trainedDates,
       'daily_activity': state.dailyActivity,
+      'preferred_moves': preferredMovesWire,
+      'accent_theme': settings.accentTheme.name,
+      'app_icon': settings.appIcon.name,
       'daily_checklist': {
         'date': today,
         'opening_done': state.repertoireLinesCount > 0,
@@ -2116,6 +2246,50 @@ class UserStatsNotifier extends Notifier<UserStats> {
     return res;
   }
 
+  Future<ChessMindApiResult<ApiAuthResponse>> confirmEmailPasswordReset({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    final client = ref.read(chessMindApiClientProvider);
+    final res = await client.confirmPasswordReset(
+      email: email,
+      code: code,
+      newPassword: newPassword,
+      deviceId: _ensureDeviceId(),
+    );
+    if (res.success && res.data != null) {
+      ref.read(settingsProvider.notifier).applyAuthSession(res.data!);
+      ref.read(settingsProvider.notifier).completeOnboarding();
+      await pullFromServer();
+    }
+    return res;
+  }
+
+  Future<ChessMindApiResult<ApiAuthResponse>> signInWithOAuth({
+    required String provider,
+    required String idToken,
+    String? displayName,
+  }) async {
+    final client = ref.read(chessMindApiClientProvider);
+    final res = provider == 'apple'
+        ? await client.loginWithAppleToken(
+            identityToken: idToken,
+            displayName: displayName,
+            deviceId: _ensureDeviceId(),
+          )
+        : await client.loginWithGoogleIdToken(
+            idToken: idToken,
+            deviceId: _ensureDeviceId(),
+          );
+    if (res.success && res.data != null) {
+      ref.read(settingsProvider.notifier).applyAuthSession(res.data!);
+      ref.read(settingsProvider.notifier).completeOnboarding();
+      await pullFromServer();
+    }
+    return res;
+  }
+
   Future<ChessMindApiResult<bool>> changeAccountPassword({
     required String currentPassword,
     required String newPassword,
@@ -2176,6 +2350,29 @@ class UserStatsNotifier extends Notifier<UserStats> {
     );
     final lastDate = serverState['last_trained_date'] as String? ??
         state.lastTrainedDate;
+    final lastRecovery = serverState['last_streak_recovery_date'] as String? ??
+        state.lastStreakRecoveryDate;
+    final srvPrefMoves = serverState['preferred_moves'];
+    if (srvPrefMoves is Map) {
+      final mergedPref = <String, String>{};
+      final rawLocalPref = _prefs.getString('openings_preferred_moves');
+      if (rawLocalPref != null && rawLocalPref.isNotEmpty) {
+        try {
+          final dec = jsonDecode(rawLocalPref);
+          if (dec is Map<String, dynamic>) {
+            for (final e in dec.entries) {
+              if (e.value is String) mergedPref[e.key] = e.value as String;
+            }
+          }
+        } catch (_) {}
+      }
+      for (final e in srvPrefMoves.entries) {
+        if (e.value is String && (e.value as String).isNotEmpty) {
+          mergedPref[e.key.toString()] = e.value as String;
+        }
+      }
+      await _prefs.setString('openings_preferred_moves', jsonEncode(mergedPref));
+    }
     final trainedDates = <String>{
       ...state.trainedDates,
       ...((serverState['trained_dates'] as List?)?.whereType<String>() ??
@@ -2399,6 +2596,10 @@ class UserStatsNotifier extends Notifier<UserStats> {
     if (srvSettings is Map<String, dynamic>) {
       await ref.read(settingsProvider.notifier).applySyncedSettings(srvSettings);
     }
+    await ref.read(settingsProvider.notifier).applySyncedAppearance(
+          accentTheme: serverState['accent_theme'] as String?,
+          appIcon: serverState['app_icon'] as String?,
+        );
 
     final rankProg = serverState['rank_progress'] as Map<String, dynamic>?;
     final nextPassedRankTests = math.max(
@@ -2422,6 +2623,9 @@ class UserStatsNotifier extends Notifier<UserStats> {
     await _prefs.setInt(_kXp, nextXp);
     await _prefs.setInt(_kStreakScore, nextStreakScore);
     if (lastDate != null) await _prefs.setString(_kLastTrainedDate, lastDate);
+    if (lastRecovery != null) {
+      await _prefs.setString(_kLastStreakRecovery, lastRecovery);
+    }
     await _prefs.setStringList(_kTrainedDates, trainedDates);
     await _prefs.setString(_kDailyActivity, jsonEncode(nextActivity));
     await _prefs.setStringList(_kSolved, solved.toList());
@@ -2463,6 +2667,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
       xp: nextXp,
       streakScore: nextStreakScore,
       lastTrainedDate: lastDate,
+      lastStreakRecoveryDate: lastRecovery,
       trainedDates: trainedDates,
       dailyActivity: nextActivity,
       puzzlesSolvedIds: solved,
@@ -2536,7 +2741,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
       if (statsMap['puzzleElo'] is int) {
         await _prefs.setInt(
           _kElo,
-          (statsMap['puzzleElo'] as int).clamp(400, 2800),
+          (statsMap['puzzleElo'] as int).clamp(100, 2800),
         );
       }
       if (statsMap['puzzleStreak'] is int) {

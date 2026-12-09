@@ -12,9 +12,12 @@ import '../../core/services/external_ai_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
+import '../../core/widgets/lotus_components.dart';
 import '../../core/widgets/session_summary_dialog.dart';
 import '../../data/lotus_courses_loader.dart';
+import '../profile/ranks_and_badges.dart';
 import '../train/ai_coach_sheet.dart';
+import '../train/playout_and_position_lab_screen.dart';
 
 /// Interactive Lotus Lesson Player supporting all 7 snippet types:
 /// `lesson` (with optional MCQ quiz), `key_position`, `playable_exercise`,
@@ -46,6 +49,8 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   bool _showHint = false;
   int? _selectedQuizIdx;
   bool _lessonCompleted = false;
+  bool _isSpeaking = false;
+  int _speakToken = 0;
   int _sessionToken = 0;
   late final VoiceCoachService _voiceCoach;
 
@@ -54,6 +59,18 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     super.initState();
     _voiceCoach = ref.read(voiceCoachProvider);
     _initStep(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final s = ref.read(settingsProvider);
+      ref
+          .read(soundServiceProvider)
+          .playVoiceClip(
+            'lesson_start',
+            isArabic: s.isArabic,
+            voiceEnabled: s.voiceCoachEnabled,
+          )
+          .ignore();
+    });
   }
 
   @override
@@ -69,7 +86,23 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     }
     final text = _currentSnippet.comment(settings.isArabic).trim();
     if (text.isEmpty) return;
-    _voiceCoach.speak(text, isArabic: settings.isArabic);
+    final token = ++_speakToken;
+    if (mounted) setState(() => _isSpeaking = true);
+    _voiceCoach
+        .speak(
+          text,
+          isArabic: settings.isArabic,
+          onFinished: () {
+            if (mounted && token == _speakToken) {
+              setState(() => _isSpeaking = false);
+            }
+          },
+        )
+        .then((ok) {
+      if (!ok && mounted && token == _speakToken) {
+        setState(() => _isSpeaking = false);
+      }
+    });
   }
 
   LotusCourseSnippet get _currentSnippet => widget.lesson.snippets[_stepIndex];
@@ -307,10 +340,17 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   void _maybeCompleteLesson() {
     if (_stepIndex >= widget.lesson.snippets.length - 1 && !_lessonCompleted) {
       _lessonCompleted = true;
+      final beforeStats = ref.read(userStatsProvider);
+      final beforeRank = rankForXp(beforeStats.xp);
+      final beforeStreak = beforeStats.effectiveForgivingStreak;
       ref.read(userStatsProvider.notifier).markLessonCompleted(
             widget.lesson.id,
             xpReward: widget.lesson.xpReward,
           );
+      final afterStats = ref.read(userStatsProvider);
+      final afterRank = rankForXp(afterStats.xp);
+      final rankedUp = afterRank.id != beforeRank.id;
+      final streakIncreased = afterStats.effectiveForgivingStreak > beforeStreak;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         SessionSummaryDialog.show(
@@ -321,6 +361,8 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
           xpEarned: widget.lesson.xpReward,
           subtitleAr: widget.lesson.title(true),
           subtitleEn: widget.lesson.title(false),
+          rankedUp: rankedUp,
+          streakIncreased: streakIncreased,
         );
       });
     }
@@ -355,8 +397,10 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
       lastMove: _lastMove,
     );
 
-    Widget buildBoard(double size) => ChessBoardWrapper(
+    Widget buildBoard(double size, {bool edgeToEdge = false}) =>
+        ChessBoardWrapper(
           size: size,
+          edgeToEdge: edgeToEdge,
           gameData: gameData,
           orientation: _orientation,
           boardTheme: settings.boardTheme,
@@ -366,8 +410,115 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
           onMove: (m, {viaDragAndDrop}) => _onUserMove(m),
         );
 
-    Widget buildControls() {
+    final bodyText = sn.comment(isAr).trim();
+    final displayText = bodyText.isNotEmpty
+        ? bodyText
+        : (sn.isInteractive
+            ? (isAr
+                ? 'أوجد النقلة الصحيحة على الرقعة لإكمال هذه الخطوة.'
+                : 'Find the correct move on the board to complete this step.')
+            : (isAr
+                ? 'تأمّل هذا الموقف على الرقعة ثم اضغط التالي للمتابعة.'
+                : 'Observe this position on the board, then tap Next to continue.'));
+
+    Widget buildActionAndQuiz({EdgeInsetsGeometry padding = EdgeInsets.zero}) {
       final quiz = sn.quiz;
+      return Padding(
+        padding: padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (quiz != null) ...[
+              ...List.generate(quiz.options(isAr).length, (idx) {
+                final opt = quiz.options(isAr)[idx];
+                final isSelected = _selectedQuizIdx == idx;
+                final isRight = idx == quiz.correctOptionIndex;
+                Color border = Theme.of(context).dividerColor;
+                Color bg = Theme.of(context).colorScheme.surface;
+                if (isSelected) {
+                  border = isRight ? AppColors.emerald : AppColors.coral;
+                  bg = border.withValues(alpha: 0.14);
+                } else if (_stepCompleted && isRight) {
+                  border = AppColors.emerald;
+                  bg = AppColors.emerald.withValues(alpha: 0.12);
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _onSelectQuizOption(idx),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: border, width: 1.4),
+                      ),
+                      child: Text(
+                        opt,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+              const SizedBox(height: 6),
+            ],
+            Row(
+              children: [
+                if (sn.isInteractive && quiz == null && !_stepCompleted) ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        final curSettings = ref.read(settingsProvider);
+                        ref.read(soundServiceProvider).play(
+                              ChessSoundType.hint,
+                              soundEnabled: curSettings.soundEnabled,
+                              hapticsEnabled: curSettings.hapticsEnabled,
+                            );
+                        setState(() => _showHint = true);
+                      },
+                      icon: const Icon(Icons.lightbulb_outline_rounded),
+                      label: Text(s.hint),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: !_stepCompleted
+                        ? null
+                        : () {
+                            if (_stepIndex < total - 1) {
+                              setState(() => _initStep(_stepIndex + 1));
+                            } else {
+                              _finishAndAdvance(context, isAr);
+                            }
+                          },
+                    icon: Icon(
+                      _stepIndex < total - 1
+                          ? Icons.arrow_forward_rounded
+                          : Icons.done_all_rounded,
+                    ),
+                    label: Text(
+                      _stepIndex < total - 1
+                          ? (isAr ? 'التالي' : 'Next')
+                          : (isAr ? 'إنهاء الدرس' : 'Finish Lesson'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget buildControls() {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -375,7 +526,7 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
             borderRadius: BorderRadius.circular(8),
             child: LinearProgressIndicator(
               value: progress,
-              minHeight: 7,
+              minHeight: 6,
               color: _lessonCompleted ? AppColors.emeraldNeon : AppColors.emerald,
             ),
           ),
@@ -426,106 +577,16 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Builder(
-                    builder: (_) {
-                      final body = sn.comment(isAr).trim();
-                      final displayText = body.isNotEmpty
-                          ? body
-                          : (sn.isInteractive
-                              ? (isAr
-                                  ? 'أوجد النقلة الصحيحة على الرقعة لإكمال هذه الخطوة.'
-                                  : 'Find the correct move on the board to complete this step.')
-                              : (isAr
-                                  ? 'تأمّل هذا الموقف على الرقعة ثم اضغط التالي للمتابعة.'
-                                  : 'Observe this position on the board, then tap Next to continue.'));
-                      return Text(
-                        displayText,
-                        style: const TextStyle(fontSize: 14.5, height: 1.45),
-                      );
-                    },
+                  Text(
+                    displayText,
+                    style: const TextStyle(fontSize: 14.5, height: 1.45),
                   ),
                 ],
               ),
             ),
           ),
-          if (quiz != null) ...[
-            const SizedBox(height: 12),
-            ...List.generate(quiz.options(isAr).length, (idx) {
-              final opt = quiz.options(isAr)[idx];
-              final isSelected = _selectedQuizIdx == idx;
-              final isRight = idx == quiz.correctOptionIndex;
-              Color border = Theme.of(context).dividerColor;
-              Color bg = Theme.of(context).colorScheme.surface;
-              if (isSelected) {
-                border = isRight ? AppColors.emerald : AppColors.coral;
-                bg = border.withValues(alpha: 0.14);
-              } else if (_stepCompleted && isRight) {
-                border = AppColors.emerald;
-                bg = AppColors.emerald.withValues(alpha: 0.12);
-              }
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => _onSelectQuizOption(idx),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: border, width: 1.4),
-                    ),
-                    child: Text(
-                      opt,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
-              );
-            }),
-          ],
           const SizedBox(height: 12),
-          Row(
-            children: [
-              if (sn.isInteractive && quiz == null && !_stepCompleted) ...[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => setState(() => _showHint = true),
-                    icon: const Icon(Icons.lightbulb_outline_rounded),
-                    label: Text(s.hint),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                flex: 2,
-                child: FilledButton.icon(
-                  onPressed: !_stepCompleted
-                      ? null
-                      : () {
-                          if (_stepIndex < total - 1) {
-                            setState(() => _initStep(_stepIndex + 1));
-                          } else {
-                            _finishAndAdvance(context, isAr);
-                          }
-                        },
-                  icon: Icon(
-                    _stepIndex < total - 1
-                        ? Icons.arrow_forward_rounded
-                        : Icons.done_all_rounded,
-                  ),
-                  label: Text(
-                    _stepIndex < total - 1
-                        ? (isAr ? 'التالي' : 'Next')
-                        : (isAr ? 'إنهاء الدرس' : 'Finish Lesson'),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          buildActionAndQuiz(),
         ],
       );
     }
@@ -538,20 +599,40 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
         ),
         actions: [
           IconButton(
+            tooltip: isAr ? 'استكمال الموقف ضد المحرك' : 'Practice in Playout',
+            onPressed: _boardState.standardPosition == null
+                ? null
+                : () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            PlayoutScreen(initialFen: _boardState.fen),
+                      ),
+                    );
+                  },
+            icon: const Icon(Icons.sports_esports_outlined),
+          ),
+          IconButton(
             tooltip: isAr ? 'التعليق الصوتي' : 'Voice-over',
             onPressed: () {
-              final next = !settings.voiceCoachEnabled;
-              ref.read(settingsProvider.notifier).setVoiceCoachEnabled(next);
-              if (next) {
-                _speakCurrentStep(force: true);
-              } else {
+              if (_isSpeaking) {
+                _speakToken++;
                 _voiceCoach.stop();
+                setState(() => _isSpeaking = false);
+                return;
               }
+              if (!settings.voiceCoachEnabled) {
+                ref.read(settingsProvider.notifier).setVoiceCoachEnabled(true);
+              }
+              _speakCurrentStep(force: true);
             },
             icon: Icon(
-              settings.voiceCoachEnabled
-                  ? Icons.volume_up_rounded
-                  : Icons.volume_off_outlined,
+              _isSpeaking
+                  ? Icons.stop_circle_outlined
+                  : (settings.voiceCoachEnabled
+                        ? Icons.volume_up_rounded
+                        : Icons.volume_off_outlined),
+              color: _isSpeaking ? AppColors.coral : null,
             ),
           ),
           IconButton(
@@ -605,17 +686,75 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
             }
 
             final boardSize = math
-                .min(constraints.maxWidth - 24, constraints.maxHeight * 0.48)
-                .clamp(200.0, 440.0);
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-              child: Column(
-                children: [
-                  Center(child: buildBoard(boardSize)),
-                  const SizedBox(height: 12),
-                  buildControls(),
-                ],
-              ),
+                .min(constraints.maxWidth, constraints.maxHeight * 0.56)
+                .clamp(200.0, 520.0);
+            return Column(
+              children: [
+                LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 4,
+                  color: _lessonCompleted
+                      ? AppColors.emeraldNeon
+                      : Theme.of(context).colorScheme.primary,
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  _snippetTypeLabel(sn.type, isAr),
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
+                              ),
+                              if (sn.type == LotusSnippetType.moveFourTimes) ...[
+                                const SizedBox(width: 8),
+                                Chip(
+                                  label: Text('$_fourTimesCount/4'),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        Center(
+                          child: buildBoard(boardSize, edgeToEdge: true),
+                        ),
+                        if (_wrongAttempt && !_stepCompleted)
+                          LotusFeedbackBanner(
+                            isSuccess: false,
+                            text: isAr
+                                ? 'نقلة غير صحيحة — حاول مجدداً'
+                                : 'Not quite — try again',
+                          )
+                        else if (_stepCompleted && sn.isInteractive)
+                          LotusFeedbackBanner(
+                            isSuccess: true,
+                            text: isAr ? 'أحسنت!' : 'Well done',
+                          ),
+                        LotusExplanationBar(text: displayText),
+                        buildActionAndQuiz(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             );
           },
         ),
@@ -723,6 +862,24 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
               ),
             ),
             const SizedBox(height: 8),
+            if (_boardState.standardPosition != null) ...[
+              OutlinedButton.icon(
+                onPressed: () {
+                  final fen = _boardState.fen;
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PlayoutScreen(initialFen: fen),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.sports_esports_outlined, size: 18),
+                label: Text(
+                  isAr ? 'استكمال الموقف ضد المحرك' : 'Play out position',
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
             TextButton(
               onPressed: () {
                 Navigator.of(ctx).pop();

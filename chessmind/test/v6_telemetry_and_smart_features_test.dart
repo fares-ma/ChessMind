@@ -35,10 +35,10 @@ void main() {
 
   group('v6.0 Smart Features & Telemetry Studio', () {
     test('Placement Test Elo calibration & 90-day Elo projection boundaries', () {
-      expect(PlacementTestHelper.estimateElo(-1), 550);
-      expect(PlacementTestHelper.estimateElo(0), 550);
-      expect(PlacementTestHelper.estimateElo(3), 1210);
-      expect(PlacementTestHelper.estimateElo(5), 1650);
+      expect(PlacementTestHelper.estimateElo(-1), 100);
+      expect(PlacementTestHelper.estimateElo(0), 100);
+      expect(PlacementTestHelper.estimateElo(3), 850);
+      expect(PlacementTestHelper.estimateElo(5), 1350);
       expect(PlacementTestHelper.estimateElo(99), 1950);
 
       final proj = SkillCalibrator.computeEloProjection(
@@ -243,9 +243,9 @@ void main() {
       expect(await reminder.scheduleDaily(hour: 25, isArabic: true), isTrue);
     });
 
-    test('Pure Lotus monochrome palette & /v1/sync preserves local UserStats on 403', () async {
-      expect(AppColors.darkBg.toARGB32(), 0xFF121316);
-      expect(AppColors.lightBg.toARGB32(), 0xFFF5F5F7);
+    test('Lotus warm palette & /v1/sync preserves local UserStats on 403', () async {
+      expect(AppColors.darkBg.toARGB32(), 0xFF101419);
+      expect(AppColors.lightBg.toARGB32(), 0xFFF6F4F1);
       expect(AppColors.emerald.toARGB32(), 0xFF22C55E);
       expect(AppColors.sky.toARGB32(), 0xFF38BDF8);
 

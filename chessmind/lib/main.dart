@@ -14,6 +14,7 @@ import 'core/native/chessmind_rust_bridge.dart';
 import 'core/network/chessmind_api_client.dart';
 import 'core/platform/platform_compat.dart';
 import 'core/router/app_router.dart';
+import 'core/services/app_update_service.dart';
 import 'core/services/daily_reminder_service.dart';
 import 'core/storage/app_storage.dart';
 import 'core/storage/local_chess_db.dart';
@@ -105,6 +106,7 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
     if (!isFlutterTestEnv && mounted) {
       ref.read(lotusCoursesDatabaseProvider.future).ignore();
       ref.read(dailyPuzzleProvider.future).ignore();
+      ref.read(availableUpdateProvider.notifier).checkSilentlyIfDue().ignore();
     }
 
     // Automatic smart sync of linked Lichess / Chess.com games on cold launch
@@ -187,8 +189,14 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: AppTheme.light(accent: settings.accentTheme),
-      darkTheme: AppTheme.dark(accent: settings.accentTheme),
+      theme: AppTheme.light(
+        accent: settings.accentTheme,
+        isArabic: settings.isArabic,
+      ),
+      darkTheme: AppTheme.dark(
+        accent: settings.accentTheme,
+        isArabic: settings.isArabic,
+      ),
       themeMode: settings.themeMode,
       routerConfig: router,
       builder: (context, child) => LivePreviewFrame(
