@@ -99,36 +99,67 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_ICON_CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method == "setIcon") {
-                    val alias = call.argument<String>("alias")
-                    if (alias != null && APP_ICON_ALIASES.contains(alias)) {
-                        try {
-                            val pm = applicationContext.packageManager
-                            val pkg = applicationContext.packageName
-                            // Enable target alias first so launcher never sees 0 active icons.
-                            pm.setComponentEnabledSetting(
-                                ComponentName(pkg, "$pkg$alias"),
-                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                                PackageManager.DONT_KILL_APP,
-                            )
-                            for (other in APP_ICON_ALIASES) {
-                                if (other != alias) {
+                when (call.method) {
+                    "setIcon" -> {
+                        val alias = call.argument<String>("alias")
+                        if (alias != null && APP_ICON_ALIASES.contains(alias)) {
+                            try {
+                                val pm = applicationContext.packageManager
+                                val pkg = applicationContext.packageName
+                                val targetCn = ComponentName(pkg, "$pkg$alias")
+                                // Enable target alias first only if not already enabled.
+                                if (pm.getComponentEnabledSetting(targetCn) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
                                     pm.setComponentEnabledSetting(
-                                        ComponentName(pkg, "$pkg$other"),
-                                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                        targetCn,
+                                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                                         PackageManager.DONT_KILL_APP,
                                     )
                                 }
+                                for (other in APP_ICON_ALIASES) {
+                                    if (other != alias) {
+                                        val otherCn = ComponentName(pkg, "$pkg$other")
+                                        val state = pm.getComponentEnabledSetting(otherCn)
+                                        val effectiveEnabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                                            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && other == ".MainActivityAliasClassic")
+                                        if (effectiveEnabled) {
+                                            pm.setComponentEnabledSetting(
+                                                otherCn,
+                                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                                PackageManager.DONT_KILL_APP,
+                                            )
+                                        }
+                                    }
+                                }
+                                val verified = pm.getComponentEnabledSetting(targetCn) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                result.success(verified)
+                            } catch (e: Exception) {
+                                result.error("ICON_SWITCH_FAILED", e.message, null)
                             }
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("ICON_SWITCH_FAILED", e.message, null)
+                        } else {
+                            result.error("INVALID_ALIAS", "Unknown icon alias: $alias", null)
                         }
-                    } else {
-                        result.error("INVALID_ALIAS", "Unknown icon alias: $alias", null)
                     }
-                } else {
-                    result.notImplemented()
+                    "getActiveIcon" -> {
+                        try {
+                            val pm = applicationContext.packageManager
+                            val pkg = applicationContext.packageName
+                            var active: String? = null
+                            for (alias in APP_ICON_ALIASES) {
+                                val cn = ComponentName(pkg, "$pkg$alias")
+                                val state = pm.getComponentEnabledSetting(cn)
+                                if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                                    (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias == ".MainActivityAliasClassic")
+                                ) {
+                                    active = alias
+                                    break
+                                }
+                            }
+                            result.success(active ?: ".MainActivityAliasClassic")
+                        } catch (_: Exception) {
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
                 }
             }
 
@@ -381,8 +412,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         }
         return try {
             val isArabic = lang.startsWith("ar", ignoreCase = true)
+            // Never fall back Arabic text to Locale.getDefault() (English mangles Arabic words).
             val candidates = if (isArabic) {
-                listOf(Locale("ar", "EG"), Locale("ar", "SA"), Locale("ar"), Locale.getDefault())
+                listOf(Locale("ar", "SA"), Locale("ar", "EG"), Locale("ar"))
             } else {
                 listOf(Locale.US, Locale.ENGLISH, Locale.getDefault())
             }
@@ -396,7 +428,33 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             }
             if (!chosen) return false
 
-            engine.setSpeechRate(rate)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                try {
+                    val targetLang = if (isArabic) "ar" else "en"
+                    val bestVoice = engine.voices
+                        ?.filter {
+                            it.locale != null &&
+                                it.locale.language.equals(targetLang, ignoreCase = true) &&
+                                !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                        }
+                        ?.sortedWith(
+                            compareByDescending<android.speech.tts.Voice> { !it.isNetworkConnectionRequired }
+                                .thenByDescending { it.quality }
+                                .thenByDescending {
+                                    isArabic && (it.locale.country.equals("SA", ignoreCase = true) ||
+                                        it.locale.country.equals("EG", ignoreCase = true))
+                                }
+                        )
+                        ?.firstOrNull()
+                    if (bestVoice != null) {
+                        engine.voice = bestVoice
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            val effectiveRate = if (isArabic) (rate * 0.94f).coerceIn(0.6f, 1.5f) else rate
+            engine.setSpeechRate(effectiveRate)
             val status = engine.speak(
                 text,
                 TextToSpeech.QUEUE_FLUSH,

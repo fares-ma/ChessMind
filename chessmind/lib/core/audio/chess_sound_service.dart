@@ -63,6 +63,22 @@ class ChessSoundService {
   bool _preloaded = false;
   bool _disposed = false;
 
+  /// Hook invoked before playing any bundled voice clip (e.g. to stop active TTS).
+  static Future<void> Function()? onBeforePlayVoiceClip;
+  static ChessSoundService? _activeVoiceOwner;
+
+  /// Stops any currently playing bundled voice clip across services.
+  static Future<void> stopAllVoiceClips() async {
+    await _activeVoiceOwner?.stopVoiceClip();
+  }
+
+  /// Stops any active bundled voice clip played by this service.
+  Future<void> stopVoiceClip() async {
+    try {
+      await _voicePlayer?.stop();
+    } catch (_) {}
+  }
+
   Future<void> preloadCoreSfx() async {
     if (_preloaded || _disposed || kIsWeb || !isAndroidPlatform) return;
     _preloaded = true;
@@ -199,6 +215,8 @@ class ChessSoundService {
     if (cleanKey.isEmpty || !bundledVoiceClips.contains(cleanKey)) return;
 
     try {
+      await onBeforePlayVoiceClip?.call();
+      _activeVoiceOwner = this;
       final lang = isArabic ? 'ar' : 'en';
       final relPath = 'audio/voice/$lang/$cleanKey.mp3';
       final player = _voicePlayer ??= AudioPlayer();

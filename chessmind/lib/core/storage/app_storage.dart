@@ -796,12 +796,14 @@ class SettingsNotifier extends Notifier<AppSettings> {
   void setAccentTheme(AppAccentTheme accent) {
     state = state.copyWith(accentTheme: accent);
     _prefs.setInt(_kAccentTheme, accent.index);
+    _touchSettings();
   }
 
-  Future<void> setAppIcon(AppIconOption icon) async {
+  Future<bool> setAppIcon(AppIconOption icon) async {
     state = state.copyWith(appIcon: icon);
     await _prefs.setInt(_kAppIcon, icon.index);
-    await AppIconService.applyIcon(icon);
+    _touchSettings();
+    return AppIconService.applyIcon(icon);
   }
 
   void setReduceVisualEffects(bool val) {
@@ -1045,9 +1047,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
     if (nextAccent == state.accentTheme && nextAppIcon == state.appIcon) {
       return;
     }
+    final iconChanged = nextAppIcon != state.appIcon;
     state = state.copyWith(accentTheme: nextAccent, appIcon: nextAppIcon);
     await _prefs.setInt(_kAccentTheme, nextAccent.index);
     await _prefs.setInt(_kAppIcon, nextAppIcon.index);
+    if (iconChanged) {
+      await AppIconService.applyIcon(nextAppIcon);
+    }
   }
 
   static BoardThemeOption? _parseBoardThemeWire(String? raw) {

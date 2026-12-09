@@ -23,20 +23,38 @@ class AppIconService {
     };
   }
 
-  static Future<void> applyIcon(AppIconOption option) async {
-    if (kIsWeb || isFlutterTestEnv) return;
+  static Future<bool> applyIcon(AppIconOption option) async {
+    if (kIsWeb || isFlutterTestEnv) return true;
     try {
       if (isAndroidPlatform) {
-        await _channel.invokeMethod<void>('setIcon', {
+        final ok = await _channel.invokeMethod<bool>('setIcon', {
           'alias': option.androidAlias,
         });
+        return ok ?? false;
       } else if (isIosPlatform) {
         await _channel.invokeMethod<void>('setAlternateIcon', {
           'iconName': iosAlternateName(option) ?? '',
         });
+        return true;
       }
+      return true;
     } catch (_) {
       // Safe no-op on desktop / simulators without alternate icon support.
+      return false;
+    }
+  }
+
+  static Future<AppIconOption?> getActiveAndroidIcon() async {
+    if (kIsWeb || isFlutterTestEnv || !isAndroidPlatform) return null;
+    try {
+      final alias = await _channel.invokeMethod<String>('getActiveIcon');
+      if (alias == null) return null;
+      for (final opt in AppIconOption.values) {
+        if (opt.androidAlias == alias) return opt;
+      }
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 }

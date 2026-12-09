@@ -229,9 +229,25 @@ class SettingsScreen extends ConsumerWidget {
                         ),
                         label: Text(iconOpt.label(isAr)),
                         selected: selected,
-                        onSelected: (_) {
+                        onSelected: (_) async {
                           HapticFeedback.selectionClick();
-                          ctrl.setAppIcon(iconOpt);
+                          final applied = await ctrl.setAppIcon(iconOpt);
+                          if (!ctx.mounted) return;
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                applied
+                                    ? (isAr
+                                        ? 'تم تغيير أيقونة التطبيق إلى «${iconOpt.label(true)}» — ستتحدث على الشاشة الرئيسية خلال ثوانٍ بعد الخروج.'
+                                        : 'App icon switched to "${iconOpt.label(false)}" — your home screen refreshes shortly after leaving the app.')
+                                    : (isAr
+                                        ? 'تم حفظ اختيار الأيقونة «${iconOpt.label(true)}» داخل التطبيق.'
+                                        : 'Saved in-app icon "${iconOpt.label(false)}".'),
+                              ),
+                              behavior: SnackBarBehavior.floating,
+                              duration: const Duration(seconds: 3),
+                            ),
+                          );
                         },
                       );
                     }).toList(),
@@ -374,6 +390,22 @@ class SettingsScreen extends ConsumerWidget {
                         onChanged: ctrl.setVoiceAutoRead,
                       ),
                     ),
+                  LotusListRow(
+                    icon: Icons.graphic_eq_rounded,
+                    iconColor: AppColors.iosBlue,
+                    title: isAr ? 'تجربة صوت المدرب' : 'Preview Voice Coach',
+                    subtitle: isAr
+                        ? 'اسمع التعليق الصوتي الجديد بالعربية الفصحى أو الإنجليزية'
+                        : 'Listen to the updated offline coach voice sample',
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      ref.read(soundServiceProvider).playVoiceClip(
+                            'welcome_coach',
+                            isArabic: isAr,
+                            voiceEnabled: true,
+                          );
+                    },
+                  ),
                   LotusListRow(
                     icon: Icons.vibration_rounded,
                     title: isAr ? 'الاهتزازات' : 'Vibrations',

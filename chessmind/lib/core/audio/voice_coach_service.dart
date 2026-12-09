@@ -4,12 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'chess_sound_service.dart';
 import 'voice_coach_stub.dart'
     if (dart.library.js_interop) 'voice_coach_web.dart';
 
 class VoiceCoachService {
   VoiceCoachService({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel('com.chessmind.chessmind/tts') {
+    ChessSoundService.onBeforePlayVoiceClip = stop;
     if (!kIsWeb) {
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'onFinished') {
@@ -40,6 +42,7 @@ class VoiceCoachService {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
+    await ChessSoundService.stopAllVoiceClips();
     _autoDoneTimer?.cancel();
     _activeOnFinished = onFinished;
 
