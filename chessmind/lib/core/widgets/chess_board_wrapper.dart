@@ -25,6 +25,7 @@ class ChessBoardWrapper extends StatefulWidget {
     this.animateMoves = true,
     this.animationDuration = const Duration(milliseconds: 140),
     this.onMove,
+    this.onPremoveChanged,
     this.shapes = const {},
     this.annotations = const {},
     this.edgeToEdge = false,
@@ -40,6 +41,7 @@ class ChessBoardWrapper extends StatefulWidget {
   final bool animateMoves;
   final Duration animationDuration;
   final void Function(Move, {bool? viaDragAndDrop})? onMove;
+  final void Function(Move?)? onPremoveChanged;
   final Set<Shape> shapes;
   final Map<Square, Annotation> annotations;
   final bool edgeToEdge;
@@ -64,16 +66,23 @@ class ChessBoardWrapper extends StatefulWidget {
 class _ChessBoardWrapperState extends State<ChessBoardWrapper> {
   late final ChessboardController _controller;
   bool _skipNextAnimation = false;
+  bool _suppressPremoveNotify = false;
 
   @override
   void initState() {
     super.initState();
     _controller = ChessboardController(game: widget.gameData);
+    _controller.premoveNotifier.addListener(_onPremoveNotifierChanged);
+  }
+
+  void _onPremoveNotifierChanged() {
+    if (_suppressPremoveNotify) return;
+    widget.onPremoveChanged?.call(_controller.premoveNotifier.value);
   }
 
   @override
   void didUpdateWidget(covariant ChessBoardWrapper oldWidget) {
-    super.didUpdateWidget(oldWidget);
+    super.didUpdateWidget(widget);
     if (oldWidget.pieceSet != widget.pieceSet) {
       _reloadPieceAssets();
     }
@@ -82,11 +91,16 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper> {
       final shouldAnimate =
           widget.animateMoves && fenChanged && !_skipNextAnimation;
       _skipNextAnimation = false;
-      _controller.updatePosition(
-        widget.gameData,
-        animate: shouldAnimate,
-        resetPremove: fenChanged,
-      );
+      _suppressPremoveNotify = true;
+      try {
+        _controller.updatePosition(
+          widget.gameData,
+          animate: shouldAnimate,
+          resetPremove: fenChanged,
+        );
+      } finally {
+        _suppressPremoveNotify = false;
+      }
     }
   }
 
@@ -115,7 +129,12 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper> {
     if (a.length != b.length) return false;
     for (final entry in a.entries) {
       final other = b[entry.key];
-      if (other == null || other != entry.value) return false;
+      if (other == null) return false;
+      if (identical(entry.value, other)) continue;
+      if (entry.value.length != other.length) return false;
+      for (final sq in entry.value) {
+        if (!other.contains(sq)) return false;
+      }
     }
     return true;
   }
@@ -132,6 +151,7 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper> {
 
   @override
   void dispose() {
+    _controller.premoveNotifier.removeListener(_onPremoveNotifierChanged);
     _controller.dispose();
     super.dispose();
   }

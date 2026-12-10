@@ -185,7 +185,7 @@ void main() {
       expect(syncState.latestDigest, isNotNull);
       expect(syncState.latestDigest!.analyzedGamesCount, 3);
       expect(syncState.latestDigest!.mistakesCount, greaterThanOrEqualTo(2));
-      expect(syncState.latestDigest!.notificationBody(true), contains('تعال شوف تحليل'));
+      expect(syncState.latestDigest!.notificationBody(true), contains('تصفّح تحليل'));
     });
   });
 }

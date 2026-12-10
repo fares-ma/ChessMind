@@ -1,5 +1,5 @@
 name: chessmind
-description: "A new Flutter project."
+description: "ChessMind — Calm offline-first bilingual chess training, analysis & coaching app."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -43,6 +43,7 @@ dependencies:
   archive: ^4.0.0
   url_launcher: ^6.3.1
   crypto: ^3.0.6
+  flutter_secure_storage: ^10.0.0
 
 dev_dependencies:
   flutter_test:
@@ -70,6 +71,7 @@ flutter:
     - assets/data/
     - assets/data/puzzles/
     - assets/data/opening_shards/
+    - assets/boss_battles/svg/
     - path: assets/engine/
       flavors:
         - full

@@ -14,1100 +14,10 @@ import '../network/chessmind_api_client.dart';
 import '../services/app_icon_service.dart';
 import '../services/external_ai_coach_service.dart';
 import '../theme/app_theme.dart';
+import 'secure_secrets_store.dart';
 
-class SavedGame {
-  const SavedGame({
-    required this.id,
-    required this.title,
-    required this.white,
-    required this.black,
-    required this.result,
-    required this.pgn,
-    required this.playedAtIso,
-    required this.mode,
-    required this.moveCount,
-    this.updatedAtIso,
-  });
-
-  final String id;
-  final String title;
-  final String white;
-  final String black;
-  final String result;
-  final String pgn;
-  final String playedAtIso;
-  final String mode;
-  final int moveCount;
-  final String? updatedAtIso;
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'white': white,
-        'black': black,
-        'result': result,
-        'pgn': pgn,
-        'playedAtIso': playedAtIso,
-        'mode': mode,
-        'moveCount': moveCount,
-        if (updatedAtIso != null) 'updatedAtIso': updatedAtIso,
-      };
-
-  factory SavedGame.fromJson(Map<String, dynamic> json) => SavedGame(
-        id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? 'Chess Game',
-        white: json['white'] as String? ?? 'White',
-        black: json['black'] as String? ?? 'Black',
-        result: json['result'] as String? ?? '*',
-        pgn: json['pgn'] as String? ?? '',
-        playedAtIso: json['playedAtIso'] as String? ??
-            (json['played_at'] as String? ?? ''),
-        mode: json['mode'] as String? ?? 'ai',
-        moveCount:
-            (json['moveCount'] as int?) ?? (json['move_count'] as int? ?? 0),
-        updatedAtIso:
-            json['updatedAtIso'] as String? ?? json['updated_at'] as String?,
-      );
-}
-
-class AppSettings {
-  const AppSettings({
-    this.locale = const Locale('ar'),
-    this.themeMode = ThemeMode.system,
-    this.accentTheme = AppAccentTheme.appleObsidian,
-    this.appIcon = AppIconOption.classic,
-    this.boardTheme = BoardThemeOption.walnut,
-    this.pieceSet = PieceSetOption.chessnut,
-    this.soundEnabled = true,
-    this.hapticsEnabled = true,
-    this.showCoordinates = true,
-    this.showEvalBarInPlay = true,
-    this.voiceCoachEnabled = true,
-    this.voiceAutoRead = false,
-    this.lichessUsername = '',
-    this.chessComUsername = '',
-    this.cloudEvalEnabled = true,
-    this.lichessApiToken = '',
-    this.serverBaseUrl = ChessMindApiClient.defaultBaseUrl,
-    this.serverApiKey = '',
-    this.useCloudServer = false,
-    this.blindfoldTrainingEnabled = false,
-    this.dailyReminderEnabled = false,
-    this.dailyReminderHour = 20,
-    this.dailyReminderMinute = 0,
-    this.aiProvider = ExternalAiProvider.none,
-    this.aiApiKey = '',
-    this.aiModel = '',
-    this.aiCustomEndpoint = '',
-    this.preferredFocus = 'openings',
-    this.hasCompletedOnboarding = false,
-    this.accountType = 'guest',
-    this.accountEmail = '',
-    this.displayName = '',
-    this.playMode = 'coaching',
-    this.reduceVisualEffects = false,
-    this.puzzleRetryAfterMistake = true,
-    this.showPossibleMoves = true,
-    this.fastMoves = false,
-    this.zenMode = false,
-    this.colorBlindMode = false,
-    this.autoCoachEnabled = true,
-    this.cloudAiCoachEnabled = true,
-  });
-
-  final Locale locale;
-  final ThemeMode themeMode;
-  final AppAccentTheme accentTheme;
-  final AppIconOption appIcon;
-  final BoardThemeOption boardTheme;
-  final PieceSetOption pieceSet;
-  final bool soundEnabled;
-  final bool hapticsEnabled;
-  final bool showCoordinates;
-  final bool showEvalBarInPlay;
-  final bool voiceCoachEnabled;
-  final bool voiceAutoRead;
-  final String lichessUsername;
-  final String chessComUsername;
-  final bool cloudEvalEnabled;
-  final String lichessApiToken;
-  final String serverBaseUrl;
-  final String serverApiKey;
-  final bool useCloudServer;
-  final bool blindfoldTrainingEnabled;
-  final bool dailyReminderEnabled;
-  final int dailyReminderHour;
-  final int dailyReminderMinute;
-  final ExternalAiProvider aiProvider;
-  final String aiApiKey;
-  final String aiModel;
-  final String aiCustomEndpoint;
-  final String preferredFocus;
-  final bool hasCompletedOnboarding;
-  final String accountType; // 'guest' | 'registered'
-  final String accountEmail;
-  final String displayName;
-  final String playMode; // 'coaching' | 'match'
-  final bool reduceVisualEffects;
-  final bool puzzleRetryAfterMistake;
-  final bool showPossibleMoves;
-  final bool fastMoves;
-  final bool zenMode;
-  final bool colorBlindMode;
-  final bool autoCoachEnabled;
-  final bool cloudAiCoachEnabled;
-
-  bool get isArabic => locale.languageCode == 'ar';
-  bool get isRegisteredAccount => accountType == 'registered' && accountEmail.isNotEmpty;
-  bool get isCoachingMode => playMode != 'match';
-
-  AppSettings copyWith({
-    Locale? locale,
-    ThemeMode? themeMode,
-    AppAccentTheme? accentTheme,
-    AppIconOption? appIcon,
-    BoardThemeOption? boardTheme,
-    PieceSetOption? pieceSet,
-    bool? soundEnabled,
-    bool? hapticsEnabled,
-    bool? showCoordinates,
-    bool? showEvalBarInPlay,
-    bool? voiceCoachEnabled,
-    bool? voiceAutoRead,
-    String? lichessUsername,
-    String? chessComUsername,
-    bool? cloudEvalEnabled,
-    String? lichessApiToken,
-    String? serverBaseUrl,
-    String? serverApiKey,
-    bool? useCloudServer,
-    bool? blindfoldTrainingEnabled,
-    bool? dailyReminderEnabled,
-    int? dailyReminderHour,
-    int? dailyReminderMinute,
-    ExternalAiProvider? aiProvider,
-    String? aiApiKey,
-    String? aiModel,
-    String? aiCustomEndpoint,
-    String? preferredFocus,
-    bool? hasCompletedOnboarding,
-    String? accountType,
-    String? accountEmail,
-    String? displayName,
-    String? playMode,
-    bool? reduceVisualEffects,
-    bool? puzzleRetryAfterMistake,
-    bool? showPossibleMoves,
-    bool? fastMoves,
-    bool? zenMode,
-    bool? colorBlindMode,
-    bool? autoCoachEnabled,
-    bool? cloudAiCoachEnabled,
-  }) =>
-      AppSettings(
-        locale: locale ?? this.locale,
-        themeMode: themeMode ?? this.themeMode,
-        accentTheme: accentTheme ?? this.accentTheme,
-        appIcon: appIcon ?? this.appIcon,
-        boardTheme: boardTheme ?? this.boardTheme,
-        pieceSet: pieceSet ?? this.pieceSet,
-        soundEnabled: soundEnabled ?? this.soundEnabled,
-        hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
-        showCoordinates: showCoordinates ?? this.showCoordinates,
-        showEvalBarInPlay: showEvalBarInPlay ?? this.showEvalBarInPlay,
-        voiceCoachEnabled: voiceCoachEnabled ?? this.voiceCoachEnabled,
-        voiceAutoRead: voiceAutoRead ?? this.voiceAutoRead,
-        lichessUsername: lichessUsername ?? this.lichessUsername,
-        chessComUsername: chessComUsername ?? this.chessComUsername,
-        cloudEvalEnabled: cloudEvalEnabled ?? this.cloudEvalEnabled,
-        lichessApiToken: lichessApiToken ?? this.lichessApiToken,
-        serverBaseUrl: serverBaseUrl ?? this.serverBaseUrl,
-        serverApiKey: serverApiKey ?? this.serverApiKey,
-        useCloudServer: useCloudServer ?? this.useCloudServer,
-        blindfoldTrainingEnabled:
-            blindfoldTrainingEnabled ?? this.blindfoldTrainingEnabled,
-        dailyReminderEnabled:
-            dailyReminderEnabled ?? this.dailyReminderEnabled,
-        dailyReminderHour: dailyReminderHour ?? this.dailyReminderHour,
-        dailyReminderMinute: dailyReminderMinute ?? this.dailyReminderMinute,
-        aiProvider: aiProvider ?? this.aiProvider,
-        aiApiKey: aiApiKey ?? this.aiApiKey,
-        aiModel: aiModel ?? this.aiModel,
-        aiCustomEndpoint: aiCustomEndpoint ?? this.aiCustomEndpoint,
-        preferredFocus: preferredFocus ?? this.preferredFocus,
-        hasCompletedOnboarding:
-            hasCompletedOnboarding ?? this.hasCompletedOnboarding,
-        accountType: accountType ?? this.accountType,
-        accountEmail: accountEmail ?? this.accountEmail,
-        displayName: displayName ?? this.displayName,
-        playMode: playMode ?? this.playMode,
-        reduceVisualEffects: reduceVisualEffects ?? this.reduceVisualEffects,
-        puzzleRetryAfterMistake:
-            puzzleRetryAfterMistake ?? this.puzzleRetryAfterMistake,
-        showPossibleMoves: showPossibleMoves ?? this.showPossibleMoves,
-        fastMoves: fastMoves ?? this.fastMoves,
-        zenMode: zenMode ?? this.zenMode,
-        colorBlindMode: colorBlindMode ?? this.colorBlindMode,
-        autoCoachEnabled: autoCoachEnabled ?? this.autoCoachEnabled,
-        cloudAiCoachEnabled: cloudAiCoachEnabled ?? this.cloudAiCoachEnabled,
-      );
-}
-
-class UserStats {
-  const UserStats({
-    this.puzzleElo = 200,
-    this.puzzleStreak = 0,
-    this.bestStreak = 0,
-    this.puzzlesSolvedIds = const {},
-    this.completedEndgameIds = const {},
-    this.savedGames = const [],
-    this.xp = 0,
-    this.dailyActivity = const {},
-    this.completedLessonIds = const {},
-    this.completedCheckpointIds = const {},
-    this.puzzleRushBest = 0,
-    this.gamesReviewedCount = 0,
-    this.flashReviewsCompleted = 0,
-    this.repertoireLinesCount = 0,
-    this.streakScore = 0,
-    this.lastTrainedDate,
-    this.lastStreakRecoveryDate,
-    this.trainedDates = const [],
-    this.mistakeCards = const {},
-    this.placementCompleted = false,
-    this.placementScore,
-    this.placementEstimatedElo,
-    this.bestVisionScore = 0,
-    this.passedRankTests = 0,
-    this.pendingSyncDirty = false,
-    this.lastSyncIso,
-  });
-
-  final int puzzleElo;
-  final int puzzleStreak;
-  final int bestStreak;
-  final Set<String> puzzlesSolvedIds;
-  final Set<String> completedEndgameIds;
-  final List<SavedGame> savedGames;
-  final int xp;
-  final Map<String, int> dailyActivity;
-  final Set<String> completedLessonIds;
-  final Set<String> completedCheckpointIds;
-  final int puzzleRushBest;
-  final int gamesReviewedCount;
-  final int flashReviewsCompleted;
-  final int repertoireLinesCount;
-  final int streakScore;
-  final String? lastTrainedDate;
-  final String? lastStreakRecoveryDate;
-  final List<String> trainedDates;
-  final Map<String, PersonalMistakeCard> mistakeCards;
-  final bool placementCompleted;
-  final int? placementScore;
-  final int? placementEstimatedElo;
-  final int bestVisionScore;
-  final int passedRankTests;
-  final bool pendingSyncDirty;
-  final String? lastSyncIso;
-
-  static String dateKey(DateTime dt) {
-    final y = dt.year.toString().padLeft(4, '0');
-    final m = dt.month.toString().padLeft(2, '0');
-    final d = dt.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
-
-  static DateTime? _parseDayUtc(String key) {
-    final parts = key.split('-');
-    if (parts.length != 3) return null;
-    final y = int.tryParse(parts[0]);
-    final m = int.tryParse(parts[1]);
-    final d = int.tryParse(parts[2]);
-    if (y == null || m == null || d == null) return null;
-    return DateTime.utc(y, m, d);
-  }
-
-  int currentStreakAt(DateTime now) {
-    var cursor = DateTime.utc(now.year, now.month, now.day);
-    final todayKey = dateKey(cursor);
-    if ((dailyActivity[todayKey] ?? 0) <= 0) {
-      cursor = cursor.subtract(const Duration(days: 1));
-      if ((dailyActivity[dateKey(cursor)] ?? 0) <= 0) {
-        return 0;
-      }
-    }
-    var count = 0;
-    while ((dailyActivity[dateKey(cursor)] ?? 0) > 0) {
-      count++;
-      cursor = cursor.subtract(const Duration(days: 1));
-    }
-    return count;
-  }
-
-  int get currentDailyStreak => currentStreakAt(DateTime.now());
-
-  int get effectiveForgivingStreak {
-    final today = dateKey(DateTime.now());
-    final computed = PlayerRarityCalculator.computeForgivingStreak(
-      currentScore: streakScore,
-      lastTrainedDateKey: lastTrainedDate,
-      todayDateKey: today,
-    );
-    return math.max(computed, currentDailyStreak);
-  }
-
-  bool canRecoverYesterdayAt(DateTime now) =>
-      PlayerRarityCalculator.canRecoverYesterday(
-        streakScore: streakScore,
-        lastTrainedDateKey: lastTrainedDate,
-        todayDateKey: dateKey(now),
-        dailyActivity: dailyActivity,
-        lastRecoveryDateKey: lastStreakRecoveryDate,
-      );
-
-  bool get canRecoverYesterdayStreak => canRecoverYesterdayAt(DateTime.now());
-
-  int get effectiveElo =>
-      placementEstimatedElo ?? puzzleElo;
-
-  int get masteryPointsTotal =>
-      repertoireLinesCount * 2 +
-      completedLessonIds.length +
-      completedEndgameIds.length * 2 +
-      mistakeCards.values
-          .where((c) => !c.deleted && c.bucket == MistakeBucket.mastered)
-          .length;
-
-  PlayerRarityInfo get playerRarity => PlayerRarityCalculator.compute(
-        totalGames: savedGames.length + gamesReviewedCount,
-        streakScore: effectiveForgivingStreak,
-        masteryPointsTotal: masteryPointsTotal,
-      );
-
-  int get activeMistakeCardsCount =>
-      mistakeCards.values
-          .where((c) => !c.deleted && c.bucket != MistakeBucket.mastered)
-          .length;
-
-  int get longestDailyStreak {
-    final days = dailyActivity.entries
-        .where((e) => e.value > 0)
-        .map((e) => _parseDayUtc(e.key))
-        .whereType<DateTime>()
-        .toList()
-      ..sort();
-    if (days.isEmpty) return 0;
-    var best = 1;
-    var run = 1;
-    for (var i = 1; i < days.length; i++) {
-      final diff = days[i].difference(days[i - 1]).inDays;
-      if (diff == 1) {
-        run++;
-        if (run > best) best = run;
-      } else if (diff > 1) {
-        run = 1;
-      }
-    }
-    return best;
-  }
-
-  int get activeDaysCount =>
-      dailyActivity.values.where((v) => v > 0).length;
-
-  UserStats copyWith({
-    int? puzzleElo,
-    int? puzzleStreak,
-    int? bestStreak,
-    Set<String>? puzzlesSolvedIds,
-    Set<String>? completedEndgameIds,
-    List<SavedGame>? savedGames,
-    int? xp,
-    Map<String, int>? dailyActivity,
-    Set<String>? completedLessonIds,
-    Set<String>? completedCheckpointIds,
-    int? puzzleRushBest,
-    int? gamesReviewedCount,
-    int? flashReviewsCompleted,
-    int? repertoireLinesCount,
-    int? streakScore,
-    String? lastTrainedDate,
-    String? lastStreakRecoveryDate,
-    List<String>? trainedDates,
-    Map<String, PersonalMistakeCard>? mistakeCards,
-    bool? placementCompleted,
-    int? placementScore,
-    int? placementEstimatedElo,
-    int? bestVisionScore,
-    int? passedRankTests,
-    bool? pendingSyncDirty,
-    String? lastSyncIso,
-  }) =>
-      UserStats(
-        puzzleElo: puzzleElo ?? this.puzzleElo,
-        puzzleStreak: puzzleStreak ?? this.puzzleStreak,
-        bestStreak: bestStreak ?? this.bestStreak,
-        puzzlesSolvedIds: puzzlesSolvedIds ?? this.puzzlesSolvedIds,
-        completedEndgameIds: completedEndgameIds ?? this.completedEndgameIds,
-        savedGames: savedGames ?? this.savedGames,
-        xp: xp ?? this.xp,
-        dailyActivity: dailyActivity ?? this.dailyActivity,
-        completedLessonIds: completedLessonIds ?? this.completedLessonIds,
-        completedCheckpointIds:
-            completedCheckpointIds ?? this.completedCheckpointIds,
-        puzzleRushBest: puzzleRushBest ?? this.puzzleRushBest,
-        gamesReviewedCount: gamesReviewedCount ?? this.gamesReviewedCount,
-        flashReviewsCompleted:
-            flashReviewsCompleted ?? this.flashReviewsCompleted,
-        repertoireLinesCount: repertoireLinesCount ?? this.repertoireLinesCount,
-        streakScore: streakScore ?? this.streakScore,
-        lastTrainedDate: lastTrainedDate ?? this.lastTrainedDate,
-        lastStreakRecoveryDate:
-            lastStreakRecoveryDate ?? this.lastStreakRecoveryDate,
-        trainedDates: trainedDates ?? this.trainedDates,
-        mistakeCards: mistakeCards ?? this.mistakeCards,
-        placementCompleted: placementCompleted ?? this.placementCompleted,
-        placementScore: placementScore ?? this.placementScore,
-        placementEstimatedElo:
-            placementEstimatedElo ?? this.placementEstimatedElo,
-        bestVisionScore: bestVisionScore ?? this.bestVisionScore,
-        passedRankTests: passedRankTests ?? this.passedRankTests,
-        pendingSyncDirty: pendingSyncDirty ?? this.pendingSyncDirty,
-        lastSyncIso: lastSyncIso ?? this.lastSyncIso,
-      );
-}
-
-final sharedPreferencesProvider = Provider<SharedPreferences>(
-  (ref) => throw UnimplementedError('SharedPreferences must be overridden'),
-);
-
-final soundServiceProvider = Provider<ChessSoundService>((ref) {
-  final service = ChessSoundService();
-  ref.onDispose(service.dispose);
-  return service;
-});
-
-class SettingsNotifier extends Notifier<AppSettings> {
-  static const _kLocale = 'settings_locale';
-  static const _kTheme = 'settings_theme';
-  static const _kBoard = 'settings_board';
-  static const _kPiece = 'settings_piece';
-  static const _kSound = 'settings_sound';
-  static const _kHaptics = 'settings_haptics';
-  static const _kCoords = 'settings_coords';
-  static const _kEvalBar = 'settings_eval_bar';
-  static const _kVoiceCoach = 'settings_voice_coach';
-  static const _kVoiceAutoRead = 'settings_voice_auto_read';
-  static const _kLichessUser = 'settings_lichess_user';
-  static const _kChessComUser = 'settings_chesscom_user';
-  static const _kCloudEval = 'settings_cloud_eval';
-  static const _kLichessToken = 'settings_lichess_token';
-  static const _kServerBaseUrl = 'settings_server_base_url';
-  static const _kServerApiKey = 'settings_server_api_key';
-  static const _kUseCloudServer = 'settings_use_cloud_server';
-  static const _kBlindfold = 'settings_blindfold';
-  static const _kReminderEnabled = 'settings_reminder_enabled';
-  static const _kReminderHour = 'settings_reminder_hour';
-  static const _kReminderMinute = 'settings_reminder_minute';
-  static const _kAiProvider = 'settings_ai_provider';
-  static const _kAiApiKey = 'settings_ai_api_key';
-  static const _kAiModel = 'settings_ai_model';
-  static const _kAiEndpoint = 'settings_ai_endpoint';
-  static const _kPreferredFocus = 'settings_preferred_focus';
-  static const _kSettingsUpdatedAt = 'settings_updated_at_iso';
-  static const _kOnboardingDone = 'settings_onboarding_done';
-  static const _kAccountType = 'settings_account_type';
-  static const _kAccountEmail = 'settings_account_email';
-  static const _kDisplayName = 'settings_display_name';
-  static const _kAccentTheme = 'settings_accent_theme';
-  static const _kAppIcon = 'settings_app_icon';
-  static const _kPlayMode = 'settings_play_mode';
-  static const _kReduceEffects = 'settings_reduce_visual_effects';
-  static const _kPuzzleRetry = 'settings_puzzle_retry_after_mistake';
-  static const _kShowPossibleMoves = 'settings_show_possible_moves';
-  static const _kFastMoves = 'settings_fast_moves';
-  static const _kZenMode = 'settings_zen_mode';
-  static const _kColorBlind = 'settings_color_blind_mode';
-  static const _kAutoCoach = 'settings_auto_coach_enabled';
-  static const _kCloudAiCoach = 'settings_cloud_ai_coach_enabled';
-  static const _kDeviceId = 'sync_device_id';
-
-  static const String epochFallbackIso = '1970-01-01T00:00:00Z';
-
-  String get updatedAtIso =>
-      _prefs.getString(_kSettingsUpdatedAt) ?? epochFallbackIso;
-
-  void _touchSettings() {
-    _prefs.setString(_kSettingsUpdatedAt, DateTime.now().toUtc().toIso8601String());
-  }
-
-  String _ensureDeviceId(SharedPreferences prefs) {
-    var id = prefs.getString(_kDeviceId) ?? '';
-    if (id.isEmpty) {
-      id = 'fl_${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(999999)}';
-      prefs.setString(_kDeviceId, id);
-    }
-    return id;
-  }
-
-  @override
-  AppSettings build() {
-    final prefs = ref.watch(sharedPreferencesProvider);
-    final lang = prefs.getString(_kLocale) ?? 'ar';
-    final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
-    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.appleObsidian.index;
-    final appIconIdx = prefs.getInt(_kAppIcon) ?? AppIconOption.classic.index;
-    final boardIdx = prefs.getInt(_kBoard) ?? BoardThemeOption.walnut.index;
-    final pieceIdx = prefs.getInt(_kPiece) ?? PieceSetOption.chessnut.index;
-    final baseUrl =
-        prefs.getString(_kServerBaseUrl) ?? ChessMindApiClient.defaultBaseUrl;
-    final apiKey = prefs.getString(_kServerApiKey) ?? '';
-    final deviceId = _ensureDeviceId(prefs);
-
-    final api = ref.read(chessMindApiClientProvider);
-    api.configure(
-      baseUrl: baseUrl,
-      apiKey: apiKey,
-      deviceId: deviceId,
-    );
-    api.onSessionAutoProvisioned = (auth) {
-      applyAuthSession(auth);
-    };
-
-    return AppSettings(
-      locale: Locale(lang == 'en' ? 'en' : 'ar'),
-      themeMode:
-          ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)],
-      accentTheme: AppAccentTheme.values[
-          accentIdx.clamp(0, AppAccentTheme.values.length - 1)],
-      appIcon: AppIconOption.values[
-          appIconIdx.clamp(0, AppIconOption.values.length - 1)],
-      boardTheme:
-          BoardThemeOption.values[boardIdx.clamp(
-            0,
-            BoardThemeOption.values.length - 1,
-          )],
-      pieceSet:
-          PieceSetOption.values[pieceIdx.clamp(
-            0,
-            PieceSetOption.values.length - 1,
-          )],
-      soundEnabled: prefs.getBool(_kSound) ?? true,
-      hapticsEnabled: prefs.getBool(_kHaptics) ?? true,
-      showCoordinates: prefs.getBool(_kCoords) ?? true,
-      showEvalBarInPlay: prefs.getBool(_kEvalBar) ?? true,
-      voiceCoachEnabled: prefs.getBool(_kVoiceCoach) ?? true,
-      voiceAutoRead: prefs.getBool(_kVoiceAutoRead) ?? false,
-      lichessUsername: prefs.getString(_kLichessUser) ?? '',
-      chessComUsername: prefs.getString(_kChessComUser) ?? '',
-      cloudEvalEnabled: prefs.getBool(_kCloudEval) ?? true,
-      lichessApiToken: prefs.getString(_kLichessToken) ?? '',
-      serverBaseUrl: baseUrl,
-      serverApiKey: apiKey,
-      useCloudServer: prefs.getBool(_kUseCloudServer) ?? false,
-      blindfoldTrainingEnabled: prefs.getBool(_kBlindfold) ?? false,
-      dailyReminderEnabled: prefs.getBool(_kReminderEnabled) ?? false,
-      dailyReminderHour: (prefs.getInt(_kReminderHour) ?? 20).clamp(0, 23),
-      dailyReminderMinute: (prefs.getInt(_kReminderMinute) ?? 0).clamp(0, 59),
-      aiProvider: ExternalAiProvider.fromWire(prefs.getString(_kAiProvider)),
-      aiApiKey: prefs.getString(_kAiApiKey) ?? '',
-      aiModel: prefs.getString(_kAiModel) ?? '',
-      aiCustomEndpoint: prefs.getString(_kAiEndpoint) ?? '',
-      preferredFocus: prefs.getString(_kPreferredFocus) ?? 'openings',
-      hasCompletedOnboarding: prefs.getBool(_kOnboardingDone) ?? false,
-      accountType: prefs.getString(_kAccountType) ?? 'guest',
-      accountEmail: prefs.getString(_kAccountEmail) ?? '',
-      displayName: prefs.getString(_kDisplayName) ?? '',
-      playMode: prefs.getString(_kPlayMode) ?? 'coaching',
-      reduceVisualEffects: prefs.getBool(_kReduceEffects) ?? false,
-      puzzleRetryAfterMistake: prefs.getBool(_kPuzzleRetry) ?? true,
-      showPossibleMoves: prefs.getBool(_kShowPossibleMoves) ?? true,
-      fastMoves: prefs.getBool(_kFastMoves) ?? false,
-      zenMode: prefs.getBool(_kZenMode) ?? false,
-      colorBlindMode: prefs.getBool(_kColorBlind) ?? false,
-      autoCoachEnabled: prefs.getBool(_kAutoCoach) ?? true,
-      cloudAiCoachEnabled: prefs.getBool(_kCloudAiCoach) ?? true,
-    );
-  }
-
-  SharedPreferences get _prefs => ref.read(sharedPreferencesProvider);
-
-  void toggleLocale() {
-    setLocale(state.isArabic ? const Locale('en') : const Locale('ar'));
-  }
-
-  void setLocale(Locale locale) {
-    state = state.copyWith(locale: locale);
-    _prefs.setString(_kLocale, locale.languageCode);
-    _touchSettings();
-  }
-
-  void setThemeMode(ThemeMode mode) {
-    state = state.copyWith(themeMode: mode);
-    _prefs.setInt(_kTheme, mode.index);
-    _touchSettings();
-  }
-
-  void setBoardTheme(BoardThemeOption option) {
-    state = state.copyWith(boardTheme: option);
-    _prefs.setInt(_kBoard, option.index);
-    _touchSettings();
-  }
-
-  void setPieceSet(PieceSetOption option) {
-    state = state.copyWith(pieceSet: option);
-    _prefs.setInt(_kPiece, option.index);
-    _touchSettings();
-  }
-
-  void setSoundEnabled(bool val) {
-    state = state.copyWith(soundEnabled: val);
-    _prefs.setBool(_kSound, val);
-    _touchSettings();
-  }
-
-  void setHapticsEnabled(bool val) {
-    state = state.copyWith(hapticsEnabled: val);
-    _prefs.setBool(_kHaptics, val);
-    _touchSettings();
-  }
-
-  void setShowCoordinates(bool val) {
-    state = state.copyWith(showCoordinates: val);
-    _prefs.setBool(_kCoords, val);
-    _touchSettings();
-  }
-
-  void setShowEvalBarInPlay(bool val) {
-    state = state.copyWith(showEvalBarInPlay: val);
-    _prefs.setBool(_kEvalBar, val);
-    _touchSettings();
-  }
-
-  void setVoiceCoachEnabled(bool val) {
-    state = state.copyWith(voiceCoachEnabled: val);
-    _prefs.setBool(_kVoiceCoach, val);
-    _touchSettings();
-  }
-
-  void setVoiceAutoRead(bool val) {
-    state = state.copyWith(voiceAutoRead: val);
-    _prefs.setBool(_kVoiceAutoRead, val);
-    _touchSettings();
-  }
-
-  void setLichessUsername(String username) {
-    final trimmed = username.trim();
-    state = state.copyWith(lichessUsername: trimmed);
-    _prefs.setString(_kLichessUser, trimmed);
-    _touchSettings();
-  }
-
-  void setChessComUsername(String username) {
-    final trimmed = username.trim();
-    state = state.copyWith(chessComUsername: trimmed);
-    _prefs.setString(_kChessComUser, trimmed);
-    _touchSettings();
-  }
-
-  void setCloudEvalEnabled(bool val) {
-    state = state.copyWith(cloudEvalEnabled: val);
-    _prefs.setBool(_kCloudEval, val);
-    _touchSettings();
-  }
-
-  void setLichessApiToken(String token) {
-    final trimmed = token.trim();
-    state = state.copyWith(lichessApiToken: trimmed);
-    _prefs.setString(_kLichessToken, trimmed);
-  }
-
-  void setUseCloudServer(bool enabled) {
-    state = state.copyWith(useCloudServer: enabled);
-    _prefs.setBool(_kUseCloudServer, enabled);
-    _touchSettings();
-  }
-
-  void setServerConfig({required String baseUrl, required String apiKey}) {
-    final cleanUrl = baseUrl.trim().isEmpty
-        ? ChessMindApiClient.defaultBaseUrl
-        : baseUrl.trim();
-    final cleanKey = apiKey.trim();
-    state = state.copyWith(serverBaseUrl: cleanUrl, serverApiKey: cleanKey);
-    _prefs.setString(_kServerBaseUrl, cleanUrl);
-    _prefs.setString(_kServerApiKey, cleanKey);
-    ref.read(chessMindApiClientProvider).configure(
-          baseUrl: cleanUrl,
-          apiKey: cleanKey,
-        );
-  }
-
-  void setBlindfoldTrainingEnabled(bool val) {
-    state = state.copyWith(blindfoldTrainingEnabled: val);
-    _prefs.setBool(_kBlindfold, val);
-    _touchSettings();
-  }
-
-  void setDailyReminder({
-    required bool enabled,
-    int? hour,
-    int? minute,
-  }) {
-    final nextHour = (hour ?? state.dailyReminderHour).clamp(0, 23);
-    final nextMin = (minute ?? state.dailyReminderMinute).clamp(0, 59);
-    state = state.copyWith(
-      dailyReminderEnabled: enabled,
-      dailyReminderHour: nextHour,
-      dailyReminderMinute: nextMin,
-    );
-    _prefs.setBool(_kReminderEnabled, enabled);
-    _prefs.setInt(_kReminderHour, nextHour);
-    _prefs.setInt(_kReminderMinute, nextMin);
-    _touchSettings();
-  }
-
-  void setExternalAiConfig({
-    required ExternalAiProvider provider,
-    required String apiKey,
-    String? model,
-    String? customEndpoint,
-  }) {
-    final cleanKey = apiKey.trim();
-    final cleanModel = (model ?? '').trim();
-    final cleanEp = (customEndpoint ?? '').trim();
-    state = state.copyWith(
-      aiProvider: provider,
-      aiApiKey: cleanKey,
-      aiModel: cleanModel,
-      aiCustomEndpoint: cleanEp,
-    );
-    _prefs.setString(_kAiProvider, provider.wireName);
-    _prefs.setString(_kAiApiKey, cleanKey);
-    _prefs.setString(_kAiModel, cleanModel);
-    _prefs.setString(_kAiEndpoint, cleanEp);
-    _touchSettings();
-  }
-
-  void setPreferredFocus(String focus) {
-    state = state.copyWith(preferredFocus: focus);
-    _prefs.setString(_kPreferredFocus, focus);
-    _touchSettings();
-  }
-
-  void setAccentTheme(AppAccentTheme accent) {
-    state = state.copyWith(accentTheme: accent);
-    _prefs.setInt(_kAccentTheme, accent.index);
-    _touchSettings();
-  }
-
-  Future<bool> setAppIcon(AppIconOption icon) async {
-    state = state.copyWith(appIcon: icon);
-    await _prefs.setInt(_kAppIcon, icon.index);
-    _touchSettings();
-    return AppIconService.applyIcon(icon);
-  }
-
-  void setReduceVisualEffects(bool val) {
-    state = state.copyWith(reduceVisualEffects: val);
-    _prefs.setBool(_kReduceEffects, val);
-    _touchSettings();
-  }
-
-  void setPuzzleRetryAfterMistake(bool val) {
-    state = state.copyWith(puzzleRetryAfterMistake: val);
-    _prefs.setBool(_kPuzzleRetry, val);
-    _touchSettings();
-  }
-
-  void setShowPossibleMoves(bool val) {
-    state = state.copyWith(showPossibleMoves: val);
-    _prefs.setBool(_kShowPossibleMoves, val);
-    _touchSettings();
-  }
-
-  void setFastMoves(bool val) {
-    state = state.copyWith(fastMoves: val);
-    _prefs.setBool(_kFastMoves, val);
-    _touchSettings();
-  }
-
-  void setZenMode(bool val) {
-    state = state.copyWith(zenMode: val);
-    _prefs.setBool(_kZenMode, val);
-    _touchSettings();
-  }
-
-  void setColorBlindMode(bool val) {
-    state = state.copyWith(colorBlindMode: val);
-    _prefs.setBool(_kColorBlind, val);
-    _touchSettings();
-  }
-
-  void setAutoCoachEnabled(bool val) {
-    state = state.copyWith(autoCoachEnabled: val);
-    _prefs.setBool(_kAutoCoach, val);
-    _touchSettings();
-  }
-
-  void setCloudAiCoachEnabled(bool val) {
-    state = state.copyWith(cloudAiCoachEnabled: val);
-    _prefs.setBool(_kCloudAiCoach, val);
-    _touchSettings();
-  }
-
-  void setPlayMode(String mode) {
-    final clean = mode == 'match' ? 'match' : 'coaching';
-    state = state.copyWith(playMode: clean);
-    _prefs.setString(_kPlayMode, clean);
-    _touchSettings();
-  }
-
-  void setDisplayName(String name) {
-    final clean = name.trim();
-    state = state.copyWith(displayName: clean);
-    _prefs.setString(_kDisplayName, clean);
-    _touchSettings();
-  }
-
-  void completeOnboarding() {
-    state = state.copyWith(hasCompletedOnboarding: true);
-    _prefs.setBool(_kOnboardingDone, true);
-    _touchSettings();
-  }
-
-  void applyAuthSession(ApiAuthResponse auth) {
-    final cleanEmail = auth.email?.trim() ?? '';
-    final cleanName = (auth.displayName ?? '').trim().isNotEmpty
-        ? auth.displayName!.trim()
-        : state.displayName;
-    state = state.copyWith(
-      serverApiKey: auth.sessionToken,
-      accountType: auth.accountType,
-      accountEmail: cleanEmail,
-      displayName: cleanName,
-    );
-    _prefs.setString(_kServerApiKey, auth.sessionToken);
-    _prefs.setString(_kAccountType, auth.accountType);
-    _prefs.setString(_kAccountEmail, cleanEmail);
-    if (cleanName.isNotEmpty) {
-      _prefs.setString(_kDisplayName, cleanName);
-    }
-    ref.read(chessMindApiClientProvider).configure(
-          baseUrl: state.serverBaseUrl,
-          apiKey: auth.sessionToken,
-        );
-  }
-
-  void clearAuthToGuest() {
-    state = state.copyWith(
-      serverApiKey: '',
-      accountType: 'guest',
-      accountEmail: '',
-    );
-    _prefs.remove(_kServerApiKey);
-    _prefs.setString(_kAccountType, 'guest');
-    _prefs.remove(_kAccountEmail);
-    ref.read(chessMindApiClientProvider).configure(
-          baseUrl: state.serverBaseUrl,
-          apiKey: '',
-        );
-  }
-
-  /// Applies portable settings merged by `/v1/sync`, strictly preserving local
-  /// secrets (`lichessApiToken`, `aiApiKey`, `serverApiKey`, `serverBaseUrl`).
-  Future<void> applySyncedSettings(Map<String, dynamic> srv) async {
-    final localeStr = srv['locale'] as String?;
-    final nextLocale = localeStr == 'en'
-        ? const Locale('en')
-        : (localeStr == 'ar' ? const Locale('ar') : state.locale);
-
-    final themeStr = srv['theme_preference'] as String?;
-    final nextTheme = switch (themeStr) {
-      'light' => ThemeMode.light,
-      'system' => ThemeMode.system,
-      'dark' => ThemeMode.dark,
-      _ => state.themeMode,
-    };
-
-    final nextBoard = _parseBoardThemeWire(srv['board_theme'] as String?) ??
-        state.boardTheme;
-    final nextPiece = _parsePieceSetWire(srv['piece_style'] as String?) ??
-        state.pieceSet;
-
-    final nextSound = srv['sound_enabled'] as bool? ?? state.soundEnabled;
-    final nextHaptics = srv['haptics_enabled'] as bool? ?? state.hapticsEnabled;
-    final nextCoords =
-        srv['show_coordinates'] as bool? ?? state.showCoordinates;
-    final nextEvalBar = srv['show_eval_bar'] as bool? ??
-        srv['show_eval_bar_in_play'] as bool? ??
-        state.showEvalBarInPlay;
-    final nextVoice =
-        srv['voice_coach_enabled'] as bool? ?? state.voiceCoachEnabled;
-    final nextVoiceAuto =
-        srv['voice_auto_read'] as bool? ?? state.voiceAutoRead;
-    final nextCloudEval =
-        srv['cloud_eval_enabled'] as bool? ?? state.cloudEvalEnabled;
-    final nextBlindfold = srv['blindfold_training'] as bool? ??
-        srv['blindfold_training_enabled'] as bool? ??
-        state.blindfoldTrainingEnabled;
-    final nextReminderEnabled =
-        srv['daily_reminder_enabled'] as bool? ?? state.dailyReminderEnabled;
-    final nextReminderHour =
-        ((srv['daily_reminder_hour'] as num?)?.toInt() ??
-                state.dailyReminderHour)
-            .clamp(0, 23);
-    final nextFocus = (srv['preferred_focus'] as String?)?.trim().isNotEmpty ==
-            true
-        ? (srv['preferred_focus'] as String).trim()
-        : state.preferredFocus;
-    final nextLichessUser =
-        srv['lichess_username'] as String? ?? state.lichessUsername;
-    final nextChessComUser =
-        srv['chesscom_username'] as String? ?? state.chessComUsername;
-    final nextAiProvider = srv['ai_provider'] is String
-        ? ExternalAiProvider.fromWire(srv['ai_provider'] as String)
-        : state.aiProvider;
-    final nextAiModel = srv['ai_model'] as String? ?? state.aiModel;
-    final nextAiEndpoint =
-        srv['ai_custom_endpoint'] as String? ?? state.aiCustomEndpoint;
-    final nextPlayMode = srv['play_mode'] == 'match'
-        ? 'match'
-        : (srv['play_mode'] == 'coaching' ? 'coaching' : state.playMode);
-    final nextDisplayName =
-        (srv['display_name'] as String?)?.trim().isNotEmpty == true
-            ? (srv['display_name'] as String).trim()
-            : state.displayName;
-    final nextOnboardingDone = state.hasCompletedOnboarding ||
-        (srv['has_completed_onboarding'] == true);
-    final updatedAt = srv['updated_at'] as String?;
-
-    state = state.copyWith(
-      locale: nextLocale,
-      themeMode: nextTheme,
-      boardTheme: nextBoard,
-      pieceSet: nextPiece,
-      soundEnabled: nextSound,
-      hapticsEnabled: nextHaptics,
-      showCoordinates: nextCoords,
-      showEvalBarInPlay: nextEvalBar,
-      voiceCoachEnabled: nextVoice,
-      voiceAutoRead: nextVoiceAuto,
-      cloudEvalEnabled: nextCloudEval,
-      blindfoldTrainingEnabled: nextBlindfold,
-      dailyReminderEnabled: nextReminderEnabled,
-      dailyReminderHour: nextReminderHour,
-      preferredFocus: nextFocus,
-      lichessUsername: nextLichessUser,
-      chessComUsername: nextChessComUser,
-      aiProvider: nextAiProvider,
-      aiModel: nextAiModel,
-      aiCustomEndpoint: nextAiEndpoint,
-      playMode: nextPlayMode,
-      displayName: nextDisplayName,
-      hasCompletedOnboarding: nextOnboardingDone,
-    );
-
-    await _prefs.setString(_kLocale, nextLocale.languageCode);
-    await _prefs.setInt(_kTheme, nextTheme.index);
-    await _prefs.setInt(_kBoard, nextBoard.index);
-    await _prefs.setInt(_kPiece, nextPiece.index);
-    await _prefs.setBool(_kSound, nextSound);
-    await _prefs.setBool(_kHaptics, nextHaptics);
-    await _prefs.setBool(_kCoords, nextCoords);
-    await _prefs.setBool(_kEvalBar, nextEvalBar);
-    await _prefs.setBool(_kVoiceCoach, nextVoice);
-    await _prefs.setBool(_kVoiceAutoRead, nextVoiceAuto);
-    await _prefs.setBool(_kCloudEval, nextCloudEval);
-    await _prefs.setBool(_kBlindfold, nextBlindfold);
-    await _prefs.setBool(_kReminderEnabled, nextReminderEnabled);
-    await _prefs.setInt(_kReminderHour, nextReminderHour);
-    await _prefs.setString(_kPreferredFocus, nextFocus);
-    await _prefs.setString(_kLichessUser, nextLichessUser);
-    await _prefs.setString(_kChessComUser, nextChessComUser);
-    await _prefs.setString(_kAiProvider, nextAiProvider.wireName);
-    await _prefs.setString(_kAiModel, nextAiModel);
-    await _prefs.setString(_kAiEndpoint, nextAiEndpoint);
-    await _prefs.setString(_kPlayMode, nextPlayMode);
-    if (nextDisplayName.isNotEmpty) {
-      await _prefs.setString(_kDisplayName, nextDisplayName);
-    }
-    if (nextOnboardingDone) {
-      await _prefs.setBool(_kOnboardingDone, true);
-    }
-    if (updatedAt != null && updatedAt.isNotEmpty) {
-      await _prefs.setString(_kSettingsUpdatedAt, updatedAt);
-    }
-  }
-
-  Future<void> applySyncedAppearance({
-    String? accentTheme,
-    String? appIcon,
-  }) async {
-    final nextAccent = _parseAccentThemeWire(accentTheme) ?? state.accentTheme;
-    final nextAppIcon = _parseAppIconWire(appIcon) ?? state.appIcon;
-    if (nextAccent == state.accentTheme && nextAppIcon == state.appIcon) {
-      return;
-    }
-    final iconChanged = nextAppIcon != state.appIcon;
-    state = state.copyWith(accentTheme: nextAccent, appIcon: nextAppIcon);
-    await _prefs.setInt(_kAccentTheme, nextAccent.index);
-    await _prefs.setInt(_kAppIcon, nextAppIcon.index);
-    if (iconChanged) {
-      await AppIconService.applyIcon(nextAppIcon);
-    }
-  }
-
-  static BoardThemeOption? _parseBoardThemeWire(String? raw) {
-    switch ((raw ?? '').trim().toLowerCase()) {
-      case 'classic_green':
-      case 'green':
-        return BoardThemeOption.green;
-      case 'classic_wood':
-      case 'brown':
-        return BoardThemeOption.brown;
-      case 'walnut_ivory':
-      case 'walnut':
-      case 'wood2':
-        return BoardThemeOption.walnut;
-      case 'ocean_blue':
-      case 'blue':
-        return BoardThemeOption.blue;
-      case 'olive':
-        return BoardThemeOption.olive;
-      case 'marble':
-        return BoardThemeOption.marble;
-      default:
-        return null;
-    }
-  }
-
-  static PieceSetOption? _parsePieceSetWire(String? raw) {
-    final norm = (raw ?? '').trim().toLowerCase();
-    for (final p in PieceSetOption.values) {
-      if (p.name.toLowerCase() == norm) return p;
-    }
-    return null;
-  }
-
-  static AppAccentTheme? _parseAccentThemeWire(String? raw) {
-    final norm = (raw ?? '').trim().toLowerCase();
-    for (final a in AppAccentTheme.values) {
-      if (a.name.toLowerCase() == norm) return a;
-    }
-    return null;
-  }
-
-  static AppIconOption? _parseAppIconWire(String? raw) {
-    final norm = (raw ?? '').trim().toLowerCase();
-    for (final i in AppIconOption.values) {
-      if (i.name.toLowerCase() == norm) return i;
-    }
-    return null;
-  }
-}
-
-final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
-  SettingsNotifier.new,
-);
+part 'app_storage_models.dart';
+part 'app_storage_settings.dart';
 
 class UserStatsNotifier extends Notifier<UserStats> {
   static const _kElo = 'stats_puzzle_elo';
@@ -1145,6 +55,13 @@ class UserStatsNotifier extends Notifier<UserStats> {
   static const _kRarityUpdatedAt = 'stats_rarity_updated_at';
   static const _kTrainingPlanUpdatedAt = 'stats_training_plan_updated_at';
   static const _kLineNotes = 'openings_line_notes_json';
+  static const _kDeletedGameTombstones = 'stats_deleted_game_tombstones_json';
+  static const _kBossProgress = 'stats_boss_progress_json';
+  static const _kBossDailyReplayDate = 'stats_boss_replay_date';
+  static const _kBossDailyReplayCount = 'stats_boss_replay_count';
+  static const int _tombstoneRetentionDays = 90;
+
+  Future<ChessMindApiResult<ApiSyncResponse>>? _syncInFlight;
 
   static String normalizeUtcIso(String? raw, {String? fallback}) {
     final fb = fallback ?? SettingsNotifier.epochFallbackIso;
@@ -1157,7 +74,9 @@ class UserStatsNotifier extends Notifier<UserStats> {
   static String normalizeGameModeWire(String rawMode) {
     final lower = rawMode.trim().toLowerCase();
     if (lower == 'chess.com' || lower == 'chesscom') return 'chesscom';
-    if (const {'local', 'ai', 'lichess'}.contains(lower)) return lower;
+    if (const {'local', 'ai', 'lichess', 'online_mp'}.contains(lower)) {
+      return lower;
+    }
     return 'ai';
   }
 
@@ -1200,6 +119,25 @@ class UserStatsNotifier extends Notifier<UserStats> {
       } catch (_) {}
     }
 
+    final bossProgress = <String, BossStageProgress>{};
+    final rawBoss = prefs.getString(_kBossProgress);
+    if (rawBoss != null && rawBoss.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawBoss) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (entry.value is Map<String, dynamic>) {
+            bossProgress[entry.key] = BossStageProgress.fromJson(
+              entry.value as Map<String, dynamic>,
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    bossProgress.putIfAbsent(
+      'hex_king',
+      () => const BossStageProgress(unlocked: true),
+    );
+
     return UserStats(
       puzzleElo: prefs.getInt(_kElo) ?? 200,
       puzzleStreak: prefs.getInt(_kStreak) ?? 0,
@@ -1228,6 +166,9 @@ class UserStatsNotifier extends Notifier<UserStats> {
       placementEstimatedElo: prefs.getInt(_kPlacementElo),
       bestVisionScore: prefs.getInt(_kBestVision) ?? 0,
       passedRankTests: prefs.getInt(_kPassedRankTests) ?? 0,
+      bossProgress: bossProgress,
+      bossDailyReplayDate: prefs.getString(_kBossDailyReplayDate),
+      bossDailyReplayXpCount: prefs.getInt(_kBossDailyReplayCount) ?? 0,
       pendingSyncDirty: prefs.getBool(_kSyncDirty) ?? false,
       lastSyncIso: prefs.getString(_kLastSyncIso),
     );
@@ -1356,17 +297,20 @@ class UserStatsNotifier extends Notifier<UserStats> {
     required int puzzleRating,
     required bool solvedCleanly,
   }) {
+    final alreadySolved = state.puzzlesSolvedIds.contains(puzzleId);
     final expected =
         1.0 / (1.0 + _pow10((puzzleRating - state.puzzleElo) / 400.0));
     final score = solvedCleanly ? 1.0 : 0.0;
-    final delta = (28 * (score - expected)).round();
+    final rawDelta = (28 * (score - expected)).round();
+    final delta = (solvedCleanly && alreadySolved) ? 0 : rawDelta;
     final newElo = (state.puzzleElo + delta).clamp(100, 2800);
     final newStreak = solvedCleanly ? state.puzzleStreak + 1 : 0;
     final newBest = newStreak > state.bestStreak ? newStreak : state.bestStreak;
     final newSolved = solvedCleanly
         ? {...state.puzzlesSolvedIds, puzzleId}
         : state.puzzlesSolvedIds;
-    final newXp = state.xp + (solvedCleanly ? 15 : 2);
+    final newXp = state.xp +
+        (solvedCleanly ? (alreadySolved ? 2 : 15) : 2);
     final act = _recordTodayActivity(state);
 
     state = state.copyWith(
@@ -1640,7 +584,178 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _markDirty();
   }
 
+  /// Records a Boss Battle outcome under ADR-0009 & Q13 rules:
+  /// - First-time star XP: +100 (easy), +200 (medium), +350 (hard)
+  /// - Replay win XP: +15 capped at 3 replays per calendar day
+  /// - Completing a Boss Battle counts toward today's Streak Score
+  /// - Winning Stage N unlocks Stage N+1
+  BossRewardResult recordBossBattleResult({
+    required String stageId,
+    required String difficulty,
+    required bool won,
+    required int turns,
+  }) {
+    const stageOrder = [
+      'hex_king',
+      'alien_pawn',
+      'arcane_boss',
+      'alien_ufo',
+      'the_wall',
+    ];
+    final todayKey = UserStats.dateKey(DateTime.now());
+    final nextProgress = Map<String, BossStageProgress>.from(state.bossProgress);
+    final current = nextProgress[stageId] ??
+        BossStageProgress(unlocked: stageId == 'hex_king');
+
+    var xpAwarded = 0;
+    var isNewStar = false;
+    String? unlockedNext;
+    var replayDate = state.bossDailyReplayDate;
+    var replayCount =
+        replayDate == todayKey ? state.bossDailyReplayXpCount : 0;
+
+    if (won) {
+      final normDiff = difficulty.trim().toLowerCase();
+      var easyWon = current.easyWon;
+      var mediumWon = current.mediumWon;
+      var hardWon = current.hardWon;
+
+      if (normDiff == 'hard') {
+        if (!hardWon) {
+          hardWon = true;
+          isNewStar = true;
+          xpAwarded = 350;
+        }
+      } else if (normDiff == 'medium') {
+        if (!mediumWon) {
+          mediumWon = true;
+          isNewStar = true;
+          xpAwarded = 200;
+        }
+      } else {
+        if (!easyWon) {
+          easyWon = true;
+          isNewStar = true;
+          xpAwarded = 100;
+        }
+      }
+
+      if (!isNewStar && replayCount < 3) {
+        xpAwarded = 15;
+        replayCount++;
+        replayDate = todayKey;
+      }
+
+      final bestTurns = current.bestTurns == 0
+          ? turns
+          : math.min(current.bestTurns, turns);
+      nextProgress[stageId] = current.copyWith(
+        unlocked: true,
+        easyWon: easyWon,
+        mediumWon: mediumWon,
+        hardWon: hardWon,
+        bestTurns: bestTurns,
+      );
+
+      final idx = stageOrder.indexOf(stageId);
+      if (idx >= 0 && idx + 1 < stageOrder.length) {
+        final nextId = stageOrder[idx + 1];
+        final nextStage = nextProgress[nextId] ?? const BossStageProgress();
+        if (!nextStage.unlocked) {
+          unlockedNext = nextId;
+          nextProgress[nextId] = nextStage.copyWith(unlocked: true);
+        }
+      }
+    }
+
+    final act = (won || turns >= 3) ? _recordTodayActivity(state) : null;
+    final nextXp = state.xp + xpAwarded;
+    final encoded = <String, dynamic>{
+      for (final e in nextProgress.entries) e.key: e.value.toJson(),
+    };
+    _prefs.setString(_kBossProgress, jsonEncode(encoded));
+    if (replayDate != null) {
+      _prefs.setString(_kBossDailyReplayDate, replayDate);
+    }
+    _prefs.setInt(_kBossDailyReplayCount, replayCount);
+    _prefs.setInt(_kXp, nextXp);
+
+    state = state.copyWith(
+      xp: nextXp,
+      bossProgress: nextProgress,
+      bossDailyReplayDate: replayDate,
+      bossDailyReplayXpCount: replayCount,
+      dailyActivity: act?.activity ?? state.dailyActivity,
+      streakScore: act?.streakScore ?? state.streakScore,
+      lastTrainedDate: act?.lastTrained ?? state.lastTrainedDate,
+      trainedDates: act?.trainedDates ?? state.trainedDates,
+      pendingSyncDirty: true,
+    );
+    _markDirty();
+
+    return BossRewardResult(
+      xpAwarded: xpAwarded,
+      isNewStar: isNewStar,
+      unlockedNextStageId: unlockedNext,
+      totalStars: state.totalBossStars,
+    );
+  }
+
+  Map<String, String> _loadDeletedGameTombstones() {
+    final raw = _prefs.getString(_kDeletedGameTombstones);
+    if (raw == null || raw.isEmpty) return <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, String>{};
+      final cutoff = DateTime.now()
+          .toUtc()
+          .subtract(const Duration(days: _tombstoneRetentionDays));
+      final out = <String, String>{};
+      var pruned = false;
+      for (final entry in decoded.entries) {
+        final id = entry.key.toString();
+        final iso = entry.value?.toString() ?? '';
+        final dt = DateTime.tryParse(iso)?.toUtc();
+        if (id.isEmpty || dt == null || dt.isBefore(cutoff)) {
+          pruned = true;
+          continue;
+        }
+        out[id] = dt.toIso8601String();
+      }
+      if (pruned) _saveDeletedGameTombstones(out);
+      return out;
+    } catch (_) {
+      return <String, String>{};
+    }
+  }
+
+  void _saveDeletedGameTombstones(Map<String, String> map) {
+    if (map.isEmpty) {
+      _prefs.remove(_kDeletedGameTombstones);
+    } else {
+      _prefs.setString(_kDeletedGameTombstones, jsonEncode(map));
+    }
+  }
+
+  void _recordDeletedGameTombstone(String id) {
+    if (id.isEmpty) return;
+    final map = _loadDeletedGameTombstones();
+    map[id] = DateTime.now().toUtc().toIso8601String();
+    _saveDeletedGameTombstones(map);
+  }
+
+  void _removeDeletedGameTombstones(Iterable<String> ids) {
+    final map = _loadDeletedGameTombstones();
+    if (map.isEmpty) return;
+    var changed = false;
+    for (final id in ids) {
+      if (map.remove(id) != null) changed = true;
+    }
+    if (changed) _saveDeletedGameTombstones(map);
+  }
+
   void saveGame(SavedGame game) {
+    _removeDeletedGameTombstones([game.id]);
     final nowUtc = DateTime.now().toUtc().toIso8601String();
     final stamped = SavedGame(
       id: game.id,
@@ -1679,6 +794,9 @@ class UserStatsNotifier extends Notifier<UserStats> {
   /// without inflating XP or writing SharedPreferences per game.
   void saveImportedGamesBatch(List<SavedGame> imported) {
     if (imported.isEmpty) return;
+    _removeDeletedGameTombstones(
+      imported.map((g) => g.id).where((id) => id.isNotEmpty),
+    );
     final nowUtc = DateTime.now().toUtc().toIso8601String();
     final byId = <String, SavedGame>{
       for (final existing in state.savedGames) existing.id: existing,
@@ -1713,6 +831,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
   }
 
   void deleteGame(String id) {
+    _recordDeletedGameTombstone(id);
     final updated = state.savedGames.where((g) => g.id != id).toList();
     state = state.copyWith(savedGames: updated, pendingSyncDirty: true);
     _prefs.setStringList(
@@ -2037,6 +1156,16 @@ class UserStatsNotifier extends Notifier<UserStats> {
         'updated_at': courseUpdatedAt,
       },
       'endgame_progress': endgameMap,
+      'boss_progress': {
+        for (final entry in state.bossProgress.entries)
+          entry.key: {
+            'unlocked': entry.value.unlocked,
+            'easy_won': entry.value.easyWon,
+            'medium_won': entry.value.mediumWon,
+            'hard_won': entry.value.hardWon,
+            'best_turns': entry.value.bestTurns,
+          },
+      },
       'solved_puzzles': state.puzzlesSolvedIds.toList(),
       'profile_stats': {
         'puzzle_elo': state.puzzleElo,
@@ -2050,29 +1179,44 @@ class UserStatsNotifier extends Notifier<UserStats> {
         'opening_xp': 0,
         'theme_stats': <String, dynamic>{},
         'online_profile': null,
-        'saved_games': state.savedGames
-            .map((g) => {
-                  'id': g.id,
-                  'title': g.title,
-                  'white': g.white,
-                  'black': g.black,
-                  'result': const {'1-0', '0-1', '1/2-1/2', '*'}.contains(g.result)
-                      ? g.result
-                      : '*',
-                  'pgn': g.pgn,
-                  'played_at': normalizeUtcIso(
-                    g.playedAtIso,
-                    fallback: epochIso,
-                  ),
-                  'mode': normalizeGameModeWire(g.mode),
-                  'move_count': g.moveCount,
-                  'updated_at': normalizeUtcIso(
-                    g.updatedAtIso,
-                    fallback: normalizeUtcIso(g.playedAtIso, fallback: epochIso),
-                  ),
-                  'deleted': false,
-                })
-            .toList(),
+        'saved_games': [
+          ...state.savedGames.map((g) => {
+                'id': g.id,
+                'title': g.title,
+                'white': g.white,
+                'black': g.black,
+                'result': const {'1-0', '0-1', '1/2-1/2', '*'}.contains(g.result)
+                    ? g.result
+                    : '*',
+                'pgn': g.pgn,
+                'played_at': normalizeUtcIso(
+                  g.playedAtIso,
+                  fallback: epochIso,
+                ),
+                'mode': normalizeGameModeWire(g.mode),
+                'move_count': g.moveCount,
+                'updated_at': normalizeUtcIso(
+                  g.updatedAtIso,
+                  fallback: normalizeUtcIso(g.playedAtIso, fallback: epochIso),
+                ),
+                'deleted': false,
+              }),
+          for (final entry in _loadDeletedGameTombstones().entries)
+            if (!state.savedGames.any((g) => g.id == entry.key))
+              {
+                'id': entry.key,
+                'title': '',
+                'white': '',
+                'black': '',
+                'result': '*',
+                'pgn': '',
+                'played_at': entry.value,
+                'mode': 'ai',
+                'move_count': 0,
+                'updated_at': entry.value,
+                'deleted': true,
+              },
+        ],
       },
       // Exact 27 OpenAPI UserSettings keys (additionalProperties: false, zero secrets)
       'settings': {
@@ -2088,7 +1232,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
         'haptics_enabled': settings.hapticsEnabled,
         'show_coordinates': settings.showCoordinates,
         'show_eval_bar': settings.showEvalBarInPlay,
-        'puzzle_retry_after_mistake': true,
+        'puzzle_retry_after_mistake': settings.puzzleRetryAfterMistake,
         'voice_coach_enabled': settings.voiceCoachEnabled,
         'voice_auto_read': settings.voiceAutoRead,
         'reduce_motion': settings.reduceVisualEffects,
@@ -2247,7 +1391,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
     );
     if (res.success && res.data != null) {
       ref.read(settingsProvider.notifier).applyAuthSession(res.data!);
-      await pullFromServer();
+      await syncNow();
     }
     return res;
   }
@@ -2267,7 +1411,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
     if (res.success && res.data != null) {
       ref.read(settingsProvider.notifier).applyAuthSession(res.data!);
       ref.read(settingsProvider.notifier).completeOnboarding();
-      await pullFromServer();
+      await syncNow();
     }
     return res;
   }
@@ -2278,20 +1422,38 @@ class UserStatsNotifier extends Notifier<UserStats> {
     String? displayName,
   }) async {
     final client = ref.read(chessMindApiClientProvider);
+    final settings = ref.read(settingsProvider);
+    final guestToken =
+        settings.accountType == 'guest' && settings.serverApiKey.isNotEmpty
+            ? settings.serverApiKey
+            : null;
+    final payload = buildSyncStatePayload();
     final res = provider == 'apple'
         ? await client.loginWithAppleToken(
             identityToken: idToken,
             displayName: displayName,
             deviceId: _ensureDeviceId(),
+            guestToken: guestToken,
+            clientState: payload,
           )
         : await client.loginWithGoogleIdToken(
             idToken: idToken,
             deviceId: _ensureDeviceId(),
+            guestToken: guestToken,
+            clientState: payload,
           );
     if (res.success && res.data != null) {
-      ref.read(settingsProvider.notifier).applyAuthSession(res.data!);
-      ref.read(settingsProvider.notifier).completeOnboarding();
-      await pullFromServer();
+      final settingsNotifier = ref.read(settingsProvider.notifier);
+      settingsNotifier.applyAuthSession(res.data!);
+      settingsNotifier.completeOnboarding();
+      if (res.data!.mergedState != null) {
+        await applyMergedServerState(
+          res.data!.mergedState!,
+          res.data!.serverUpdatedAt,
+        );
+      } else {
+        await syncNow();
+      }
     }
     return res;
   }
@@ -2318,6 +1480,20 @@ class UserStatsNotifier extends Notifier<UserStats> {
   /// Pushes local state to `/v1/sync` and merges the authoritative server state.
   /// On `401`/`403` or offline errors, local `SharedPreferences` state is preserved untouched.
   Future<ChessMindApiResult<ApiSyncResponse>> syncNow() async {
+    final inflight = _syncInFlight;
+    if (inflight != null) return inflight;
+    final run = _doSyncNow();
+    _syncInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (identical(_syncInFlight, run)) {
+        _syncInFlight = null;
+      }
+    }
+  }
+
+  Future<ChessMindApiResult<ApiSyncResponse>> _doSyncNow() async {
     final client = ref.read(chessMindApiClientProvider);
     final res = await client.pushSync(
       deviceId: _ensureDeviceId(),
@@ -2534,8 +1710,11 @@ class UserStatsNotifier extends Notifier<UserStats> {
 
     final pStats = serverState['profile_stats'] as Map<String, dynamic>?;
     final nextPuzzleElo =
-        (pStats?['puzzle_elo'] as num?)?.toInt().clamp(400, 2800) ??
+        (pStats?['puzzle_elo'] as num?)?.toInt().clamp(100, 2800) ??
             state.puzzleElo;
+    final nextPuzzleStreak =
+        (pStats?['puzzle_streak'] as num?)?.toInt().clamp(0, 10000) ??
+            state.puzzleStreak;
     final nextBestStreak = math.max(
       state.bestStreak,
       (pStats?['best_streak'] as num?)?.toInt() ?? 0,
@@ -2570,8 +1749,10 @@ class UserStatsNotifier extends Notifier<UserStats> {
         if (id.isEmpty) continue;
         if (raw['deleted'] == true) {
           byId.remove(id);
+          _recordDeletedGameTombstone(id);
           continue;
         }
+        _removeDeletedGameTombstones([id]);
         final g = SavedGame.fromJson(raw);
         byId[id] = SavedGame(
           id: g.id,
@@ -2613,14 +1794,59 @@ class UserStatsNotifier extends Notifier<UserStats> {
       (rankProg?['passed_rank_tests'] as num?)?.toInt() ?? 0,
     );
 
+    final nextBossProgress =
+        Map<String, BossStageProgress>.from(state.bossProgress);
+    final srvBoss = serverState['boss_progress'];
+    if (srvBoss is Map) {
+      for (final entry in srvBoss.entries) {
+        if (entry.value is! Map) continue;
+        final raw = Map<String, dynamic>.from(entry.value as Map);
+        final cur = nextBossProgress[entry.key] ??
+            BossStageProgress(unlocked: entry.key == 'hex_king');
+        final srvBest = (raw['best_turns'] as num?)?.toInt() ?? 0;
+        final mergedBest = (cur.bestTurns > 0 && srvBest > 0)
+            ? math.min(cur.bestTurns, srvBest)
+            : math.max(cur.bestTurns, srvBest);
+        nextBossProgress[entry.key.toString()] = BossStageProgress(
+          unlocked: cur.unlocked || (raw['unlocked'] == true),
+          easyWon: cur.easyWon || (raw['easy_won'] == true),
+          mediumWon: cur.mediumWon || (raw['medium_won'] == true),
+          hardWon: cur.hardWon || (raw['hard_won'] == true),
+          bestTurns: mergedBest,
+        );
+      }
+    }
+    nextBossProgress.putIfAbsent(
+      'hex_king',
+      () => const BossStageProgress(unlocked: true),
+    );
+    const bossOrder = [
+      'hex_king',
+      'alien_pawn',
+      'arcane_boss',
+      'alien_ufo',
+      'the_wall',
+    ];
+    for (var i = 0; i + 1 < bossOrder.length; i++) {
+      final st = nextBossProgress[bossOrder[i]];
+      if (st != null && (st.easyWon || st.mediumWon || st.hardWon)) {
+        final nextKey = bossOrder[i + 1];
+        final nextVal = nextBossProgress[nextKey] ?? const BossStageProgress();
+        if (!nextVal.unlocked) {
+          nextBossProgress[nextKey] = nextVal.copyWith(unlocked: true);
+        }
+      }
+    }
+
     final placement = serverState['placement_result'] as Map<String, dynamic>?;
-    final nextPlacementDone =
-        state.placementCompleted || (placement?['completed'] == true);
-    final nextPlacementScore =
-        state.placementScore ?? (placement?['score'] as num?)?.toInt();
-    final nextPlacementElo =
-        state.placementEstimatedElo ??
-            (placement?['estimated_elo'] as num?)?.toInt();
+    final srvPlacementDone = placement?['completed'] == true;
+    final nextPlacementDone = state.placementCompleted || srvPlacementDone;
+    final nextPlacementScore = state.placementScore ??
+        (srvPlacementDone ? (placement?['score'] as num?)?.toInt() : null);
+    final nextPlacementElo = state.placementEstimatedElo ??
+        (srvPlacementDone
+            ? (placement?['estimated_elo'] as num?)?.toInt()
+            : null);
 
     final syncStamp =
         serverUpdatedAt ?? DateTime.now().toUtc().toIso8601String();
@@ -2641,6 +1867,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
     await _prefs.setInt(_kRepertoireCount, nextRepCount);
     _persistMistakeCards(nextCards);
     await _prefs.setInt(_kElo, nextPuzzleElo);
+    await _prefs.setInt(_kStreak, nextPuzzleStreak);
     if (pStats?['puzzle_elo_updated_at'] is String) {
       await _prefs.setString(
         _kPuzzleEloUpdatedAt,
@@ -2653,6 +1880,12 @@ class UserStatsNotifier extends Notifier<UserStats> {
     await _prefs.setInt(_kGamesReviewed, nextReviewed);
     await _prefs.setInt(_kFlashReviews, nextFlash);
     await _prefs.setInt(_kPassedRankTests, nextPassedRankTests);
+    await _prefs.setString(
+      _kBossProgress,
+      jsonEncode({
+        for (final e in nextBossProgress.entries) e.key: e.value.toJson(),
+      }),
+    );
     await _prefs.setBool(_kPlacementDone, nextPlacementDone);
     if (nextPlacementScore != null) {
       await _prefs.setInt(_kPlacementScore, nextPlacementScore);
@@ -2684,12 +1917,14 @@ class UserStatsNotifier extends Notifier<UserStats> {
       repertoireLinesCount: nextRepCount,
       mistakeCards: nextCards,
       puzzleElo: nextPuzzleElo,
+      puzzleStreak: nextPuzzleStreak,
       bestStreak: nextBestStreak,
       puzzleRushBest: nextRushBest,
       bestVisionScore: nextVision,
       gamesReviewedCount: nextReviewed,
       flashReviewsCompleted: nextFlash,
       passedRankTests: nextPassedRankTests,
+      bossProgress: nextBossProgress,
       placementCompleted: nextPlacementDone,
       placementScore: nextPlacementScore,
       placementEstimatedElo: nextPlacementElo,
@@ -2718,11 +1953,30 @@ class UserStatsNotifier extends Notifier<UserStats> {
         'gamesReviewedCount': state.gamesReviewedCount,
         'flashReviewsCompleted': state.flashReviewsCompleted,
         'repertoireLinesCount': state.repertoireLinesCount,
+        'mistakeCards': state.mistakeCards.map(
+          (k, v) => MapEntry(k, v.toLocalJson()),
+        ),
+        'placementCompleted': state.placementCompleted,
+        'placementScore': state.placementScore,
+        'placementEstimatedElo': state.placementEstimatedElo,
+        'streakScore': state.streakScore,
+        'lastTrainedDate': state.lastTrainedDate,
+        'lastStreakRecoveryDate': state.lastStreakRecoveryDate,
+        'trainedDates': state.trainedDates,
+        'bestVisionScore': state.bestVisionScore,
+        'passedRankTests': state.passedRankTests,
+        'bossProgress': {
+          for (final e in state.bossProgress.entries) e.key: e.value.toJson(),
+        },
+        'bossDailyReplayDate': state.bossDailyReplayDate,
+        'bossDailyReplayXpCount': state.bossDailyReplayXpCount,
       },
       'openings': {
         'repertoireIds': _prefs.getStringList('openings_repertoire_ids'),
         'sm2Cards': _prefs.getString('openings_sm2_cards'),
         'customLines': _prefs.getString('openings_custom_lines'),
+        'preferredMoves': _prefs.getString('openings_preferred_moves'),
+        'lineNotes': _prefs.getString(_kLineNotes),
       },
       'settings': {
         'locale': _prefs.getString('settings_locale'),
@@ -2820,6 +2074,82 @@ class UserStatsNotifier extends Notifier<UserStats> {
           statsMap['repertoireLinesCount'] as int,
         );
       }
+      if (statsMap['mistakeCards'] is Map) {
+        final cardsMap = <String, dynamic>{};
+        for (final entry in (statsMap['mistakeCards'] as Map).entries) {
+          if (entry.value is Map) {
+            cardsMap[entry.key.toString()] =
+                Map<String, dynamic>.from(entry.value as Map);
+          }
+        }
+        await _prefs.setString(_kMistakeCards, jsonEncode(cardsMap));
+      }
+      if (statsMap['placementCompleted'] is bool) {
+        await _prefs.setBool(
+          _kPlacementDone,
+          statsMap['placementCompleted'] as bool,
+        );
+      }
+      if (statsMap['placementScore'] is int) {
+        await _prefs.setInt(
+          _kPlacementScore,
+          statsMap['placementScore'] as int,
+        );
+      }
+      if (statsMap['placementEstimatedElo'] is int) {
+        await _prefs.setInt(
+          _kPlacementElo,
+          (statsMap['placementEstimatedElo'] as int).clamp(100, 2800),
+        );
+      }
+      if (statsMap['streakScore'] is int) {
+        await _prefs.setInt(_kStreakScore, statsMap['streakScore'] as int);
+      }
+      if (statsMap['lastTrainedDate'] is String) {
+        await _prefs.setString(
+          _kLastTrainedDate,
+          statsMap['lastTrainedDate'] as String,
+        );
+      }
+      if (statsMap['lastStreakRecoveryDate'] is String) {
+        await _prefs.setString(
+          _kLastStreakRecovery,
+          statsMap['lastStreakRecoveryDate'] as String,
+        );
+      }
+      if (statsMap['trainedDates'] is List) {
+        await _prefs.setStringList(
+          _kTrainedDates,
+          (statsMap['trainedDates'] as List).map((e) => e.toString()).toList(),
+        );
+      }
+      if (statsMap['bestVisionScore'] is int) {
+        await _prefs.setInt(_kBestVision, statsMap['bestVisionScore'] as int);
+      }
+      if (statsMap['passedRankTests'] is int) {
+        await _prefs.setInt(
+          _kPassedRankTests,
+          statsMap['passedRankTests'] as int,
+        );
+      }
+      if (statsMap['bossProgress'] is Map) {
+        await _prefs.setString(
+          _kBossProgress,
+          jsonEncode(statsMap['bossProgress']),
+        );
+      }
+      if (statsMap['bossDailyReplayDate'] is String) {
+        await _prefs.setString(
+          _kBossDailyReplayDate,
+          statsMap['bossDailyReplayDate'] as String,
+        );
+      }
+      if (statsMap['bossDailyReplayXpCount'] is int) {
+        await _prefs.setInt(
+          _kBossDailyReplayCount,
+          statsMap['bossDailyReplayXpCount'] as int,
+        );
+      }
 
       final openings = decoded['openings'];
       if (openings is Map<String, dynamic>) {
@@ -2840,6 +2170,15 @@ class UserStatsNotifier extends Notifier<UserStats> {
             'openings_custom_lines',
             openings['customLines'] as String,
           );
+        }
+        if (openings['preferredMoves'] is String) {
+          await _prefs.setString(
+            'openings_preferred_moves',
+            openings['preferredMoves'] as String,
+          );
+        }
+        if (openings['lineNotes'] is String) {
+          await _prefs.setString(_kLineNotes, openings['lineNotes'] as String);
         }
       }
 
@@ -2875,6 +2214,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
         ref.invalidate(settingsProvider);
       }
 
+      _markDirty();
       ref.invalidateSelf();
       return true;
     } catch (_) {
@@ -2883,7 +2223,9 @@ class UserStatsNotifier extends Notifier<UserStats> {
   }
 
   void resetAll() {
-    state = const UserStats();
+    state = const UserStats(
+      bossProgress: {'hex_king': BossStageProgress(unlocked: true)},
+    );
     _prefs.remove(_kElo);
     _prefs.remove(_kStreak);
     _prefs.remove(_kBestStreak);
@@ -2900,6 +2242,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _prefs.remove(_kRepertoireCount);
     _prefs.remove(_kStreakScore);
     _prefs.remove(_kLastTrainedDate);
+    _prefs.remove(_kLastStreakRecovery);
     _prefs.remove(_kTrainedDates);
     _prefs.remove(_kMistakeCards);
     _prefs.remove(_kPlacementDone);
@@ -2907,23 +2250,23 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _prefs.remove(_kPlacementElo);
     _prefs.remove(_kBestVision);
     _prefs.remove(_kPassedRankTests);
+    _prefs.remove(_kBossProgress);
+    _prefs.remove(_kBossDailyReplayDate);
+    _prefs.remove(_kBossDailyReplayCount);
+    _prefs.remove(_kPeerSyncSnapshot);
+    _prefs.remove(_kLineNotes);
+    _prefs.remove(_kDeletedGameTombstones);
+    _prefs.remove(_kPuzzleEloUpdatedAt);
+    _prefs.remove(_kPlacementCompletedAt);
+    _prefs.remove(_kCourseProgressUpdatedAt);
+    _prefs.remove(_kRankUpdatedAt);
+    _prefs.remove(_kRarityUpdatedAt);
+    _prefs.remove(_kTrainingPlanUpdatedAt);
     _prefs.remove(_kSyncDirty);
     _prefs.remove(_kLastSyncIso);
   }
 
-  double _pow10(double exp) {
-    return _exp(exp * 2.302585092994046);
-  }
-
-  double _exp(double x) {
-    var sum = 1.0;
-    var term = 1.0;
-    for (var i = 1; i <= 18; i++) {
-      term *= x / i;
-      sum += term;
-    }
-    return sum;
-  }
+  double _pow10(double exp) => math.pow(10, exp).toDouble();
 }
 
 final userStatsProvider = NotifierProvider<UserStatsNotifier, UserStats>(

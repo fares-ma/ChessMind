@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 import '../core/platform/platform_compat.dart';
 import 'dart:typed_data';
 
@@ -394,12 +395,16 @@ class PuzzlesDatabase {
     String? theme,
     int? minElo,
     int? maxElo,
+    Set<String> excludeIds = const {},
+    bool randomize = true,
   }) async {
     final sqlRows = await LocalChessDb.instance.queryPuzzles(
       theme: theme == null || theme.isEmpty ? null : _normalizeShardTheme(theme),
       minElo: minElo ?? 400,
       maxElo: maxElo ?? 3000,
       limit: 60,
+      excludeIds: excludeIds,
+      randomize: randomize,
     );
     if (sqlRows.isNotEmpty) {
       return sqlRows.map((p) {
@@ -421,20 +426,32 @@ class PuzzlesDatabase {
     }
 
     if (theme == null || theme.isEmpty) {
-      return query(minElo: minElo, maxElo: maxElo);
+      return _finalizeFallback(
+        query(minElo: minElo, maxElo: maxElo),
+        excludeIds: excludeIds,
+        randomize: randomize,
+      );
     }
 
     final shardKey = _normalizeShardTheme(theme);
     final existing = _shardCache[shardKey];
     if (existing != null) {
       _touchShard(shardKey, existing);
-      return _filterElo(existing, minElo: minElo, maxElo: maxElo);
+      return _finalizeFallback(
+        _filterElo(existing, minElo: minElo, maxElo: maxElo),
+        excludeIds: excludeIds,
+        randomize: randomize,
+      );
     }
 
     final pending = _inFlightShards[shardKey];
     if (pending != null) {
       final shard = await pending;
-      return _filterElo(shard, minElo: minElo, maxElo: maxElo);
+      return _finalizeFallback(
+        _filterElo(shard, minElo: minElo, maxElo: maxElo),
+        excludeIds: excludeIds,
+        randomize: randomize,
+      );
     }
 
     final future = _loadThemeShard(shardKey, rawTheme: theme);
@@ -443,12 +460,34 @@ class PuzzlesDatabase {
       final loaded = await future;
       if (loaded.isNotEmpty) {
         _touchShard(shardKey, loaded);
-        return _filterElo(loaded, minElo: minElo, maxElo: maxElo);
+        return _finalizeFallback(
+          _filterElo(loaded, minElo: minElo, maxElo: maxElo),
+          excludeIds: excludeIds,
+          randomize: randomize,
+        );
       }
-      return query(theme: theme, minElo: minElo, maxElo: maxElo);
+      return _finalizeFallback(
+        query(theme: theme, minElo: minElo, maxElo: maxElo),
+        excludeIds: excludeIds,
+        randomize: randomize,
+      );
     } finally {
       _inFlightShards.remove(shardKey);
     }
+  }
+
+  List<ChessPuzzle> _finalizeFallback(
+    List<ChessPuzzle> list, {
+    required Set<String> excludeIds,
+    required bool randomize,
+  }) {
+    final filtered = excludeIds.isEmpty
+        ? List<ChessPuzzle>.from(list)
+        : list.where((p) => !excludeIds.contains(p.id)).toList();
+    if (randomize && filtered.length > 1) {
+      filtered.shuffle(math.Random());
+    }
+    return filtered;
   }
 
   void _touchShard(String key, List<ChessPuzzle> list) {

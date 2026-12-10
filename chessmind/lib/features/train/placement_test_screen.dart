@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
@@ -68,7 +69,9 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
   void _onMove(Move move) {
     if (_answered || !_pos.isLegal(move)) return;
     final norm = move is NormalMove ? _pos.normalizeMove(move) : move;
-    final isRight = _q.acceptedBestUcis.contains(norm.uci.toLowerCase());
+    final isRight = _q.acceptedBestUcis.any(
+      (u) => isSameMove(_pos, norm.uci, u),
+    );
     final settings = ref.read(settingsProvider);
     ref.read(soundServiceProvider).play(
           isRight ? ChessSoundType.correct : ChessSoundType.wrong,
@@ -726,7 +729,17 @@ class _LearningRoadmapScreenState
                     completed: i < curIdx,
                     isCurrent: i == curIdx,
                     isAr: isAr,
-                    onTap: () => context.push(kLearningRoadmapStages[i].actionRoute),
+                    onTap: () {
+                      final route = kLearningRoadmapStages[i].actionRoute;
+                      if (route == '/games' ||
+                          route == '/review' ||
+                          route == '/play' ||
+                          route == '/train') {
+                        context.go(route == '/review' ? '/games' : route);
+                      } else {
+                        context.push(route);
+                      }
+                    },
                   ),
                   const SizedBox(height: 10),
                 ],

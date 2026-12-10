@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
+import math
 from typing import Any
 
 from .db import normalize_theme_token
@@ -69,6 +70,7 @@ def default_sync_state() -> dict[str, Any]:
             "updated_at": None,
         },
         "endgame_progress": {},
+        "boss_progress": {},
         "solved_puzzles": [],
         "profile_stats": {
             "puzzle_elo": 800,
@@ -283,15 +285,106 @@ def clamp_optional_ts(
     return parsed
 
 
-def _deep_fill(base: dict[str, Any], patch: dict[str, Any] | None) -> dict[str, Any]:
+def _deep_fill(
+    base: dict[str, Any],
+    patch: dict[str, Any] | None,
+    *,
+    strict: bool = False,
+    path: str = "state",
+) -> dict[str, Any]:
     out = deepcopy(base)
+    if patch is None:
+        return out
     if not isinstance(patch, dict):
+        if strict:
+            raise ApiError(422, "INVALID_SYNC_STATE", f"{path} must be an object.")
         return out
     for k, v in patch.items():
-        if k in out and isinstance(out[k], dict) and isinstance(v, dict):
-            out[k] = _deep_fill(out[k], v)
+        if v is None:
+            continue
+        if k in out and isinstance(out[k], dict):
+            if not isinstance(v, dict):
+                if strict:
+                    raise ApiError(422, "INVALID_SYNC_STATE", f"{path}.{k} must be an object.")
+                continue
+            out[k] = _deep_fill(out[k], v, strict=strict, path=f"{path}.{k}")
+        elif k in out and isinstance(out[k], list):
+            if not isinstance(v, list):
+                if strict:
+                    raise ApiError(422, "INVALID_SYNC_STATE", f"{path}.{k} must be an array.")
+                continue
+            out[k] = deepcopy(v)
         else:
             out[k] = deepcopy(v)
+    return out
+
+
+def _safe_int(
+    val: Any,
+    default: int = 0,
+    *,
+    min_val: int = 0,
+    max_val: int = 2_000_000_000,
+    field: str = "state",
+    strict: bool = True,
+) -> int:
+    if val is None:
+        return max(min_val, min(max_val, default))
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        if strict:
+            raise ApiError(422, "INVALID_SYNC_STATE", f"{field} must be an integer.")
+        return max(min_val, min(max_val, default))
+    fval = float(val)
+    if not math.isfinite(fval):
+        if strict:
+            raise ApiError(422, "INVALID_SYNC_STATE", f"{field} must be finite.")
+        return max(min_val, min(max_val, default))
+    return max(min_val, min(max_val, int(fval)))
+
+
+def _safe_float(
+    val: Any,
+    default: float = 0.0,
+    *,
+    min_val: float = 0.0,
+    max_val: float = 1e6,
+    field: str = "state",
+    strict: bool = True,
+) -> float:
+    if val is None:
+        return max(min_val, min(max_val, default))
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        if strict:
+            raise ApiError(422, "INVALID_SYNC_STATE", f"{field} must be a number.")
+        return max(min_val, min(max_val, default))
+    fval = float(val)
+    if not math.isfinite(fval):
+        if strict:
+            raise ApiError(422, "INVALID_SYNC_STATE", f"{field} must be finite.")
+        return max(min_val, min(max_val, default))
+    return max(min_val, min(max_val, fval))
+
+
+def _clamp_learned_line_fields(entry: dict[str, Any], fallback_id: str) -> dict[str, Any]:
+    out = deepcopy(entry)
+    total_reviews = _safe_int(out.get("total_reviews", 0), 0, field=f"learned_lines.{fallback_id}.total_reviews")
+    correct_reviews = min(
+        total_reviews,
+        _safe_int(out.get("correct_reviews", 0), 0, field=f"learned_lines.{fallback_id}.correct_reviews"),
+    )
+    out["line_id"] = str(out.get("line_id") or fallback_id)
+    out["mastery_points"] = _safe_int(out.get("mastery_points", 0), 0, max_val=10, field=f"learned_lines.{fallback_id}.mastery_points")
+    out["streak"] = _safe_int(out.get("streak", 0), 0, field=f"learned_lines.{fallback_id}.streak")
+    out["next_due_utc"] = _safe_int(out.get("next_due_utc", 0), 0, field=f"learned_lines.{fallback_id}.next_due_utc")
+    out["mistake_count"] = _safe_int(out.get("mistake_count", 0), 0, field=f"learned_lines.{fallback_id}.mistake_count")
+    out["bucket"] = _safe_int(out.get("bucket", 0), 0, max_val=2, field=f"learned_lines.{fallback_id}.bucket")
+    out["mastered"] = bool(out.get("mastered", False))
+    out["repetitions"] = _safe_int(out.get("repetitions", 0), 0, field=f"learned_lines.{fallback_id}.repetitions")
+    out["interval_days"] = _safe_int(out.get("interval_days", 0), 0, field=f"learned_lines.{fallback_id}.interval_days")
+    out["ease_factor"] = _safe_float(out.get("ease_factor", 2.5), 2.5, min_val=1.3, max_val=10.0, field=f"learned_lines.{fallback_id}.ease_factor")
+    out["total_reviews"] = total_reviews
+    out["correct_reviews"] = correct_reviews
+    out["deleted"] = bool(out.get("deleted", False))
     return out
 
 
@@ -581,11 +674,11 @@ def merge_sync_state(
         new_ts = fmt_iso(max(now_dt, server_dt)) or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         return new_ts, s, conflicts
 
-    c = _deep_fill(default_sync_state(), client_state_raw)
+    c = _deep_fill(default_sync_state(), client_state_raw, strict=True, path="state")
 
     def max_int(field: str, sv: Any, cv: Any) -> int:
-        si = max(0, int(sv or 0))
-        ci = max(0, int(cv or 0))
+        si = _safe_int(sv, 0, field=field, strict=False)
+        ci = _safe_int(cv, 0, field=field, strict=True)
         if ci < si:
             conflicts.append(
                 {
@@ -631,7 +724,9 @@ def merge_sync_state(
     c_steps = dict(cc_cp.get("lesson_steps") or {})
     m_steps: dict[str, int] = {}
     for k in set(s_steps) | set(c_steps):
-        m_steps[str(k)] = max(int(s_steps.get(k, 0) or 0), int(c_steps.get(k, 0) or 0))
+        s_step_v = _safe_int(s_steps.get(k, 0), 0, field=f"course_progress.lesson_steps.{k}", strict=False)
+        c_step_v = _safe_int(c_steps.get(k, 0), 0, field=f"course_progress.lesson_steps.{k}", strict=True)
+        m_steps[str(k)] = max(s_step_v, c_step_v)
     cp_dt_s = try_parse_iso_utc(sc_cp.get("updated_at")) or server_dt
     cp_dt_c = clamp_ts(cc_cp.get("updated_at"), max_dt, clamped_client_dt, "course_progress.updated_at", conflicts)
     merged["course_progress"] = {
@@ -648,27 +743,80 @@ def merge_sync_state(
     for k in set(s_eg) | set(c_eg):
         se = s_eg.get(k)
         ce = c_eg.get(k)
-        s_att = int(se.get("attempts", 1) if (isinstance(se, dict) and se.get("attempts") is not None) else (1 if isinstance(se, dict) else 0))
-        c_att = int(ce.get("attempts", 1) if (isinstance(ce, dict) and ce.get("attempts") is not None) else (1 if isinstance(ce, dict) else 0))
-        s_dt = (try_parse_iso_utc(se.get("updated_at")) or server_dt) if isinstance(se, dict) else server_dt
+        if ce is not None and not isinstance(ce, dict):
+            raise ApiError(422, "INVALID_SYNC_STATE", f"endgame_progress.{k} must be an object.")
+        se_dict = se if isinstance(se, dict) else None
+        ce_dict = ce if isinstance(ce, dict) else None
+        s_att = _safe_int(
+            se_dict.get("attempts", 1) if se_dict is not None else 0,
+            1 if se_dict is not None else 0,
+            field=f"endgame_progress.{k}.attempts",
+            strict=False,
+        )
+        c_att = _safe_int(
+            ce_dict.get("attempts", 1) if ce_dict is not None else 0,
+            1 if ce_dict is not None else 0,
+            field=f"endgame_progress.{k}.attempts",
+            strict=True,
+        )
+        s_dt = (try_parse_iso_utc(se_dict.get("updated_at")) or server_dt) if se_dict is not None else server_dt
         c_dt = (
-            clamp_ts(ce.get("updated_at"), max_dt, clamped_client_dt, f"endgame_progress.{k}.updated_at", conflicts)
-            if isinstance(ce, dict)
+            clamp_ts(ce_dict.get("updated_at"), max_dt, clamped_client_dt, f"endgame_progress.{k}.updated_at", conflicts)
+            if ce_dict is not None
             else s_dt
         )
         m_eg[str(k)] = {
-            "mastered": bool((se or {}).get("mastered")) or bool((ce or {}).get("mastered")),
+            "mastered": bool((se_dict or {}).get("mastered")) or bool((ce_dict or {}).get("mastered")),
             "attempts": max(0, max(s_att, c_att)),
             "updated_at": fmt_iso(max(s_dt, c_dt)),
         }
     merged["endgame_progress"] = m_eg
 
+    s_boss, c_boss = s.get("boss_progress") or {}, c.get("boss_progress") or {}
+    m_boss: dict[str, Any] = {}
+    valid_boss_stages = {"hex_king", "alien_pawn", "arcane_boss", "alien_ufo", "the_wall"}
+    for k in sorted(set(s_boss) | set(c_boss)):
+        if k not in valid_boss_stages:
+            continue
+        sb = s_boss.get(k)
+        cb = c_boss.get(k)
+        sb_dict = sb if isinstance(sb, dict) else {}
+        cb_dict = cb if isinstance(cb, dict) else {}
+        if cb is not None and not isinstance(cb, dict):
+            raise ApiError(422, "INVALID_SYNC_STATE", f"boss_progress.{k} must be an object.")
+        s_best = _safe_int(sb_dict.get("best_turns", 0), 0, field=f"boss_progress.{k}.best_turns", strict=False)
+        c_best = _safe_int(cb_dict.get("best_turns", 0), 0, field=f"boss_progress.{k}.best_turns", strict=True)
+        pos_turns = [t for t in (s_best, c_best) if t > 0]
+        m_boss[str(k)] = {
+            "unlocked": bool(sb_dict.get("unlocked")) or bool(cb_dict.get("unlocked")) or (k == "hex_king"),
+            "easy_won": bool(sb_dict.get("easy_won")) or bool(cb_dict.get("easy_won")),
+            "medium_won": bool(sb_dict.get("medium_won")) or bool(cb_dict.get("medium_won")),
+            "hard_won": bool(sb_dict.get("hard_won")) or bool(cb_dict.get("hard_won")),
+            "best_turns": min(pos_turns) if pos_turns else 0,
+        }
+    stage_order = ["hex_king", "alien_pawn", "arcane_boss", "alien_ufo", "the_wall"]
+    for idx in range(len(stage_order) - 1):
+        cur_val = m_boss.get(stage_order[idx])
+        if cur_val and (cur_val["easy_won"] or cur_val["medium_won"] or cur_val["hard_won"]):
+            nxt = stage_order[idx + 1]
+            if nxt in m_boss:
+                m_boss[nxt]["unlocked"] = True
+            else:
+                m_boss[nxt] = {
+                    "unlocked": True,
+                    "easy_won": False,
+                    "medium_won": False,
+                    "hard_won": False,
+                    "best_turns": 0,
+                }
+    merged["boss_progress"] = m_boss
+
     # Rule 4: Per-date max
     s_act, c_act = s.get("daily_activity") or {}, c.get("daily_activity") or {}
     m_act: dict[str, int] = {}
     for d in sorted(set(s_act) | set(c_act)):
-        sv_act = max(0, int(s_act.get(d, 0) or 0))
-        cv_act = max(0, int(c_act.get(d, 0) or 0))
+        sv_act = _safe_int(s_act.get(d, 0), 0, field=f"daily_activity.{d}", strict=False)
+        cv_act = _safe_int(c_act.get(d, 0), 0, field=f"daily_activity.{d}", strict=True)
         if d in s_act and d in c_act and sv_act != cv_act:
             conflicts.append(
                 {
@@ -683,8 +831,8 @@ def merge_sync_state(
     merged["daily_activity"] = m_act
 
     # Rule 5: Streak (recompute_forgiving + bounded project_side over unclamped_union) & daily checklist
-    s_ltd = s.get("last_trained_date")
-    c_ltd = c.get("last_trained_date")
+    s_ltd = s.get("last_trained_date") if _parse_ymd(s.get("last_trained_date")) is not None else None
+    c_ltd = c.get("last_trained_date") if _parse_ymd(c.get("last_trained_date")) is not None else None
     ltd_candidates = [d for d in (s_ltd, c_ltd, unclamped_td_union[-1] if unclamped_td_union else None) if isinstance(d, str) and d]
     merged_ltd = max(ltd_candidates) if ltd_candidates else None
     merged["last_trained_date"] = merged_ltd
@@ -705,8 +853,8 @@ def merge_sync_state(
             }
         )
 
-    s_streak = max(0, int(s.get("streak_score", 0) or 0))
-    c_streak = max(0, int(c.get("streak_score", 0) or 0))
+    s_streak = _safe_int(s.get("streak_score", 0), 0, field="streak_score", strict=False)
+    c_streak = _safe_int(c.get("streak_score", 0), 0, field="streak_score", strict=True)
     merged_streak = max(
         _recompute_forgiving(unclamped_td_union),
         _project_side_streak(s, unclamped_td_union),
@@ -814,7 +962,7 @@ def merge_sync_state(
             sv["updated_at"] = fmt_iso(s_dt)
             m_lines[lid] = sv
         elif in_c and not in_s:
-            cv = deepcopy(c_lines[lid])
+            cv = _clamp_learned_line_fields(c_lines[lid], lid)
             c_dt = clamp_ts(cv.get("updated_at"), max_dt, clamped_client_dt, f"learned_lines.{lid}.updated_at", conflicts)
             cv["updated_at"] = fmt_iso(c_dt)
             if cv.get("lotus_updated_at") is not None:
@@ -1007,11 +1155,22 @@ def merge_sync_state(
                 elif dt == edt:
                     if bool(eitem.get("deleted")) and not bool(item.get("deleted")):
                         pass  # server tombstone wins on tie
+                    elif bool(item.get("deleted")) and not bool(eitem.get("deleted")):
+                        conflicts.append(
+                            {
+                                "field": f"mistake_cards.{canon_key}",
+                                "winner": origin,
+                                "reason": "tombstone_applied",
+                                "server_value": False,
+                                "client_value": True,
+                            }
+                        )
+                        by_norm[canon_key] = (item, dt, added_dt)
                     else:
                         sb = BUCKET_RANK.get(str(eitem.get("bucket", "mistake")), 0)
                         cb = BUCKET_RANK.get(str(item.get("bucket", "mistake")), 0)
-                        sr = int(eitem.get("repetitions", 0) or 0)
-                        cr = int(item.get("repetitions", 0) or 0)
+                        sr = _safe_int(eitem.get("repetitions", 0), 0, field=f"mistake_cards.{canon_key}.repetitions", strict=False)
+                        cr = _safe_int(item.get("repetitions", 0), 0, field=f"mistake_cards.{canon_key}.repetitions", strict=origin == "client")
                         if (cb, cr) > (sb, sr):
                             by_norm[canon_key] = (item, dt, added_dt)
 
@@ -1053,6 +1212,10 @@ def merge_sync_state(
     s_crm, c_crm = s.get("custom_repertoire_moves") or {}, c.get("custom_repertoire_moves") or {}
     m_crm: dict[str, Any] = {}
     for fk in sorted(set(s_crm) | set(c_crm)):
+        if fk in s_crm and not isinstance(s_crm[fk], dict):
+            continue
+        if fk in c_crm and not isinstance(c_crm[fk], dict):
+            raise ApiError(422, "INVALID_SYNC_STATE", f"custom_repertoire_moves.{fk} must be an object.")
         if fk in s_crm and fk not in c_crm:
             sv = deepcopy(s_crm[fk])
             s_dt = try_parse_iso_utc(sv.get("saved_at")) or server_dt
@@ -1143,32 +1306,35 @@ def merge_sync_state(
     mp["flash_reviews_completed"] = max_int("profile_stats.flash_reviews_completed", sp.get("flash_reviews_completed"), cp.get("flash_reviews_completed"))
     mp["opening_xp"] = max_int("profile_stats.opening_xp", sp.get("opening_xp"), cp.get("opening_xp"))
 
-    s_elo_dt = try_parse_iso_utc(sp.get("puzzle_elo_updated_at")) or server_dt
+    s_elo_parsed = try_parse_iso_utc(sp.get("puzzle_elo_updated_at"))
+    s_elo_dt = s_elo_parsed or server_dt
     c_elo_dt = clamp_ts(cp.get("puzzle_elo_updated_at"), max_dt, clamped_client_dt, "profile_stats.puzzle_elo_updated_at", conflicts)
     raw_cp = client_state_raw.get("profile_stats") or {}
-    if "puzzle_elo" in raw_cp and (c_elo_dt > s_elo_dt or server_state_raw is None):
-        mp["puzzle_elo"] = max(100, min(2800, int(cp.get("puzzle_elo", 200) or 200)))
-        mp["puzzle_streak"] = max(0, int(cp.get("puzzle_streak", 0) or 0))
+    if not isinstance(raw_cp, dict):
+        raise ApiError(422, "INVALID_SYNC_STATE", "profile_stats must be an object.")
+    if "puzzle_elo" in raw_cp and (c_elo_dt > s_elo_dt or server_state_raw is None or s_elo_parsed is None):
+        mp["puzzle_elo"] = _safe_int(cp.get("puzzle_elo", 800), 800, min_val=100, max_val=2800, field="profile_stats.puzzle_elo", strict=True)
+        mp["puzzle_streak"] = _safe_int(cp.get("puzzle_streak", 0), 0, field="profile_stats.puzzle_streak", strict=True)
         mp["puzzle_elo_updated_at"] = fmt_iso(c_elo_dt)
     else:
-        mp["puzzle_elo"] = max(100, min(2800, int(sp.get("puzzle_elo", 200) or 200)))
-        if "puzzle_streak" in raw_cp and (c_elo_dt > s_elo_dt or server_state_raw is None):
-            mp["puzzle_streak"] = max(0, int(cp.get("puzzle_streak", 0) or 0))
+        mp["puzzle_elo"] = _safe_int(sp.get("puzzle_elo", 800), 800, min_val=100, max_val=2800, field="profile_stats.puzzle_elo", strict=False)
+        if "puzzle_streak" in raw_cp and (c_elo_dt > s_elo_dt or server_state_raw is None or s_elo_parsed is None):
+            mp["puzzle_streak"] = _safe_int(cp.get("puzzle_streak", 0), 0, field="profile_stats.puzzle_streak", strict=True)
         else:
-            mp["puzzle_streak"] = max(0, int(sp.get("puzzle_streak", 0) or 0))
+            mp["puzzle_streak"] = _safe_int(sp.get("puzzle_streak", 0), 0, field="profile_stats.puzzle_streak", strict=False)
         mp["puzzle_elo_updated_at"] = fmt_iso(s_elo_dt)
 
     # theme_stats: fold camelCase/aliases onto canonical snake_case keys
     m_th: dict[str, dict[str, int]] = {}
-    for raw_map in (sp.get("theme_stats") or {}, cp.get("theme_stats") or {}):
+    for origin, raw_map in (("server", sp.get("theme_stats") or {}), ("client", cp.get("theme_stats") or {})):
         if not isinstance(raw_map, dict):
             continue
         for th, rec in raw_map.items():
             if not isinstance(rec, dict):
                 continue
             canon_th = normalize_theme_token(str(th)) or str(th)
-            att = max(0, int(rec.get("attempts", 0) or 0))
-            sol = max(0, int(rec.get("solved", 0) or 0))
+            att = _safe_int(rec.get("attempts", 0), 0, field=f"theme_stats.{canon_th}.attempts", strict=origin == "client")
+            sol = _safe_int(rec.get("solved", 0), 0, field=f"theme_stats.{canon_th}.solved", strict=origin == "client")
             prev = m_th.get(canon_th)
             if prev is None:
                 m_th[canon_th] = {"attempts": att, "solved": min(att, sol)}
@@ -1237,11 +1403,12 @@ def merge_sync_state(
     s_set = _sanitize_legacy_server_settings(s.get("settings"))
     s_set = _deep_fill(default_sync_state()["settings"], s_set)
     c_set = _deep_fill(default_sync_state()["settings"], c.get("settings"))
-    s_set_dt = try_parse_iso_utc(s_set.get("updated_at")) or server_dt
+    s_set_parsed = try_parse_iso_utc(s_set.get("updated_at"))
+    s_set_dt = s_set_parsed or server_dt
     c_set_dt = clamp_ts(c_set.get("updated_at"), max_dt, clamped_client_dt, "settings.updated_at", conflicts)
     raw_c_settings = client_state_raw.get("settings")
     has_client_settings = isinstance(raw_c_settings, dict) and len(raw_c_settings) > 0
-    if has_client_settings and (c_set_dt > s_set_dt or server_state_raw is None):
+    if has_client_settings and (c_set_dt > s_set_dt or server_state_raw is None or s_set_parsed is None):
         merged_set = deepcopy(s_set)
         for k, v in raw_c_settings.items():
             if v is not None:
@@ -1256,8 +1423,8 @@ def merge_sync_state(
     sr, cr = s["rank_progress"], c["rank_progress"]
     sr_dt = try_parse_iso_utc(sr.get("updated_at")) or server_dt
     cr_dt = clamp_ts(cr.get("updated_at"), max_dt, clamped_client_dt, "rank_progress.updated_at", conflicts)
-    s_ridx = max(0, min(len(LOTUS_RANK_KEYS) - 1, int(sr.get("rank_index", 0) or 0)))
-    c_ridx = max(0, min(len(LOTUS_RANK_KEYS) - 1, int(cr.get("rank_index", 0) or 0)))
+    s_ridx = _safe_int(sr.get("rank_index", 0), 0, max_val=len(LOTUS_RANK_KEYS) - 1, field="rank_progress.rank_index", strict=False)
+    c_ridx = _safe_int(cr.get("rank_index", 0), 0, max_val=len(LOTUS_RANK_KEYS) - 1, field="rank_progress.rank_index", strict=True)
     m_ridx = max(s_ridx, c_ridx)
     if bool(client_state_raw.get("rank_progress")) and c_ridx < s_ridx:
         conflicts.append(
@@ -1283,8 +1450,8 @@ def merge_sync_state(
     spcr, cpcr = s["player_card_rarity"], c["player_card_rarity"]
     spcr_dt = try_parse_iso_utc(spcr.get("updated_at")) or server_dt
     cpcr_dt = clamp_ts(cpcr.get("updated_at"), max_dt, clamped_client_dt, "player_card_rarity.updated_at", conflicts)
-    s_tidx = max(0, min(len(RARITY_TIERS) - 1, int(spcr.get("tier_index", 0) or 0)))
-    c_tidx = max(0, min(len(RARITY_TIERS) - 1, int(cpcr.get("tier_index", 0) or 0)))
+    s_tidx = _safe_int(spcr.get("tier_index", 0), 0, max_val=len(RARITY_TIERS) - 1, field="player_card_rarity.tier_index", strict=False)
+    c_tidx = _safe_int(cpcr.get("tier_index", 0), 0, max_val=len(RARITY_TIERS) - 1, field="player_card_rarity.tier_index", strict=True)
     m_tidx = max(s_tidx, c_tidx)
     if bool(client_state_raw.get("player_card_rarity")) and c_tidx < s_tidx:
         conflicts.append(
@@ -1304,9 +1471,10 @@ def merge_sync_state(
 
     # Rule 7: training_plan (LWW by updated_at, tie server_wins)
     stp, ctp = s["training_plan"], c["training_plan"]
-    s_tp_dt = try_parse_iso_utc(stp.get("updated_at")) or server_dt
+    s_tp_parsed = try_parse_iso_utc(stp.get("updated_at"))
+    s_tp_dt = s_tp_parsed or server_dt
     c_tp_dt = clamp_ts(ctp.get("updated_at"), max_dt, clamped_client_dt, "training_plan.updated_at", conflicts)
-    if bool(client_state_raw.get("training_plan")) and (c_tp_dt > s_tp_dt or server_state_raw is None):
+    if bool(client_state_raw.get("training_plan")) and (c_tp_dt > s_tp_dt or server_state_raw is None or s_tp_parsed is None):
         ctp_out = deepcopy(ctp)
         ctp_out["updated_at"] = fmt_iso(c_tp_dt)
         merged["training_plan"] = ctp_out
@@ -1371,7 +1539,7 @@ def merge_sync_state(
     rec_candidates = [
         str(x).strip()
         for x in (s_rec, c_rec)
-        if isinstance(x, str) and len(x.strip()) == 10
+        if _parse_ymd(x) is not None
     ]
     merged["last_streak_recovery_date"] = max(rec_candidates) if rec_candidates else None
 
@@ -1392,16 +1560,18 @@ def merge_sync_state(
                 m_pref.setdefault(k_raw.strip(), v_raw.strip().lower())
     merged["preferred_moves"] = m_pref
 
-    # Merge top-level appearance preferences (client wins when newer, preserves 27-key settings contract)
+    # Merge top-level appearance preferences (client wins when newer, preserves 29-key settings contract)
     s_accent = s.get("accent_theme") if isinstance(s.get("accent_theme"), str) and s.get("accent_theme").strip() else "lotusOrange"
-    c_accent = c.get("accent_theme") if isinstance(c.get("accent_theme"), str) and c.get("accent_theme").strip() else None
+    raw_c_accent = client_state_raw.get("accent_theme")
+    c_accent = raw_c_accent if isinstance(raw_c_accent, str) and raw_c_accent.strip() else None
     if c_accent is not None and (clamped_client_dt > server_dt or server_state_raw is None):
         merged["accent_theme"] = c_accent.strip()
     else:
         merged["accent_theme"] = s_accent
 
     s_icon = s.get("app_icon") if isinstance(s.get("app_icon"), str) and s.get("app_icon").strip() else "classic"
-    c_icon = c.get("app_icon") if isinstance(c.get("app_icon"), str) and c.get("app_icon").strip() else None
+    raw_c_icon = client_state_raw.get("app_icon")
+    c_icon = raw_c_icon if isinstance(raw_c_icon, str) and raw_c_icon.strip() else None
     if c_icon is not None and (clamped_client_dt > server_dt or server_state_raw is None):
         merged["app_icon"] = c_icon.strip()
     else:

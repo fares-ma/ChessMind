@@ -35,27 +35,45 @@ class SettingsScreen extends ConsumerWidget {
     required String hintText,
     required AppStrings s,
     required void Function(String) onSave,
+    bool obscureText = false,
   }) async {
     final textCtrl = TextEditingController(text: current);
+    var hidden = obscureText;
     final res = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: textCtrl,
-          decoration: InputDecoration(hintText: hintText),
-          autofocus: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: textCtrl,
+            obscureText: hidden,
+            decoration: InputDecoration(
+              hintText: hintText,
+              suffixIcon: obscureText
+                  ? IconButton(
+                      icon: Icon(
+                        hidden
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                      onPressed: () =>
+                          setDialogState(() => hidden = !hidden),
+                    )
+                  : null,
+            ),
+            autofocus: true,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(textCtrl.text.trim()),
+              child: Text(s.confirm),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(s.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(textCtrl.text.trim()),
-            child: Text(s.confirm),
-          ),
-        ],
       ),
     );
     textCtrl.dispose();
@@ -233,7 +251,9 @@ class SettingsScreen extends ConsumerWidget {
                           HapticFeedback.selectionClick();
                           final applied = await ctrl.setAppIcon(iconOpt);
                           if (!ctx.mounted) return;
-                          ScaffoldMessenger.of(ctx).showSnackBar(
+                          Navigator.of(ctx).pop();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
                                 applied
@@ -286,7 +306,9 @@ class SettingsScreen extends ConsumerWidget {
     final engineBadge = engine is StockfishEngineService
         ? (engine.isNativeStockfish
             ? engine.engineDisplayName
-            : 'Stockfish 19 Full NNUE')
+            : (AppEditionConfig.isLite
+                ? 'Stockfish 19 Light (Lite)'
+                : 'Stockfish 19 Full NNUE'))
         : engine.engineDisplayName;
 
     return Scaffold(
@@ -326,7 +348,7 @@ class SettingsScreen extends ConsumerWidget {
                   LotusListRow(
                     icon: Icons.translate_rounded,
                     title: isAr ? 'اختر اللغة' : 'Select Language',
-                    subtitle: isAr ? 'العربية' : 'English',
+                    subtitle: isAr ? 'اللغة الحالية: العربية' : 'Current: English',
                     trailingText: isAr ? 'English' : 'العربية',
                     onTap: ctrl.toggleLocale,
                   ),
@@ -797,7 +819,9 @@ class SettingsScreen extends ConsumerWidget {
                           leading: const Icon(Icons.account_circle_outlined, size: 20),
                           title: Text(
                             settings.isRegisteredAccount
-                                ? settings.accountEmail
+                                ? (settings.accountEmail.isNotEmpty
+                                    ? settings.accountEmail
+                                    : settings.displayName)
                                 : (isAr ? 'حساب المزامنة السحابية' : 'Cloud Sync Account'),
                           ),
                           trailing: const LotusChevron(size: 18),
@@ -816,8 +840,10 @@ class SettingsScreen extends ConsumerWidget {
                               SnackBar(
                                 content: Text(
                                   res.success
-                                      ? '${res.data!.stockfishVersion} • ${res.data!.puzzlesCount} puzzles'
-                                      : (res.error?.message ?? 'Offline'),
+                                      ? (isAr
+                                          ? '${res.data!.stockfishVersion} • ${res.data!.puzzlesCount} لغز'
+                                          : '${res.data!.stockfishVersion} • ${res.data!.puzzlesCount} puzzles')
+                                      : (res.error?.message ?? (isAr ? 'غير متصل بالسيرفر' : 'Offline')),
                                 ),
                               ),
                             );
@@ -852,6 +878,7 @@ class SettingsScreen extends ConsumerWidget {
                           current: settings.lichessApiToken,
                           hintText: s.lichessTokenHint,
                           s: s,
+                          obscureText: true,
                           onSave: ctrl.setLichessApiToken,
                         ),
                       ),
@@ -866,10 +893,13 @@ class SettingsScreen extends ConsumerWidget {
                         trailing: const Icon(Icons.edit_outlined, size: 18),
                         onTap: () => _editTextValue(
                           context,
-                          title: 'Gemini / OpenAI / Claude Key',
+                          title: isAr
+                              ? 'مفتاح Gemini / OpenAI / Claude'
+                              : 'Gemini / OpenAI / Claude Key',
                           current: settings.aiApiKey,
                           hintText: 'AIza... / sk-...',
                           s: s,
+                          obscureText: true,
                           onSave: (key) => ctrl.setExternalAiConfig(
                             provider: settings.aiProvider == ExternalAiProvider.none
                                 ? ExternalAiProvider.gemini
@@ -900,7 +930,7 @@ class SettingsScreen extends ConsumerWidget {
                             ctrl.setExternalAiConfig(
                               provider: p,
                               apiKey: settings.aiApiKey,
-                              model: settings.aiModel,
+                              model: p == settings.aiProvider ? settings.aiModel : '',
                               customEndpoint: settings.aiCustomEndpoint,
                             );
                           },

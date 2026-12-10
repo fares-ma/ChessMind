@@ -92,9 +92,9 @@ class CoachStudyDigest {
     final focusEn = themeLabelEn(primaryTheme);
     if (isArabic) {
       if (mistakesCount > 0) {
-        return 'تعال شوف تحليل الـ $mistakesCount أغلاط اللي عملتها في آخر $analyzedGamesCount مباريات، وركّز في مذاكرتك على «$focusAr» عشان تتحسن!';
+        return 'تصفّح تحليل أبرز $mistakesCount أخطاء في آخر $analyzedGamesCount مباريات، وركّز في تدريبك اليوم على «$focusAr».';
       }
-      return 'أنهيت $analyzedGamesCount مباريات جديدة — تعال شوف ملخص مستواك والافتتاحيات اللي محتاج تراجعها عشان تتحسن!';
+      return 'أنهيت $analyzedGamesCount مباريات جديدة — راجع ملخص أدائك والافتتاحيات المقترحة لتحسين مستواك.';
     }
     if (mistakesCount > 0) {
       return 'See the $mistakesCount key mistakes from your last $analyzedGamesCount games and what to study ("$focusEn") to level up!';

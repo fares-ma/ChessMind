@@ -82,10 +82,42 @@ typedef _AnalyzeGamesTsvDart = Pointer<Utf8> Function(
   Pointer<Utf8>,
 );
 
+typedef _BossInitStageNative = Pointer<Utf8> Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
+typedef _BossInitStageDart = Pointer<Utf8> Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
+
+typedef _BossLegalActionsNative = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _BossLegalActionsDart = Pointer<Utf8> Function(Pointer<Utf8>);
+
+typedef _BossApplyActionNative = Pointer<Utf8> Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
+typedef _BossApplyActionDart = Pointer<Utf8> Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
+
+typedef _BossBestMoveNative = Pointer<Utf8> Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Int32,
+);
+typedef _BossBestMoveDart = Pointer<Utf8> Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+);
+
 /// Minimal zero-dependency UTF-8 pointer helper using `dart:ffi` calloc via NativeCallable-free malloc.
 final class Utf8 extends Opaque {}
 
-typedef _MallocNative = Pointer<Uint8> Function(IntPtr);
+typedef _MallocNative = Pointer<Uint8> Function(Size);
 typedef _MallocDart = Pointer<Uint8> Function(int);
 typedef _FreeNative = Void Function(Pointer<Uint8>);
 typedef _FreeDart = void Function(Pointer<Uint8>);
@@ -107,6 +139,9 @@ class _CAlloc {
     _ensure();
     final units = utf8.encode(value);
     final ptr = _malloc!(units.length + 1);
+    if (ptr == nullptr) {
+      throw StateError('Out of native heap allocating ${units.length + 1} bytes');
+    }
     final list = ptr.asTypedList(units.length + 1);
     list.setAll(0, units);
     list[units.length] = 0;
@@ -190,6 +225,7 @@ class ChessMindRustBridge {
 
   bool _attempted = false;
   bool _available = false;
+  bool _bossAvailable = false;
 
   _AbiVersionDart? _abiVersion;
   _FreeStringDart? _freeString;
@@ -200,10 +236,19 @@ class ChessMindRustBridge {
   _CacheStatsDart? _cacheStats;
   _AnalyzeMoveDart? _analyzeMove;
   _AnalyzeGamesTsvDart? _analyzeGamesTsv;
+  _BossInitStageDart? _bossInitStage;
+  _BossLegalActionsDart? _bossLegalActions;
+  _BossApplyActionDart? _bossApplyAction;
+  _BossBestMoveDart? _bossBestMove;
 
   bool get isAvailable {
     _ensureLoaded();
     return _available;
+  }
+
+  bool get isBossAvailable {
+    _ensureLoaded();
+    return _available && _bossAvailable;
   }
 
   void _ensureLoaded() {
@@ -236,8 +281,28 @@ class ChessMindRustBridge {
         'cm_analyze_games_tsv',
       );
       _available = _abiVersion!() == 1;
+      if (_available) {
+        try {
+          _bossInitStage = lib.lookupFunction<_BossInitStageNative, _BossInitStageDart>(
+            'cm_boss_init_stage',
+          );
+          _bossLegalActions = lib.lookupFunction<_BossLegalActionsNative, _BossLegalActionsDart>(
+            'cm_boss_legal_actions',
+          );
+          _bossApplyAction = lib.lookupFunction<_BossApplyActionNative, _BossApplyActionDart>(
+            'cm_boss_apply_action',
+          );
+          _bossBestMove = lib.lookupFunction<_BossBestMoveNative, _BossBestMoveDart>(
+            'cm_boss_best_move',
+          );
+          _bossAvailable = true;
+        } catch (_) {
+          _bossAvailable = false;
+        }
+      }
     } catch (_) {
       _available = false;
+      _bossAvailable = false;
     }
   }
 
@@ -311,10 +376,13 @@ class ChessMindRustBridge {
     required int depth,
   }) {
     if (!isAvailable) return;
-    final pFen = _CAlloc.toUtf8(fen);
-    final pBm = _CAlloc.toUtf8(bestMove);
-    final pPv = _CAlloc.toUtf8(pv.join(' '));
+    Pointer<Utf8> pFen = nullptr;
+    Pointer<Utf8> pBm = nullptr;
+    Pointer<Utf8> pPv = nullptr;
     try {
+      pFen = _CAlloc.toUtf8(fen);
+      pBm = _CAlloc.toUtf8(bestMove);
+      pPv = _CAlloc.toUtf8(pv.join(' '));
       _cachePut!(
         pFen,
         evalCp ?? 0,
@@ -366,10 +434,13 @@ class ChessMindRustBridge {
     bool isBook = false,
   }) {
     if (!isAvailable) return null;
-    final pFen = _CAlloc.toUtf8(fenBefore);
-    final pMv = _CAlloc.toUtf8(moveUci);
-    final pBm = _CAlloc.toUtf8(bestMoveUci);
+    Pointer<Utf8> pFen = nullptr;
+    Pointer<Utf8> pMv = nullptr;
+    Pointer<Utf8> pBm = nullptr;
     try {
+      pFen = _CAlloc.toUtf8(fenBefore);
+      pMv = _CAlloc.toUtf8(moveUci);
+      pBm = _CAlloc.toUtf8(bestMoveUci);
       final ptr = _analyzeMove!(
         pFen,
         pMv,
@@ -421,9 +492,11 @@ class ChessMindRustBridge {
 
   Map<String, dynamic>? analyzeGamesTsv(String tsv, String username) {
     if (!isAvailable) return null;
-    final pTsv = _CAlloc.toUtf8(tsv);
-    final pUser = _CAlloc.toUtf8(username);
+    Pointer<Utf8> pTsv = nullptr;
+    Pointer<Utf8> pUser = nullptr;
     try {
+      pTsv = _CAlloc.toUtf8(tsv);
+      pUser = _CAlloc.toUtf8(username);
       final ptr = _analyzeGamesTsv!(pTsv, pUser);
       if (ptr == nullptr) return null;
       try {
@@ -436,6 +509,95 @@ class ChessMindRustBridge {
     } finally {
       _CAlloc.freePtr(pTsv);
       _CAlloc.freePtr(pUser);
+    }
+  }
+
+  Map<String, dynamic>? bossInitStage(String stageId, String difficulty) {
+    if (!isBossAvailable) return null;
+    Pointer<Utf8> pStage = nullptr;
+    Pointer<Utf8> pDiff = nullptr;
+    try {
+      pStage = _CAlloc.toUtf8(stageId);
+      pDiff = _CAlloc.toUtf8(difficulty);
+      final ptr = _bossInitStage!(pStage, pDiff);
+      if (ptr == nullptr) return null;
+      try {
+        return jsonDecode(_CAlloc.fromUtf8(ptr)) as Map<String, dynamic>;
+      } finally {
+        _freeString!(ptr);
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      _CAlloc.freePtr(pStage);
+      _CAlloc.freePtr(pDiff);
+    }
+  }
+
+  Map<String, dynamic>? bossLegalActions(String stateJson) {
+    if (!isBossAvailable) return null;
+    Pointer<Utf8> pState = nullptr;
+    try {
+      pState = _CAlloc.toUtf8(stateJson);
+      final ptr = _bossLegalActions!(pState);
+      if (ptr == nullptr) return null;
+      try {
+        return jsonDecode(_CAlloc.fromUtf8(ptr)) as Map<String, dynamic>;
+      } finally {
+        _freeString!(ptr);
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      _CAlloc.freePtr(pState);
+    }
+  }
+
+  Map<String, dynamic>? bossApplyAction(String stateJson, String actionJson) {
+    if (!isBossAvailable) return null;
+    Pointer<Utf8> pState = nullptr;
+    Pointer<Utf8> pAct = nullptr;
+    try {
+      pState = _CAlloc.toUtf8(stateJson);
+      pAct = _CAlloc.toUtf8(actionJson);
+      final ptr = _bossApplyAction!(pState, pAct);
+      if (ptr == nullptr) return null;
+      try {
+        return jsonDecode(_CAlloc.fromUtf8(ptr)) as Map<String, dynamic>;
+      } finally {
+        _freeString!(ptr);
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      _CAlloc.freePtr(pState);
+      _CAlloc.freePtr(pAct);
+    }
+  }
+
+  Map<String, dynamic>? bossBestMove(
+    String stateJson,
+    String difficulty, {
+    int budgetMs = 180,
+  }) {
+    if (!isBossAvailable) return null;
+    Pointer<Utf8> pState = nullptr;
+    Pointer<Utf8> pDiff = nullptr;
+    try {
+      pState = _CAlloc.toUtf8(stateJson);
+      pDiff = _CAlloc.toUtf8(difficulty);
+      final ptr = _bossBestMove!(pState, pDiff, budgetMs);
+      if (ptr == nullptr) return null;
+      try {
+        return jsonDecode(_CAlloc.fromUtf8(ptr)) as Map<String, dynamic>;
+      } finally {
+        _freeString!(ptr);
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      _CAlloc.freePtr(pState);
+      _CAlloc.freePtr(pDiff);
     }
   }
 }

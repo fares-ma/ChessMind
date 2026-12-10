@@ -246,7 +246,9 @@ class OnlineAnalyticsService {
     final bestWins = <Map<String, dynamic>>[];
 
     for (final g in games) {
-      final isWhite = g.white.toLowerCase() == lower;
+      final isWhite = lower.isEmpty || g.white.toLowerCase() == lower;
+      final isBlack = lower.isNotEmpty && g.black.toLowerCase() == lower;
+      if (lower.isNotEmpty && !isWhite && !isBlack) continue;
       final opponent = isWhite ? g.black : g.white;
       final oppElo = (isWhite ? g.blackRating : g.whiteRating) ?? 1200;
       final outcome = (isWhite && g.result == '1-0') || (!isWhite && g.result == '0-1')

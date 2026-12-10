@@ -305,7 +305,9 @@ class AccountHubScreen extends ConsumerWidget {
                     icon: Icons.cloud_sync_outlined,
                     title: isAr ? 'حساب المزامنة السحابية' : 'Cloud Sync Account',
                     subtitle: settings.isRegisteredAccount
-                        ? settings.accountEmail
+                        ? (settings.accountEmail.isNotEmpty
+                            ? settings.accountEmail
+                            : settings.displayName)
                         : (isAr
                               ? 'احفظ تقدمك والترسانة بين أجهزتك'
                               : 'Sync progress & repertoire across devices'),
@@ -363,7 +365,7 @@ class AccountHubScreen extends ConsumerWidget {
                   LotusListRow(
                     icon: Icons.translate_rounded,
                     title: isAr ? 'اختر اللغة' : 'Select Language',
-                    subtitle: isAr ? 'العربية' : 'English',
+                    subtitle: isAr ? 'اللغة الحالية: العربية' : 'Current: English',
                     trailingText: isAr ? 'English' : 'العربية',
                     onTap: settingsCtrl.toggleLocale,
                   ),
@@ -382,6 +384,17 @@ class AccountHubScreen extends ConsumerWidget {
                         ? 'الرقعة، الصوت، الألغاز، وضع زن، النسخ الاحتياطي'
                         : 'Board, sound, puzzles, Zen mode & data',
                     onTap: () => context.push('/settings'),
+                  ),
+                  LotusListRow(
+                    icon: Icons.public_rounded,
+                    title: isAr ? 'اللعب المباشر (أونلاين)' : 'Live Online Multiplayer',
+                    subtitle: isAr
+                        ? 'غرف خاصة، تحدي الأصدقاء، وبحث سريع'
+                        : 'Private rooms, friend challenges & quick pairing',
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      context.push('/multiplayer');
+                    },
                   ),
                 ],
               ),
@@ -403,86 +416,91 @@ Future<void> _openChangePasswordDialog(
   var busy = false;
   String? error;
 
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setD) => AlertDialog(
-        title: Text(isAr ? 'تغيير كلمة المرور' : 'Change Password'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: currentCtrl,
-              obscureText: true,
-              decoration: InputDecoration(
-                labelText: isAr ? 'كلمة المرور الحالية' : 'Current Password',
+  try {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(isAr ? 'تغيير كلمة المرور' : 'Change Password'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: currentCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: isAr ? 'كلمة المرور الحالية' : 'Current Password',
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: newCtrl,
-              obscureText: true,
-              decoration: InputDecoration(
-                labelText: isAr ? 'كلمة المرور الجديدة (6+ أحرف)' : 'New Password (6+ chars)',
-              ),
-            ),
-            if (error != null) ...[
               const SizedBox(height: 10),
-              Text(
-                error!,
-                style: const TextStyle(color: AppColors.coral, fontSize: 12.5),
+              TextField(
+                controller: newCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: isAr ? 'كلمة المرور الجديدة (8+ أحرف)' : 'New Password (8+ chars)',
+                ),
               ),
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  error!,
+                  style: const TextStyle(color: AppColors.coral, fontSize: 12.5),
+                ),
+              ],
             ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+              child: Text(isAr ? 'إلغاء' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (newCtrl.text.length < 8 || currentCtrl.text.isEmpty) {
+                        setD(() => error = isAr
+                            ? 'أدخل كلمة المرور الحالية والجديدة (8+ أحرف)'
+                            : 'Enter current & 8+ char new password');
+                        return;
+                      }
+                      setD(() {
+                        busy = true;
+                        error = null;
+                      });
+                      final res = await ref
+                          .read(chessMindApiClientProvider)
+                          .changePassword(
+                            currentPassword: currentCtrl.text,
+                            newPassword: newCtrl.text,
+                          );
+                      if (!ctx.mounted) return;
+                      setD(() => busy = false);
+                      if (!res.success) {
+                        setD(() => error = res.error?.message ?? (isAr ? 'فشل التحديث' : 'Failed'));
+                        return;
+                      }
+                      Navigator.of(ctx).pop();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              isAr
+                                  ? 'تم تحديث كلمة المرور بنجاح ✓'
+                                  : 'Password updated successfully ✓',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+              child: Text(isAr ? 'حفظ' : 'Save'),
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: busy ? null : () => Navigator.of(ctx).pop(),
-            child: Text(isAr ? 'إلغاء' : 'Cancel'),
-          ),
-          FilledButton(
-            onPressed: busy
-                ? null
-                : () async {
-                    if (newCtrl.text.length < 6 || currentCtrl.text.isEmpty) {
-                      setD(() => error = isAr
-                          ? 'أدخل كلمة المرور الحالية والجديدة (6+ أحرف)'
-                          : 'Enter current & 6+ char new password');
-                      return;
-                    }
-                    setD(() {
-                      busy = true;
-                      error = null;
-                    });
-                    final res = await ref
-                        .read(chessMindApiClientProvider)
-                        .changePassword(
-                          currentPassword: currentCtrl.text,
-                          newPassword: newCtrl.text,
-                        );
-                    if (!ctx.mounted) return;
-                    setD(() => busy = false);
-                    if (!res.success) {
-                      setD(() => error = res.error?.message ?? 'Failed');
-                      return;
-                    }
-                    Navigator.of(ctx).pop();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            isAr
-                                ? 'تم تحديث كلمة المرور بنجاح ✓'
-                                : 'Password updated successfully ✓',
-                          ),
-                        ),
-                      );
-                    }
-                  },
-            child: Text(isAr ? 'حفظ' : 'Save'),
-          ),
-        ],
       ),
-    ),
-  );
+    );
+  } finally {
+    currentCtrl.dispose();
+    newCtrl.dispose();
+  }
 }

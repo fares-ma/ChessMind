@@ -10,8 +10,8 @@ enum LotusSection { foundations, openings, puzzles, endgames }
 /// preserving full user customizability (`lotusOrange`, `lotusMonochrome`, Emerald, Violet, Crimson, Warm Slate).
 enum AppAccentTheme {
   lotusOrange(
-    'لوتس برتقالي',
-    'Lotus Orange',
+    'برتقالي دافئ',
+    'Warm Orange',
     Color(0xFFFF6A00),
     Color(0xFF4BBA3A),
     Color(0xFFFF5500),
@@ -147,7 +147,7 @@ class AppColors {
   static const lightSurfaceElevated = Color(0xFFECE9E4);
   static const lightBorder = Color(0xFFE5E1DA);
   static const lightText = Color(0xFF0A1219);
-  static const lightTextMuted = Color(0xFF6B7280);
+  static const lightTextMuted = Color(0xFF525866);
 
   // Lotus Brand & Section Tokens
   static const lotusOrange = Color(0xFFFF6A00);
@@ -180,7 +180,7 @@ class AppColors {
 }
 
 enum BoardThemeOption {
-  walnut('خشب دافئ (Lotus)', 'Lotus Warm Wood', ChessboardColorScheme.brown),
+  walnut('خشب دافئ', 'Warm Wood', ChessboardColorScheme.brown),
   green('أخضر كلاسيكي', 'Classic Green', ChessboardColorScheme.green),
   brown('خشب الجوز', 'Walnut Texture', ChessboardColorScheme.wood2),
   blue('أزرق محيطي', 'Ocean Blue', ChessboardColorScheme.blue),
@@ -197,7 +197,7 @@ enum BoardThemeOption {
 }
 
 enum PieceSetOption {
-  chessnut('شيسنوت (Lotus)', 'Chessnut (Lotus)', PieceSet.chessnut),
+  chessnut('شيسنوت', 'Chessnut', PieceSet.chessnut),
   cburnett('كلاسيكي (CBurnett)', 'CBurnett', PieceSet.cburnett),
   staunty('ستاونتي (Staunty)', 'Staunty', PieceSet.staunty),
   merida('ميريدا (Merida)', 'Merida', PieceSet.merida),
@@ -223,8 +223,8 @@ enum AppIconOption {
     '.MainActivityAliasClassic',
   ),
   lotus(
-    'لوتس',
-    'Lotus',
+    'برتقالي كلاسيكي',
+    'Warm Classic',
     Color(0xFFFF8500),
     Color(0xFFFF4E00),
     '.MainActivityAliasLotus',

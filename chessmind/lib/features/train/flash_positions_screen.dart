@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
@@ -34,6 +35,7 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
   int _correct = 0;
   int _secondsLeft = _secondsPerCard;
   bool _loading = true;
+  int _deckToken = 0;
   bool _answered = false;
   bool _lastWasCorrect = false;
   Position _pos = Chess.initial;
@@ -45,25 +47,36 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
   @override
   void initState() {
     super.initState();
-    _startNewDeck();
+    _loading = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startNewDeck();
+    });
   }
 
   @override
   void dispose() {
+    _deckToken++;
     _timer?.cancel();
     super.dispose();
   }
 
   Future<void> _startNewDeck() async {
     _timer?.cancel();
+    final token = ++_deckToken;
     setState(() => _loading = true);
-    final stats = ref.read(userStatsProvider);
-    final targetElo = stats.effectiveElo;
-    final db = ref.read(puzzlesDatabaseProvider).value ?? PuzzlesDatabase.fallback;
-    final pool = await db.queryAsync(
-      minElo: (targetElo - 250).clamp(400, 2400),
-      maxElo: (targetElo + 250).clamp(800, 2800),
-    );
+    List<ChessPuzzle> pool = const [];
+    try {
+      final stats = ref.read(userStatsProvider);
+      final targetElo = stats.effectiveElo;
+      final db = ref.read(puzzlesDatabaseProvider).value ?? PuzzlesDatabase.fallback;
+      pool = await db.queryAsync(
+        minElo: (targetElo - 250).clamp(400, 2400),
+        maxElo: (targetElo + 250).clamp(800, 2800),
+      );
+    } catch (_) {
+      pool = const [];
+    }
+    if (!mounted || token != _deckToken) return;
     final source = pool.length >= _sessionSize ? List<ChessPuzzle>.from(pool) : List<ChessPuzzle>.from(kChessPuzzles);
     source.shuffle(math.Random());
     _deck = source.take(_sessionSize).toList(growable: false);
@@ -84,7 +97,12 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
   void _loadCard(int idx) {
     _timer?.cancel();
     final puzzle = _deck[idx];
-    Position pos = Chess.fromSetup(Setup.parseFen(puzzle.fen));
+    Position pos;
+    try {
+      pos = Chess.fromSetup(Setup.parseFen(puzzle.fen));
+    } catch (_) {
+      pos = Chess.initial;
+    }
     Move? oppLast;
     if (puzzle.movesUci.length >= 2) {
       final setupMv = Move.parse(puzzle.movesUci.first);
@@ -120,7 +138,8 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
     if (_answered || !_pos.isLegal(move)) return;
     _timer?.cancel();
     final norm = move is NormalMove ? _pos.normalizeMove(move) : move;
-    final ok = _expectedMove != null && norm.uci == _expectedMove!.uci;
+    final ok = _expectedMove != null &&
+        isSameMove(_pos, norm.uci, _expectedMove!.uci);
     if (ok) {
       setState(() {
         _pos = _pos.play(norm);
@@ -131,6 +150,7 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
   }
 
   Future<void> _finishCard({required bool correct}) async {
+    final token = _deckToken;
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
     sound.play(
@@ -145,7 +165,7 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
     });
 
     await Future<void>.delayed(const Duration(milliseconds: 950));
-    if (!mounted) return;
+    if (!mounted || token != _deckToken) return;
     if (_index + 1 < _deck.length) {
       _loadCard(_index + 1);
     } else {
@@ -165,7 +185,7 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
         subtitleAr: 'أصبت $_correct من ${_deck.length} مواقف تكتيكية سريعة',
         subtitleEn: 'Spotted $_correct of ${_deck.length} rapid tactical patterns',
       );
-      if (mounted) _startNewDeck();
+      if (mounted && token == _deckToken) _startNewDeck();
     }
   }
 
@@ -229,7 +249,7 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
                                 color: _secondsLeft <= 4 ? AppColors.coral : AppColors.amber,
                               ),
                               label: Text(
-                                '${_secondsLeft}s',
+                                isAr ? '$_secondsLeft ث' : '${_secondsLeft}s',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   color: _secondsLeft <= 4 ? AppColors.coral : null,

@@ -15,14 +15,18 @@ import '../../data/endgames_data.dart';
 import '../../data/lotus_courses_loader.dart';
 import '../../data/openings_data.dart';
 import '../account/connect_accounts_sheet.dart';
+import '../account/guided_coach_plan.dart';
 import '../account/player_calibration_service.dart';
 import '../courses/courses_controller.dart';
 import '../courses/courses_screen.dart';
 import '../courses/lotus_lesson_player.dart';
 import '../endgames/endgames_screen.dart';
+import '../openings/dynamic_opening_course_service.dart';
 import '../openings/openings_controller.dart';
 import '../profile/ranks_and_badges.dart';
+import '../puzzles/puzzles_controller.dart';
 import '../puzzles/puzzles_screen.dart';
+import '../review/game_review_service.dart';
 
 /// Tab 1: Lotus-Inspired Board-First Learn Home.
 /// - Clean top header with Streak pill, Tools icon, and circular Profile avatar.
@@ -64,6 +68,18 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
               const SizedBox(height: 14),
               LotusGroupedList(
                 children: [
+                  LotusListRow(
+                    icon: Icons.public_rounded,
+                    iconColor: AppColors.emerald,
+                    title: isAr ? 'اللعب المباشر (أونلاين)' : 'Live Online Multiplayer',
+                    subtitle: isAr
+                        ? 'غرف خاصة، تحدي الأصدقاء، وبحث سريع'
+                        : 'Private rooms, friend challenges & quick pairing',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      context.push('/multiplayer');
+                    },
+                  ),
                   LotusListRow(
                     icon: Icons.auto_awesome_rounded,
                     iconColor: Theme.of(ctx).colorScheme.primary,
@@ -412,7 +428,7 @@ class _LotusRankProgressCard extends StatelessWidget {
                       return SizedBox(
                         height: 24,
                         child: Stack(
-                          alignment: Alignment.centerLeft,
+                          alignment: AlignmentDirectional.centerStart,
                           children: [
                             Container(
                               height: 3,
@@ -435,9 +451,8 @@ class _LotusRankProgressCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            Positioned(
-                              left: isAr ? null : thumbLeft,
-                              right: isAr ? thumbLeft : null,
+                            PositionedDirectional(
+                              start: thumbLeft,
                               child: Container(
                                 width: 22,
                                 height: 22,
@@ -713,15 +728,21 @@ class _LotusSnakeLadderViewState extends ConsumerState<_LotusSnakeLadderView> {
     final currentChapter = allChapters[startIdx];
 
     String? activeNodeId;
+    _LadderNode? activeNode;
     for (final node in currentChapter.nodes) {
       if (!node.completed) {
         activeNodeId = node.id;
+        activeNode = node;
         break;
       }
     }
-    activeNodeId ??= currentChapter.nodes.isNotEmpty
-        ? currentChapter.nodes.first.id
-        : null;
+    activeNode ??=
+        currentChapter.nodes.isNotEmpty ? currentChapter.nodes.first : null;
+    activeNodeId ??= activeNode?.id;
+
+    final plan = ref.watch(playerGuidedPlanProvider);
+    final stats = ref.watch(userStatsProvider);
+    final nextStep = plan.nextRequiredStep;
 
     final sectionBg = widget.accent
         .sectionColor(LotusSection.foundations, isDark: isDark);
@@ -731,6 +752,40 @@ class _LotusSnakeLadderViewState extends ConsumerState<_LotusSnakeLadderView> {
     final eloBracket = PlayerCalibrationService.eloBracketForChapter(startIdx);
     final hasPrev = startIdx > 0;
     final hasNext = startIdx + 1 < allChapters.length;
+
+    void runDailyStep(GuidedMissionStep step) {
+      switch (step.id) {
+        case 'fix_mistakes':
+          context.push('/flashcards');
+        case 'review_game':
+          if (plan.priorityGames.isNotEmpty) {
+            final game = plan.priorityGames.firstWhere(
+              (g) => g.id == step.targetGameId,
+              orElse: () => plan.priorityGames.first,
+            );
+            ref.read(reviewControllerProvider.notifier).analyzePgn(game.pgn);
+          }
+          context.go('/games');
+        case 'play_calibration':
+          context.go('/play');
+        case 'tactical_drills':
+          final themeId = step.puzzleTheme;
+          if (themeId != null && themeId.isNotEmpty) {
+            ref.read(puzzlesControllerProvider.notifier).selectTheme(themeId);
+          }
+          context.push('/puzzles');
+        case 'guided_lesson':
+          if (activeNode != null) {
+            _launchNode(context, ref, activeNode);
+          } else {
+            context.push('/coach-report');
+          }
+        case 'weak_opening':
+          context.push('/openings');
+        default:
+          context.push('/coach-report');
+      }
+    }
 
     return ListView(
       padding: const EdgeInsets.only(top: 2, bottom: 44),
@@ -746,7 +801,167 @@ class _LotusSnakeLadderViewState extends ConsumerState<_LotusSnakeLadderView> {
               : null,
           onOpenProfile: () => context.push('/profile'),
         ),
-        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(0, 4, 0, 6),
+          child: LotusElevatedCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            radius: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.bolt_rounded,
+                      size: 18,
+                      color: nextStep == null
+                          ? AppColors.emerald
+                          : sectionBg,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        isAr ? 'تمرينك اليومي' : "Today's Workout",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: sectionBg.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${plan.completedStepsCount}/${plan.steps.length}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: sectionBg,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: () => context.push('/coach-report'),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          isAr ? 'تقرير' : 'Report',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: sectionBg,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        nextStep != null
+                            ? nextStep.title(isAr)
+                            : (isAr
+                                ? 'اكتملت خطة اليوم — أحسنت!'
+                                : "Today's plan complete — well done!"),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? AppColors.darkText
+                              : AppColors.lightText,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton(
+                      onPressed: nextStep != null
+                          ? () => runDailyStep(nextStep)
+                          : () => context.push('/coach-report'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: nextStep != null
+                            ? sectionBg
+                            : AppColors.emerald,
+                        foregroundColor: Colors.white,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                      ),
+                      child: Text(
+                        nextStep != null
+                            ? (isAr ? 'ابدأ التمرين' : 'Start Step')
+                            : (isAr ? 'عرض' : 'View'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (stats.canRecoverYesterdayStreak) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                      onPressed: () => ref
+                          .read(userStatsProvider.notifier)
+                          .recoverYesterdayStreak(),
+                      icon: const Icon(
+                        Icons.local_fire_department_rounded,
+                        size: 16,
+                        color: AppColors.amber,
+                      ),
+                      label: Text(
+                        isAr
+                            ? 'استعادة سلسلة الأمس'
+                            : "Recover Yesterday's Streak",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.amber,
+                        side: BorderSide(
+                          color: AppColors.amber.withValues(alpha: 0.55),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
         _SectionBanner(
           eyebrow: isAr
               ? 'الأساسيات، القسم ${startIdx + 1} • $eloBracket'
@@ -924,6 +1139,44 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
 
   int _categoryIndex = 0;
   Side? _sideFilter;
+  List<OpeningLine> _personalLines = const [];
+  String _personalKey = '';
+  bool _loadingPersonal = false;
+
+  Future<void> _ensurePersonalLines(
+    String key,
+    List<SavedGame> games,
+    Set<String> handles,
+    Side? filterSide,
+  ) async {
+    if (_personalKey == key) return;
+    _personalKey = key;
+    if (games.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _personalLines = const [];
+          _loadingPersonal = false;
+        });
+      }
+      return;
+    }
+    if (mounted) {
+      setState(() => _loadingPersonal = true);
+    }
+    try {
+      final built = await DynamicOpeningCourseGenerator.buildFromUserGames(
+        games: games,
+        playerHandles: handles,
+        filterSide: filterSide,
+      );
+      if (!mounted || _personalKey != key) return;
+      setState(() => _personalLines = built);
+    } finally {
+      if (mounted && _personalKey == key) {
+        setState(() => _loadingPersonal = false);
+      }
+    }
+  }
 
   void _openCategoryPicker(BuildContext context) {
     final isAr = widget.isAr;
@@ -976,6 +1229,23 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
     final isAr = widget.isAr;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final openingsState = ref.watch(openingsControllerProvider);
+    final stats = ref.watch(userStatsProvider);
+    final settings = ref.watch(settingsProvider);
+    final handles = <String>{
+      if (settings.lichessUsername.trim().isNotEmpty)
+        settings.lichessUsername.trim(),
+      if (settings.chessComUsername.trim().isNotEmpty)
+        settings.chessComUsername.trim(),
+    };
+    final pKey =
+        '${stats.savedGames.length}|${stats.savedGames.isNotEmpty ? stats.savedGames.first.id : ''}|${_sideFilter?.name ?? 'all'}|${handles.join(',')}';
+    if (_personalKey != pKey) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _ensurePersonalLines(pKey, stats.savedGames, handles, _sideFilter);
+        }
+      });
+    }
     final activeCat = _categories[_categoryIndex];
     final catLines = kOpeningLines
         .where((l) => l.category == activeCat)
@@ -1039,7 +1309,127 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
+        if (_personalLines.isNotEmpty || _loadingPersonal)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: LotusElevatedCard(
+              padding: const EdgeInsets.all(14),
+              radius: 16,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.auto_stories_rounded,
+                        size: 18,
+                        color: sectionColor,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isAr
+                              ? 'افتتاحيات من مبارياتك'
+                              : 'Built From Your Games',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${_personalLines.length}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: sectionColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_loadingPersonal && _personalLines.isEmpty) ...[
+                    const SizedBox(height: 8),
+                    const LinearProgressIndicator(minHeight: 2),
+                  ] else ...[
+                    const SizedBox(height: 8),
+                    for (final line in _personalLines.take(4)) ...[
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          ref
+                              .read(openingsControllerProvider.notifier)
+                              .loadLineInExplorer(line);
+                          context.push('/openings');
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: sectionColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  line.eco,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: sectionColor,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      line.name(isAr),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    Text(
+                                      line.idea(isAr),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: Theme.of(context).hintColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.play_arrow_rounded,
+                                size: 20,
+                                color: sectionColor,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ),
         if (lines.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
@@ -1438,10 +1828,12 @@ class _SnakeChapterPath extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
-        final totalHeight = nodes.length * _stepHeight + 48;
+        final isRtlDir = Directionality.of(context) == TextDirection.rtl;
+        final totalHeight = nodes.length * _stepHeight + 64;
 
         final centers = List<Offset>.generate(nodes.length, (i) {
-          final frac = _xPattern[i % _xPattern.length];
+          final rawFrac = _xPattern[i % _xPattern.length];
+          final frac = isRtlDir ? -rawFrac : rawFrac;
           final cx = (w / 2) + frac * w.clamp(240.0, 380.0);
           final cy = 54.0 + i * _stepHeight;
           return Offset(cx, cy);
@@ -1533,7 +1925,7 @@ class _SnakeChapterPath extends StatelessWidget {
                 : Icons.star_rounded,
             size: isActive ? 36 : 33,
             color: isActive && accent.isUnifiedNeutral
-                ? accent.onPrimary
+                ? (isDark ? accent.onPrimary : Colors.white)
                 : Colors.white,
           ),
           if (node.completed && !isActive)
@@ -1597,7 +1989,7 @@ class _SnakeChapterPath extends StatelessWidget {
         )
         .toDouble();
 
-    final labelWidth = math.min(180.0, canvasWidth - 16).toDouble();
+    final labelWidth = math.min(200.0, wSafeLabel(canvasWidth)).toDouble();
     final labelLeft = (center.dx - labelWidth / 2)
         .clamp(8.0, math.max(8.0, canvasWidth - labelWidth - 8))
         .toDouble();
@@ -1638,7 +2030,7 @@ class _SnakeChapterPath extends StatelessWidget {
             width: labelWidth,
             child: Text(
               node.title,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -1651,6 +2043,9 @@ class _SnakeChapterPath extends StatelessWidget {
       ],
     );
   }
+
+  static double wSafeLabel(double canvasWidth) =>
+      math.max(120.0, canvasWidth - 16.0);
 }
 
 class _TopPillButton extends StatelessWidget {

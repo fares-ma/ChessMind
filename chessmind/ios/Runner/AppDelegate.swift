@@ -13,6 +13,8 @@ import UserNotifications
   private var reminderChannel: FlutterMethodChannel?
   private var ttsChannel: FlutterMethodChannel?
   private var appIconChannel: FlutterMethodChannel?
+  private var shareChannel: FlutterMethodChannel?
+  private var activeUtteranceId: ObjectIdentifier?
   private var pendingOAuthCallbackUri: String?
   private var pendingNotificationRoute: String?
 
@@ -39,8 +41,11 @@ import UserNotifications
   func handleIncomingUrl(_ url: URL) -> Bool {
     let raw = url.absoluteString
     if raw.lowercased().hasPrefix("chessmind://auth") {
-      pendingOAuthCallbackUri = raw
-      oauthChannel?.invokeMethod("onCallback", arguments: raw)
+      if let ch = oauthChannel {
+        ch.invokeMethod("onCallback", arguments: raw)
+      } else {
+        pendingOAuthCallbackUri = raw
+      }
       return true
     }
     return false
@@ -65,8 +70,11 @@ import UserNotifications
   ) {
     let userInfo = response.notification.request.content.userInfo
     if let route = userInfo["route"] as? String, !route.isEmpty {
-      pendingNotificationRoute = route
-      reminderChannel?.invokeMethod("onNotificationRoute", arguments: route)
+      if let ch = reminderChannel {
+        ch.invokeMethod("onNotificationRoute", arguments: route)
+      } else {
+        pendingNotificationRoute = route
+      }
     }
     completionHandler()
   }
@@ -108,6 +116,7 @@ import UserNotifications
         result(true)
       case "stop":
         if let self = self {
+          self.activeUtteranceId = nil
           _ = self.tts.stopSpeaking(at: .immediate)
           try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -123,15 +132,16 @@ import UserNotifications
         let lang = args["lang"] as? String ?? "en-US"
         let rate = args["rate"] as? Double ?? 0.96
 
-        _ = self.tts.stopSpeaking(at: .immediate)
-
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = self.bestVoice(for: lang)
         utterance.rate = self.clampedRate(rate)
+        self.activeUtteranceId = ObjectIdentifier(utterance)
+
+        _ = self.tts.stopSpeaking(at: .immediate)
 
         try? AVAudioSession.sharedInstance().setCategory(
           .playback,
-          options: [.duckOthers, .mixWithOthers]
+          options: [.mixWithOthers]
         )
         try? AVAudioSession.sharedInstance().setActive(true)
 
@@ -215,6 +225,59 @@ import UserNotifications
         result(FlutterMethodNotImplemented)
       }
     }
+
+    let shareCh = FlutterMethodChannel(
+      name: "com.chessmind.chessmind/share",
+      binaryMessenger: messenger
+    )
+    self.shareChannel = shareCh
+    shareCh.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "sharePng" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let args = call.arguments as? [String: Any]
+      guard let typedData = args?["bytes"] as? FlutterStandardTypedData,
+            !typedData.data.isEmpty,
+            let image = UIImage(data: typedData.data) else {
+        result(FlutterError(code: "EMPTY_IMAGE", message: "PNG bytes cannot be empty", details: nil))
+        return
+      }
+      let shareText = (args?["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      var items: [Any] = [image]
+      if !shareText.isEmpty {
+        items.append(shareText)
+      }
+      DispatchQueue.main.async {
+        guard let root = self?.window?.rootViewController
+            ?? UIApplication.shared.connectedScenes
+              .compactMap({ $0 as? UIWindowScene })
+              .flatMap({ $0.windows })
+              .first(where: { $0.isKeyWindow })?
+              .rootViewController else {
+          result(false)
+          return
+        }
+        var top = root
+        while let presented = top.presentedViewController {
+          top = presented
+        }
+        let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = activity.popoverPresentationController {
+          pop.sourceView = top.view
+          pop.sourceRect = CGRect(
+            x: top.view.bounds.midX,
+            y: top.view.bounds.midY,
+            width: 1,
+            height: 1
+          )
+          pop.permittedArrowDirections = []
+        }
+        top.present(activity, animated: true) {
+          result(true)
+        }
+      }
+    }
   }
 
   private func sendCoachAnalysisNotification(
@@ -233,6 +296,7 @@ import UserNotifications
       content.title = title
       content.body = body
       content.sound = .default
+      content.userInfo = ["route": "/puzzles"]
       content.userInfo = ["route": route]
 
       let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
@@ -268,6 +332,7 @@ import UserNotifications
         ? "حافظ على سلسلتك اليومية بألغاز التكتيك ومراجعة الافتتاحيات."
         : "Keep your streak alive with a quick tactics & opening session."
       content.sound = .default
+      content.userInfo = ["route": "/puzzles"]
 
       var dateComponents = DateComponents()
       dateComponents.hour = hour
@@ -299,6 +364,7 @@ import UserNotifications
         ? "حافظ على سلسلتك اليومية بألغاز التكتيك ومراجعة الافتتاحيات."
         : "Keep your streak alive with a quick tactics & opening session."
       content.sound = .default
+      content.userInfo = ["route": "/puzzles"]
 
       let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
       let request = UNNotificationRequest(
@@ -319,7 +385,7 @@ import UserNotifications
   private func bestVoice(for lang: String) -> AVSpeechSynthesisVoice? {
     let all = AVSpeechSynthesisVoice.speechVoices()
     let isArabic = lang.lowercased().hasPrefix("ar")
-    let prefixes = isArabic ? ["ar-eg", "ar-sa", "ar"] : ["en-us", "en-gb", "en"]
+    let prefixes = isArabic ? ["ar-sa", "ar-eg", "ar"] : ["en-us", "en-gb", "en"]
     for prefix in prefixes {
       let matches = all
         .filter { $0.language.lowercased().hasPrefix(prefix) }
@@ -333,16 +399,22 @@ import UserNotifications
   }
 
   func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    let uttId = ObjectIdentifier(utterance)
     DispatchQueue.main.async { [weak self] in
-      self?.ttsChannel?.invokeMethod("onFinished", arguments: nil)
+      guard let self = self, self.activeUtteranceId == uttId else { return }
+      self.activeUtteranceId = nil
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      self.ttsChannel?.invokeMethod("onFinished", arguments: nil)
     }
   }
 
   func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    let uttId = ObjectIdentifier(utterance)
     DispatchQueue.main.async { [weak self] in
-      self?.ttsChannel?.invokeMethod("onFinished", arguments: nil)
+      guard let self = self, self.activeUtteranceId == uttId else { return }
+      self.activeUtteranceId = nil
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      self.ttsChannel?.invokeMethod("onFinished", arguments: nil)
     }
   }
 }

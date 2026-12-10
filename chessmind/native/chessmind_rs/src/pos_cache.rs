@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 const MAGIC: &[u8; 4] = b"CMPC";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_ENTRIES: usize = 32_768;
 
 #[derive(Clone, Debug)]
 pub struct CachedEval {
+    pub key2: u64,
     pub eval_cp: i32,
     pub has_eval: bool,
     pub mate_in: i32,
@@ -69,6 +70,42 @@ pub fn fen4_hash(fen: &str) -> u64 {
     h
 }
 
+/// Secondary 64-bit hash to make 128-bit collision probability negligible.
+pub fn fen4_hash_secondary(fen: &str) -> u64 {
+    let mut h: u64 = 0x9e3779b97f4a7c15;
+    let mut fields = 0usize;
+    let mut in_space = true;
+    for b in fen.trim().bytes() {
+        if b == b' ' || b == b'\t' {
+            if !in_space {
+                fields += 1;
+                if fields >= 4 {
+                    break;
+                }
+                h = h.rotate_left(13) ^ (b' ' as u64);
+                h = h.wrapping_mul(0xff51afd7ed558ccd);
+                in_space = true;
+            }
+        } else {
+            in_space = false;
+            h = h.rotate_left(13) ^ (b as u64);
+            h = h.wrapping_mul(0xff51afd7ed558ccd);
+        }
+    }
+    h ^ (h >> 33)
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
 pub fn open_cache(path_str: &str) -> i32 {
     let mut guard = match CACHE.lock() {
         Ok(g) => g,
@@ -88,17 +125,18 @@ pub fn open_cache(path_str: &str) -> i32 {
             let count = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]) as usize;
             if ver == VERSION && count <= MAX_ENTRIES {
                 for _ in 0..count {
-                    let mut fixed = [0u8; 22];
+                    let mut fixed = [0u8; 30];
                     if r.read_exact(&mut fixed).is_err() {
                         break;
                     }
                     let key = u64::from_le_bytes(fixed[0..8].try_into().unwrap());
-                    let eval_cp = i32::from_le_bytes(fixed[8..12].try_into().unwrap());
-                    let mate_in = i32::from_le_bytes(fixed[12..16].try_into().unwrap());
-                    let flags = fixed[16];
-                    let depth = fixed[17];
-                    let bm_len = u16::from_le_bytes([fixed[18], fixed[19]]) as usize;
-                    let pv_len = u16::from_le_bytes([fixed[20], fixed[21]]) as usize;
+                    let key2 = u64::from_le_bytes(fixed[8..16].try_into().unwrap());
+                    let eval_cp = i32::from_le_bytes(fixed[16..20].try_into().unwrap());
+                    let mate_in = i32::from_le_bytes(fixed[20..24].try_into().unwrap());
+                    let flags = fixed[24];
+                    let depth = fixed[25];
+                    let bm_len = u16::from_le_bytes([fixed[26], fixed[27]]) as usize;
+                    let pv_len = u16::from_le_bytes([fixed[28], fixed[29]]) as usize;
                     if bm_len > 32 || pv_len > 512 {
                         break;
                     }
@@ -111,6 +149,7 @@ pub fn open_cache(path_str: &str) -> i32 {
                     inner.entries.insert(
                         key,
                         CachedEval {
+                            key2,
                             eval_cp,
                             has_eval: (flags & 1) != 0,
                             mate_in,
@@ -130,11 +169,16 @@ pub fn open_cache(path_str: &str) -> i32 {
 
 pub fn get_cached(fen: &str) -> Option<String> {
     let key = fen4_hash(fen);
+    let key2 = fen4_hash_secondary(fen);
     let mut guard = CACHE.lock().ok()?;
     let inner = guard.get_or_insert_with(CacheInner::new);
     inner.clock += 1;
     let stamp = inner.clock;
     if let Some(entry) = inner.entries.get_mut(&key) {
+        if entry.key2 != key2 {
+            inner.misses += 1;
+            return None;
+        }
         entry.stamp = stamp;
         let cloned = entry.clone();
         inner.hits += 1;
@@ -172,13 +216,14 @@ pub fn put_cached(
     depth: u8,
 ) -> i32 {
     let key = fen4_hash(fen);
+    let key2 = fen4_hash_secondary(fen);
     let mut guard = match CACHE.lock() {
         Ok(g) => g,
         Err(_) => return -1,
     };
     let inner = guard.get_or_insert_with(CacheInner::new);
     if let Some(existing) = inner.entries.get(&key) {
-        if existing.depth > depth {
+        if existing.key2 == key2 && existing.depth > depth {
             return 0;
         }
     }
@@ -199,13 +244,14 @@ pub fn put_cached(
     inner.entries.insert(
         key,
         CachedEval {
+            key2,
             eval_cp,
             has_eval,
             mate_in,
             has_mate,
             depth,
-            best_move: best_move.chars().take(16).collect(),
-            pv: pv.chars().take(256).collect(),
+            best_move: truncate_utf8_bytes(best_move, 32),
+            pv: truncate_utf8_bytes(pv, 512),
             stamp,
         },
     );
@@ -249,14 +295,15 @@ pub fn flush_cache() -> i32 {
         let bm = v.best_move.as_bytes();
         let pv = v.pv.as_bytes();
         let flags: u8 = (if v.has_eval { 1 } else { 0 }) | (if v.has_mate { 2 } else { 0 });
-        let mut fixed = [0u8; 22];
+        let mut fixed = [0u8; 30];
         fixed[0..8].copy_from_slice(&k.to_le_bytes());
-        fixed[8..12].copy_from_slice(&v.eval_cp.to_le_bytes());
-        fixed[12..16].copy_from_slice(&v.mate_in.to_le_bytes());
-        fixed[16] = flags;
-        fixed[17] = v.depth;
-        fixed[18..20].copy_from_slice(&(bm.len() as u16).to_le_bytes());
-        fixed[20..22].copy_from_slice(&(pv.len() as u16).to_le_bytes());
+        fixed[8..16].copy_from_slice(&v.key2.to_le_bytes());
+        fixed[16..20].copy_from_slice(&v.eval_cp.to_le_bytes());
+        fixed[20..24].copy_from_slice(&v.mate_in.to_le_bytes());
+        fixed[24] = flags;
+        fixed[25] = v.depth;
+        fixed[26..28].copy_from_slice(&(bm.len() as u16).to_le_bytes());
+        fixed[28..30].copy_from_slice(&(pv.len() as u16).to_le_bytes());
         if w.write_all(&fixed).is_err() || w.write_all(bm).is_err() || w.write_all(pv).is_err() {
             return -4;
         }
@@ -264,10 +311,22 @@ pub fn flush_cache() -> i32 {
     if w.flush().is_err() {
         return -5;
     }
-    drop(w);
+    if let Ok(inner_file) = w.into_inner() {
+        let _ = inner_file.sync_all();
+    }
     if fs::rename(&tmp, &path).is_err() {
-        let _ = fs::copy(&tmp, &path);
-        let _ = fs::remove_file(&tmp);
+        let bak = path.with_extension("bak");
+        let _ = fs::remove_file(&bak);
+        let _ = fs::rename(&path, &bak);
+        if fs::rename(&tmp, &path).is_err() {
+            if fs::copy(&tmp, &path).is_err() {
+                let _ = fs::rename(&bak, &path);
+                let _ = fs::remove_file(&tmp);
+                return -6;
+            }
+            let _ = fs::remove_file(&tmp);
+        }
+        let _ = fs::remove_file(&bak);
     }
     inner.dirty = false;
     count as i32

@@ -27,9 +27,15 @@ class LivePreviewFrame extends ConsumerStatefulWidget {
 
   final Widget child;
 
+  static const bool _forcePreview = bool.fromEnvironment(
+    'LIVE_PREVIEW',
+    defaultValue: false,
+  );
+
   static bool get isActive {
     if (isFlutterTestEnv) return false;
-    return kIsWeb || isDesktopPlatform;
+    if (_forcePreview) return true;
+    return kDebugMode && isDesktopPlatform;
   }
 
   @override

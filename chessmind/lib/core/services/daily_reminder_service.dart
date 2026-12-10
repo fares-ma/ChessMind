@@ -122,8 +122,16 @@ class DailyReminderService {
       });
     } catch (_) {}
   }
+
+  void dispose() {
+    if (!_routeController.isClosed) {
+      _routeController.close();
+    }
+  }
 }
 
-final dailyReminderServiceProvider = Provider<DailyReminderService>(
-  (ref) => DailyReminderService(),
-);
+final dailyReminderServiceProvider = Provider<DailyReminderService>((ref) {
+  final service = DailyReminderService();
+  ref.onDispose(service.dispose);
+  return service;
+});

@@ -25,8 +25,10 @@ class VoiceCoachService {
   final MethodChannel _channel;
   Timer? _autoDoneTimer;
   VoidCallback? _activeOnFinished;
+  int _speakToken = 0;
 
-  void _completeActive() {
+  void _completeActive([int? expectedToken]) {
+    if (expectedToken != null && expectedToken != _speakToken) return;
     _autoDoneTimer?.cancel();
     _autoDoneTimer = null;
     final cb = _activeOnFinished;
@@ -42,7 +44,9 @@ class VoiceCoachService {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
+    final token = ++_speakToken;
     await ChessSoundService.stopAllVoiceClips();
+    if (token != _speakToken) return false;
     _autoDoneTimer?.cancel();
     _activeOnFinished = onFinished;
 
@@ -52,13 +56,13 @@ class VoiceCoachService {
         trimmed,
         isArabic: isArabic,
         rate: rate,
-        onFinished: _completeActive,
+        onFinished: () => _completeActive(token),
       );
     } else {
       try {
         final result = await _channel.invokeMethod<bool>('speak', <String, Object>{
           'text': trimmed,
-          'lang': isArabic ? 'ar-EG' : 'en-US',
+          'lang': isArabic ? 'ar-SA' : 'en-US',
           'rate': rate.clamp(0.25, 2.0),
         });
         ok = result ?? false;
@@ -69,12 +73,17 @@ class VoiceCoachService {
       }
     }
 
+    if (token != _speakToken) return false;
+
     if (ok && onFinished != null) {
       // Safety net in case platform TTS fails to emit onFinished.
       final estMs = ((trimmed.length / 12.0) * 1000 / rate.clamp(0.5, 2.0))
           .round()
           .clamp(1800, 22000);
-      _autoDoneTimer = Timer(Duration(milliseconds: estMs), _completeActive);
+      _autoDoneTimer = Timer(
+        Duration(milliseconds: estMs),
+        () => _completeActive(token),
+      );
     } else if (!ok) {
       _activeOnFinished = null;
     }
@@ -82,6 +91,7 @@ class VoiceCoachService {
   }
 
   Future<void> stop() async {
+    _speakToken++;
     _autoDoneTimer?.cancel();
     _autoDoneTimer = null;
     _activeOnFinished = null;

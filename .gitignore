@@ -4,6 +4,7 @@
 
 # Local-only reference & internal session ops notes (never publish)
 reference/
+ChessMind-Mac-iOS-Transfer/
 HANDOFF.md
 e2e_tests/artifacts/
 e2e_tests/config/e2e.live.json

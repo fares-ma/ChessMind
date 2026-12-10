@@ -181,6 +181,7 @@ class PlayState {
     this.resignedSide,
     this.timeoutWinner,
     this.isDrawAgreed = false,
+    this.ruleDrawReason,
     this.gameSaved = false,
     this.gameId = '',
     this.coachFeedback,
@@ -206,6 +207,7 @@ class PlayState {
   final Side? resignedSide;
   final Side? timeoutWinner;
   final bool isDrawAgreed;
+  final String? ruleDrawReason; // 'threefold' | 'fiftyMove'
   final bool gameSaved;
   final String gameId;
   final LiveCoachFeedback? coachFeedback;
@@ -232,15 +234,16 @@ class PlayState {
       position.isGameOver ||
       resignedSide != null ||
       timeoutWinner != null ||
-      isDrawAgreed;
+      isDrawAgreed ||
+      ruleDrawReason != null;
 
   String pgnString() {
     final result = _pgnResult();
     final buf = StringBuffer();
     buf.writeln('[Event "ChessMind Game"]');
     buf.writeln('[Site "ChessMind App"]');
-    buf.writeln('[White "${isLocalTwoPlayer || playerSide == Side.white ? "Player" : botLevel.nameEn}"]');
-    buf.writeln('[Black "${isLocalTwoPlayer || playerSide == Side.black ? "Player" : botLevel.nameEn}"]');
+    buf.writeln('[White "${isLocalTwoPlayer || playerSide == Side.white ? "You" : botLevel.nameEn}"]');
+    buf.writeln('[Black "${isLocalTwoPlayer || playerSide == Side.black ? "You" : botLevel.nameEn}"]');
     if (isChess960) {
       buf.writeln('[Variant "Chess960"]');
       buf.writeln('[SetUp "1"]');
@@ -259,7 +262,7 @@ class PlayState {
   }
 
   String _pgnResult() {
-    if (isDrawAgreed) {
+    if (isDrawAgreed || ruleDrawReason != null) {
       return '1/2-1/2';
     }
     if (resignedSide != null) {
@@ -300,6 +303,8 @@ class PlayState {
     Side? timeoutWinner,
     bool clearTimeout = false,
     bool? isDrawAgreed,
+    String? ruleDrawReason,
+    bool clearRuleDraw = false,
     bool? gameSaved,
     String? gameId,
     LiveCoachFeedback? coachFeedback,
@@ -325,6 +330,8 @@ class PlayState {
     resignedSide: clearResigned ? null : (resignedSide ?? this.resignedSide),
     timeoutWinner: clearTimeout ? null : (timeoutWinner ?? this.timeoutWinner),
     isDrawAgreed: isDrawAgreed ?? this.isDrawAgreed,
+    ruleDrawReason:
+        clearRuleDraw ? null : (ruleDrawReason ?? this.ruleDrawReason),
     gameSaved: gameSaved ?? this.gameSaved,
     gameId: gameId ?? this.gameId,
     coachFeedback: clearCoach ? null : (coachFeedback ?? this.coachFeedback),
@@ -333,7 +340,12 @@ class PlayState {
 
 class PlayController extends Notifier<PlayState> {
   Timer? _clockTimer;
+  final Stopwatch _turnStopwatch = Stopwatch();
+  final List<({int whiteMs, int blackMs})> _clockSnapshots = [];
+  int _lastTurnElapsedMs = 0;
   int _sessionToken = 0;
+  bool _disposed = false;
+  Move? _queuedPremove;
 
   /// Picks the bot whose Elo rating is closest to [playerElo].
   static BotLevel closestBotForElo(int playerElo) {
@@ -351,8 +363,13 @@ class PlayController extends Notifier<PlayState> {
 
   @override
   PlayState build() {
+    _disposed = false;
+    _clockSnapshots.clear();
     ref.onDispose(() {
+      _disposed = true;
+      _sessionToken++;
       _clockTimer?.cancel();
+      _turnStopwatch.stop();
     });
     final stats = ref.read(userStatsProvider);
     return _createFreshState(
@@ -408,7 +425,13 @@ class PlayController extends Notifier<PlayState> {
     int? chess960Position,
   }) {
     _sessionToken++;
+    _queuedPremove = null;
+    _clockSnapshots.clear();
     _clockTimer?.cancel();
+    _turnStopwatch
+      ..reset()
+      ..stop();
+    _lastTurnElapsedMs = 0;
     final chosenSide = randomSide
         ? (math.Random().nextBool() ? Side.white : Side.black)
         : (playerSide ?? state.playerSide);
@@ -457,21 +480,42 @@ class PlayController extends Notifier<PlayState> {
   void _startClockIfNeeded() {
     _clockTimer?.cancel();
     if (state.timeControl == TimeControlOption.unlimited || state.isGameOver) {
+      _turnStopwatch.stop();
       return;
     }
-    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) => _tickClock());
+    _turnStopwatch
+      ..reset()
+      ..start();
+    _lastTurnElapsedMs = 0;
+    _clockTimer =
+        Timer.periodic(const Duration(milliseconds: 250), (_) => _tickClock());
   }
 
   void _tickClock() {
-    if (state.isGameOver || state.history.isEmpty) return;
+    if (state.isGameOver || state.history.isEmpty) {
+      _turnStopwatch
+        ..reset()
+        ..stop();
+      _lastTurnElapsedMs = 0;
+      return;
+    }
+    if (!_turnStopwatch.isRunning) {
+      _turnStopwatch.start();
+    }
+    final nowElapsed = _turnStopwatch.elapsedMilliseconds;
+    final deltaMs = nowElapsed - _lastTurnElapsedMs;
+    if (deltaMs <= 0) return;
+    _lastTurnElapsedMs = nowElapsed;
+
     final clock = ref.read(playClockProvider);
     if (state.position.turn == Side.white) {
-      final next = (clock.whiteRemainingMs - 1000).clamp(0, 86400000);
+      final prev = clock.whiteRemainingMs;
+      final next = (prev - deltaMs).clamp(0, 86400000);
       ref.read(playClockProvider.notifier).setTimes(
             whiteMs: next,
             blackMs: clock.blackRemainingMs,
           );
-      if (next == 15000) {
+      if (prev > 15000 && next <= 15000) {
         final settings = ref.read(settingsProvider);
         final sound = ref.read(soundServiceProvider);
         sound.play(
@@ -489,16 +533,18 @@ class PlayController extends Notifier<PlayState> {
       }
       if (next == 0) {
         _clockTimer?.cancel();
+        _turnStopwatch.stop();
         state = state.copyWith(whiteRemainingMs: 0, timeoutWinner: Side.black);
         _onGameCompleted();
       }
     } else {
-      final next = (clock.blackRemainingMs - 1000).clamp(0, 86400000);
+      final prev = clock.blackRemainingMs;
+      final next = (prev - deltaMs).clamp(0, 86400000);
       ref.read(playClockProvider.notifier).setTimes(
             whiteMs: clock.whiteRemainingMs,
             blackMs: next,
           );
-      if (next == 15000) {
+      if (prev > 15000 && next <= 15000) {
         final settings = ref.read(settingsProvider);
         final sound = ref.read(soundServiceProvider);
         sound.play(
@@ -516,10 +562,19 @@ class PlayController extends Notifier<PlayState> {
       }
       if (next == 0) {
         _clockTimer?.cancel();
+        _turnStopwatch.stop();
         state = state.copyWith(blackRemainingMs: 0, timeoutWinner: Side.white);
         _onGameCompleted();
       }
     }
+  }
+
+  void setPremove(Move? move) {
+    if (state.isGameOver || state.isLocalTwoPlayer) {
+      _queuedPremove = null;
+      return;
+    }
+    _queuedPremove = move;
   }
 
   void toggleShowWhyArrow() {
@@ -539,11 +594,13 @@ class PlayController extends Notifier<PlayState> {
     }
     if (!state.position.isLegal(move)) return;
 
+    final token = _sessionToken;
     final fenBefore = state.position.fen;
     final evalBefore = state.evaluation;
     final moverSide = state.position.turn;
 
     await _applyMove(move);
+    if (_disposed || token != _sessionToken) return;
 
     final playedRecord = state.history.isNotEmpty ? state.history.last : null;
     final runCoachAfter =
@@ -554,6 +611,7 @@ class PlayController extends Notifier<PlayState> {
         !state.isLocalTwoPlayer &&
         state.position.turn != state.playerSide) {
       await _requestEngineMove();
+      if (_disposed || token != _sessionToken) return;
     } else if (!state.isGameOver) {
       _refreshLiveEvaluation();
     }
@@ -572,6 +630,19 @@ class PlayController extends Notifier<PlayState> {
           evalBefore: evalBefore,
         ),
       );
+    }
+
+    // 3. Execute any queued premove once the opponent has replied cleanly.
+    final premove = _queuedPremove;
+    if (premove != null &&
+        !state.isGameOver &&
+        !state.isEngineThinking &&
+        !state.isLocalTwoPlayer &&
+        state.position.turn == state.playerSide) {
+      _queuedPremove = null;
+      if (state.position.isLegal(premove)) {
+        unawaited(onUserMove(premove));
+      }
     }
   }
 
@@ -642,9 +713,20 @@ class PlayController extends Notifier<PlayState> {
               : 'Move ($playedSan) dropped accuracy — tap "Show Why" to see the best reply.');
       final voiceClip = rust?.voiceClipKey ?? classification;
 
-      if (token != _sessionToken) return;
+      final isPromotion = ply >= 1 &&
+          ply <= state.history.length &&
+          state.history[ply - 1].move is NormalMove &&
+          (state.history[ply - 1].move as NormalMove).promotion != null;
+      final effectiveClip = isPromotion && voiceClip == 'good'
+          ? 'promotion'
+          : voiceClip;
+
+      final posBefore = Chess.fromSetup(Setup.parseFen(fenBefore));
+
+      if (token != _sessionToken || state.history.length > ply + 1) return;
+      final shouldUpdateEval = state.history.length == ply;
       state = state.copyWith(
-        evaluation: after,
+        evaluation: shouldUpdateEval ? after : state.evaluation,
         coachFeedback: LiveCoachFeedback(
           ply: ply,
           playedSan: playedSan,
@@ -654,17 +736,17 @@ class PlayController extends Notifier<PlayState> {
           messageEn: msgEn,
           voiceClip: voiceClip,
           centipawnLoss: cpLoss,
-          bestMoveUci: before.bestMoveUci != playedUci ? before.bestMoveUci : null,
+          bestMoveUci: !isSameMove(
+                posBefore,
+                before.bestMoveUci,
+                playedUci,
+                isChess960: state.isChess960,
+              )
+              ? before.bestMoveUci
+              : null,
           showWhyArrow: classification == 'blunder' || classification == 'mistake',
         ),
       );
-
-      final isPromotion = state.history.isNotEmpty &&
-          state.history.last.move is NormalMove &&
-          (state.history.last.move as NormalMove).promotion != null;
-      final effectiveClip = isPromotion && voiceClip == 'good'
-          ? 'promotion'
-          : voiceClip;
 
       // Play crisp human-like neural Voice Coach clip for move events & tactics
       final settings = ref.read(settingsProvider);
@@ -686,23 +768,35 @@ class PlayController extends Notifier<PlayState> {
     final normalized = move is NormalMove
         ? prevPos.normalizeMove(move)
         : move;
-    final isCapture =
-        normalized is NormalMove && prevPos.board.pieceAt(normalized.to) != null;
     final isCastle = normalized is NormalMove &&
         prevPos.board.roleAt(normalized.from) == Role.king &&
         ((normalized.from.file.value - normalized.to.file.value).abs() > 1 ||
             (prevPos.board.pieceAt(normalized.to)?.role == Role.rook &&
                 prevPos.board.pieceAt(normalized.to)?.color == prevPos.turn));
+    final isEnPassant = !isCastle &&
+        normalized is NormalMove &&
+        prevPos.board.roleAt(normalized.from) == Role.pawn &&
+        normalized.from.file != normalized.to.file &&
+        prevPos.board.pieceAt(normalized.to) == null;
+    final isCapture = isEnPassant ||
+        (!isCastle &&
+            normalized is NormalMove &&
+            prevPos.board.pieceAt(normalized.to) != null);
 
     final (nextPos, san) = prevPos.makeSan(normalized);
+
+    _turnStopwatch
+      ..reset()
+      ..start();
+    _lastTurnElapsedMs = 0;
 
     // Apply time increment to the side that just moved.
     final clock = ref.read(playClockProvider);
     var wMs = clock.isUnlimited ? state.whiteRemainingMs : clock.whiteRemainingMs;
     var bMs = clock.isUnlimited ? state.blackRemainingMs : clock.blackRemainingMs;
+    _clockSnapshots.add((whiteMs: wMs, blackMs: bMs));
     final incMs = state.timeControl.incrementSeconds * 1000;
-    if (state.timeControl != TimeControlOption.unlimited &&
-        state.history.isNotEmpty) {
+    if (state.timeControl != TimeControlOption.unlimited && incMs > 0) {
       if (prevPos.turn == Side.white) {
         wMs += incMs;
       } else {
@@ -720,6 +814,7 @@ class PlayController extends Notifier<PlayState> {
     );
 
     final nextHistory = [...state.history, record];
+    final ruleDraw = _detectRuleDraw(nextPos, nextHistory);
     state = state.copyWith(
       position: nextPos,
       history: nextHistory,
@@ -727,26 +822,57 @@ class PlayController extends Notifier<PlayState> {
       displayedValidMoves: makeLegalMoves(nextPos),
       whiteRemainingMs: wMs,
       blackRemainingMs: bMs,
+      ruleDrawReason: ruleDraw,
+      clearRuleDraw: ruleDraw == null,
       clearHint: true,
     );
 
-    _playSoundForMove(nextPos: nextPos, isCapture: isCapture, isCastle: isCastle);
+    _playSoundForMove(
+      nextPos: nextPos,
+      isCapture: isCapture,
+      isCastle: isCastle,
+      isRuleDraw: ruleDraw != null,
+    );
 
-    if (nextPos.isGameOver) {
+    if (nextPos.isGameOver || ruleDraw != null) {
       _clockTimer?.cancel();
+      _turnStopwatch.stop();
       _onGameCompleted();
     }
+  }
+
+  static String _repetitionKey(String fen) {
+    final parts = fen.trim().split(RegExp(r'\s+'));
+    if (parts.length >= 4) {
+      return '${parts[0]} ${parts[1]} ${parts[2]} ${parts[3]}';
+    }
+    return fen.trim();
+  }
+
+  String? _detectRuleDraw(Position nextPos, List<PlayedMoveRecord> nextHistory) {
+    if (nextPos.isGameOver) return null;
+    if (nextPos.halfmoves >= 100) return 'fiftyMove';
+    final currentKey = _repetitionKey(nextPos.fen);
+    var count = _repetitionKey(state.initialFen) == currentKey ? 1 : 0;
+    for (final rec in nextHistory) {
+      if (_repetitionKey(rec.fenAfter) == currentKey) {
+        count++;
+        if (count >= 3) return 'threefold';
+      }
+    }
+    return null;
   }
 
   void _playSoundForMove({
     required Position nextPos,
     required bool isCapture,
     required bool isCastle,
+    bool isRuleDraw = false,
   }) {
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
-    if (nextPos.isGameOver) {
-      final winner = nextPos.outcome?.winner;
+    if (nextPos.isGameOver || isRuleDraw) {
+      final winner = isRuleDraw ? null : nextPos.outcome?.winner;
       final endSound = winner == null
           ? ChessSoundType.gameDraw
           : (state.isLocalTwoPlayer || winner == state.playerSide
@@ -1010,7 +1136,10 @@ class PlayController extends Notifier<PlayState> {
         moveTimeMs: 450,
         isChess960: state.isChess960,
       );
-      if (token == _sessionToken && eval.bestMoveUci != null) {
+      if (!_disposed &&
+          token == _sessionToken &&
+          state.displayedPosition.fen == fen &&
+          eval.bestMoveUci != null) {
         final m = Move.parse(eval.bestMoveUci!);
         if (m != null) {
           state = state.copyWith(hintMove: m, evaluation: eval);
@@ -1022,6 +1151,7 @@ class PlayController extends Notifier<PlayState> {
   void undoMove() {
     if (state.history.isEmpty || state.isEngineThinking) return;
     _sessionToken++;
+    _queuedPremove = null;
     var popCount = 1;
     if (!state.isLocalTwoPlayer &&
         state.history.length >= 2 &&
@@ -1037,6 +1167,19 @@ class PlayController extends Notifier<PlayState> {
       0,
       math.max(0, state.history.length - popCount),
     );
+    var restoreW = state.whiteRemainingMs;
+    var restoreB = state.blackRemainingMs;
+    for (var i = 0; i < popCount && _clockSnapshots.isNotEmpty; i++) {
+      final snap = _clockSnapshots.removeLast();
+      restoreW = snap.whiteMs;
+      restoreB = snap.blackMs;
+    }
+    if (state.timeControl != TimeControlOption.unlimited) {
+      ref.read(playClockProvider.notifier).setTimes(
+            whiteMs: restoreW,
+            blackMs: restoreB,
+          );
+    }
     final newPos = remaining.isEmpty
         ? state._startPosition
         : Chess.fromSetup(Setup.parseFen(remaining.last.fenAfter));
@@ -1046,7 +1189,13 @@ class PlayController extends Notifier<PlayState> {
       history: remaining,
       viewPly: remaining.length,
       displayedValidMoves: makeLegalMoves(newPos),
+      whiteRemainingMs: restoreW,
+      blackRemainingMs: restoreB,
+      isDrawAgreed: false,
+      gameSaved: false,
       clearHint: true,
+      clearCoach: true,
+      clearRuleDraw: true,
       clearResigned: true,
       clearTimeout: true,
     );
@@ -1089,7 +1238,13 @@ class PlayController extends Notifier<PlayState> {
     if (!agreed) return false;
 
     _sessionToken++;
+    _queuedPremove = null;
+    _clockSnapshots.clear();
     _clockTimer?.cancel();
+    _turnStopwatch
+      ..reset()
+      ..stop();
+    _lastTurnElapsedMs = 0;
     state = state.copyWith(isDrawAgreed: true, isEngineThinking: false);
     final settings = ref.read(settingsProvider);
     ref.read(soundServiceProvider).play(
@@ -1120,7 +1275,11 @@ class PlayController extends Notifier<PlayState> {
 
   void resign() {
     if (state.isGameOver) return;
+    _sessionToken++;
+    _queuedPremove = null;
+    _clockSnapshots.clear();
     _clockTimer?.cancel();
+    _turnStopwatch.stop();
     final loser = state.isLocalTwoPlayer ? state.position.turn : state.playerSide;
     state = state.copyWith(resignedSide: loser, isEngineThinking: false);
     final settings = ref.read(settingsProvider);

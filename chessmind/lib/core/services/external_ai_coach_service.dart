@@ -66,7 +66,7 @@ enum ExternalAiProvider {
       case ExternalAiProvider.openai:
         return 'gpt-4o-mini';
       case ExternalAiProvider.claude:
-        return 'claude-3-5-haiku-latest';
+        return 'claude-haiku-4-5';
       case ExternalAiProvider.customOpenAiCompatible:
         return 'llama-3.3-70b-versatile';
     }
@@ -181,12 +181,20 @@ class ExternalAiCoachService {
         case ExternalAiProvider.customOpenAiCompatible:
           final ep = (customEndpoint ?? '').trim();
           final uri = Uri.tryParse(ep);
-          if (uri == null || !uri.hasScheme) {
+          final isLocalHttp = uri != null &&
+              uri.scheme == 'http' &&
+              (uri.host == 'localhost' ||
+                  uri.host == '127.0.0.1' ||
+                  uri.host == '::1');
+          final isValidEndpoint = uri != null &&
+              uri.host.isNotEmpty &&
+              (uri.scheme == 'https' || isLocalHttp);
+          if (!isValidEndpoint) {
             return ExternalAiReply(
               success: false,
               text: '',
               errorMessage: context.isArabic
-                  ? 'يرجى إدخال رابط Endpoint صالح (https://...).'
+                  ? 'يرجى إدخال رابط Endpoint صالح يبدأ بـ https://.'
                   : 'Please enter a valid HTTPS endpoint URL.',
             );
           }
@@ -230,7 +238,7 @@ class ExternalAiCoachService {
     bool isArabic,
   ) async {
     final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/${Uri.encodeComponent(model)}:generateContent?key=${Uri.encodeQueryComponent(apiKey)}',
+      'https://generativelanguage.googleapis.com/v1beta/models/${Uri.encodeComponent(model)}:generateContent',
     );
     final payload = {
       'systemInstruction': {
@@ -246,9 +254,13 @@ class ExternalAiCoachService {
           ],
         },
       ],
-      'generationConfig': {'temperature': 0.35, 'maxOutputTokens': 450},
+      'generationConfig': {
+        'temperature': 0.35,
+        'maxOutputTokens': 900,
+        'thinkingConfig': {'thinkingBudget': 0},
+      },
     };
-    final res = await _postJson(uri, payload, const {});
+    final res = await _postJson(uri, payload, {'x-goog-api-key': apiKey});
     if (res.status < 200 || res.status >= 300) {
       return ExternalAiReply(
         success: false,

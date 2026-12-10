@@ -24,7 +24,11 @@ def _probe_edition_file(
     size_mb = f"{size_bytes / (1024 * 1024):.1f}" if has_file and size_bytes > 0 else ""
     filename = str(raw.get("filename") or default_filename).strip() or default_filename
     abi = str(raw.get("abi") or default_abi).strip() or default_abi
-    download_path = str(raw.get("download_path") or default_download_path).strip() or default_download_path
+    raw_dl = str(raw.get("download_path") or default_download_path).strip()
+    if (raw_dl.startswith("/") and not raw_dl.startswith("//")) or raw_dl.startswith("https://"):
+        download_path = raw_dl
+    else:
+        download_path = default_download_path
     summary_ar = str(raw.get("summary_ar") or default_summary_ar).strip() or default_summary_ar
     summary_en = str(raw.get("summary_en") or default_summary_en).strip() or default_summary_en
     return {
@@ -52,13 +56,18 @@ def load_release_metadata(
         "version_code": 17,
         "updated_at": "",
         "filename": "ChessMind-v8.9-Full-arm64.apk",
-        "notes_ar": "نسخة ChessMind v8.9 الكاملة: باقة صوتية مصرية وأمريكية موسّعة (120 مقطعاً أوفلاين)، لوبي متصلين الآن، الأصدقاء والأندية ولوحة المتصدرين، شطرنج فيشر العشوائي (Chess960)، وثيم/لوجو أزرق كامل.",
-        "notes_en": "ChessMind v8.9: Expanded Egyptian Arabic & US English offline voice pack (120 clips), live Who's Online lobby, Friends/Clubs/Leaderboards, Chess960, and full Blue theme & app icon.",
+        "notes_ar": "نسخة ChessMind v8.9 الكاملة: باقة صوتية عربية فصحى مشكّلة وإنجليزية أمريكية (120 مقطعاً أوفلاين)، لوبي متصلين الآن، الأصدقاء والأندية ولوحة المتصدرين، شطرنج فيشر العشوائي (Chess960)، وثيم/لوجو أزرق كامل.",
+        "notes_en": "ChessMind v8.9: Expanded Studio Arabic (MSA) & US English offline voice pack (120 clips), live Who's Online lobby, Friends/Clubs/Leaderboards, Chess960, and full Blue theme & app icon.",
     }
     raw_editions: dict[str, Any] = {}
-    if os.path.isfile(meta_path):
+    resolved_meta_path = meta_path
+    if not os.path.isfile(resolved_meta_path):
+        bundled_meta = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "release_meta.json"))
+        if os.path.isfile(bundled_meta):
+            resolved_meta_path = bundled_meta
+    if os.path.isfile(resolved_meta_path):
         try:
-            with open(meta_path, "r", encoding="utf-8") as fh:
+            with open(resolved_meta_path, "r", encoding="utf-8") as fh:
                 raw = json.load(fh)
             if isinstance(raw, dict):
                 for key in ("version", "updated_at", "filename", "notes_ar", "notes_en"):
@@ -147,6 +156,7 @@ def render_landing_html(
         else "Download Lite Edition (Low-RAM)"
     )
     dl_href = "/download/chessmind-latest.apk" if has_apk else "#download"
+    dl_btn_style = "" if has_apk else ' style="opacity:0.65;" aria-disabled="true"'
 
     knight_svg = (
         '<svg width="22" height="22" viewBox="0 0 256 256" fill="none" aria-hidden="true">'
@@ -189,7 +199,7 @@ def render_landing_html(
 <meta name="author" content="Fares Mohamed — فارس محمد" />
 <meta name="description" content="ChessMind — تطبيق تدريب الشطرنج الهادئ للهاتف والتابلت. معايرة ومزامنة تلقائية مع Chess.com وLichess، سلم تفاعلي من 14 مرحلة، ومحرك Stockfish NNUE + Rust يعمل أوفلاين بالكامل. تصميم وتطوير م. فارس محمد." />
 <meta property="og:title" content="ChessMind — عقل الشطرنج | م. فارس محمد" />
-<meta property="og:description" content="تدرّب من مستواك الحقيقي، لا من الصفر. 162 درساً تفاعلياً، 181,309 لغزاً أوفلاين، 983,404 وضعية افتتاح، ومحرك Stockfish 19 Full Big NNUE." />
+<meta property="og:description" content="تدرّب من مستواك الحقيقي، لا من الصفر. 162 درساً تفاعلياً، {puzzles_fmt} لغزاً أوفلاين، {openings_fmt} وضعية افتتاح، ومحرك Stockfish 19 Full Big NNUE." />
 <meta property="og:image" content="https://chess.digitbox.tech/static/hero_chess.jpg" />
 <meta property="og:type" content="website" />
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='60' fill='%23121418'/%3E%3Cpath d='M113,34L99.5,52L103,71L113,62.5ZM143,34L156.5,52L153,71L143,62.5ZM98,84L116,102L121.5,148L115,148L115,141L98,110ZM158,84L140,102L134.5,148L141,148L141,141L158,110ZM115,155L141,155L136,166.5L120,166.5ZM103.5,129L85,179L100,194L84,206.5L84,211L172,211L172,206.5L156,194L171,179L152.5,129L146.5,141L146.5,159L133.5,172L131.5,198L124.5,198L122.5,172L109.5,159L109.5,141Z' fill='%23F5F6F8'/%3E%3Cpath d='M128,29Q129.5,74.5 146.5,78Q129.5,81.5 128,127Q126.5,81.5 109.5,78Q126.5,74.5 128,29Z' fill='%23E0A614'/%3E%3Cpath d='M82,217.5L174,217.5L178,226.5L78,226.5Z' fill='%23E0A614'/%3E%3C/svg%3E" />
@@ -758,12 +768,12 @@ def render_landing_html(
             <span class="en">Your connected auto-coach, calibrated to your true level.</span>
           </h1>
           <p class="hero-lead">
-            <span class="ar">اربط حسابك على Chess.com أو Lichess أو خُض اختبار المستوى والأسلوب: يقرأ التطبيق تقييمك وآخر 50 مباراة تلقائياً، يحدّد مزاياك وعيوبك، ويبني لك سلسلة تدريب يومية متكاملة مع محرك Stockfish 19 Full NNUE و983,404 وضعية افتتاح فريدة ({openings_fmt} سجلاً) و{puzzles_fmt} لغزاً — كل ذلك 100% أوفلاين وبلا سيرفر.</span>
-            <span class="en">Link Chess.com/Lichess or take the 10-step level &amp; style test: ChessMind reads your last 50 games, diagnoses your strengths and weaknesses, and builds an automated 4-step daily plan backed 100% offline by Stockfish 19 Full NNUE, 983,404 unique opening positions ({openings_fmt} records), and {puzzles_fmt} puzzles.</span>
+            <span class="ar">اربط حسابك على Chess.com أو Lichess أو خُض اختبار المستوى والأسلوب (8 مواقف شاملة): يقرأ التطبيق تقييمك وآخر 50 مباراة تلقائياً، يحدّد مزاياك وعيوبك، ويبني لك سلسلة تدريب يومية متكاملة مع محرك Stockfish 19 Full NNUE و{openings_fmt} وضعية افتتاح و{puzzles_fmt} لغزاً — كل ذلك يعمل أوفلاين بالكامل.</span>
+            <span class="en">Link Chess.com/Lichess or take the 8-position level &amp; style diagnostic test: ChessMind reads your last 50 games, diagnoses your strengths and weaknesses, and builds an automated 4-step daily plan backed 100% offline by Stockfish 19 Full NNUE, {openings_fmt} opening positions, and {puzzles_fmt} puzzles.</span>
           </p>
 
           <div class="cta-group">
-            <a class="btn-download" href="{dl_href}">
+            <a class="btn-download" href="{dl_href}"{dl_btn_style}>
               {dl_icon_svg}
               <span class="ar">{dl_label_ar}</span>
               <span class="en">{dl_label_en}</span>
@@ -907,7 +917,7 @@ def render_landing_html(
             <span class="en">Version <strong>v{version}</strong>{(' · ' + updated_at) if updated_at else ''}: {notes_en}</span>
           </p>
           <div class="cta-group">
-            <a class="btn-download" href="{dl_href}">
+            <a class="btn-download" href="{dl_href}"{dl_btn_style}>
               {dl_icon_svg}
               <span class="ar">{dl_label_ar}</span>
               <span class="en">{dl_label_en}</span>

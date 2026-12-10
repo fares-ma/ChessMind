@@ -1,10 +1,12 @@
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/binary_opening_book.dart';
 import '../../data/opening_stats_loader.dart';
 import '../../data/openings_data.dart';
+import '../account/guided_coach_plan.dart';
 import 'openings_controller.dart';
 
 /// 4-state Lotus confidence classification for opening repertoire drills:
@@ -345,6 +347,244 @@ class DynamicOpeningCourseGenerator {
     }
     return move.uci;
   }
+
+  /// Builds a personal opening repertoire directly from the user's own
+  /// recent [SavedGame]s (up to [maxGames]), tracking 4–10 ply branches,
+  /// win/draw/loss rates, and extending shorter lines via [BinaryOpeningBook].
+  static Future<List<OpeningLine>> buildFromUserGames({
+    required List<SavedGame> games,
+    required Set<String> playerHandles,
+    Side? filterSide,
+    int maxGames = 40,
+    int minPly = 4,
+    int maxPly = 10,
+    int maxLines = 12,
+    OpeningBookLookup? lookup,
+    OpeningStatsDatabase? fallbackDb,
+  }) async {
+    if (games.isEmpty) return const [];
+
+    final effectiveFallback = fallbackDb ?? OpeningStatsDatabase.starterFallback;
+    Future<OpeningPositionStats?> resolvePosition(
+      String fen,
+      List<String> prefixUci,
+    ) async {
+      if (lookup != null) return lookup(fen, prefixUci);
+      final hit = await BinaryOpeningBook.instance.lookupByFen(
+        fen,
+        positionKey: prefixUci.join(' '),
+      );
+      if (hit != null && hit.moves.isNotEmpty) return hit;
+      return effectiveFallback.statsForPrefix(prefixUci);
+    }
+
+    final sorted = [...games];
+    sorted.sort((a, b) => b.playedAtIso.compareTo(a.playedAtIso));
+    final recent = sorted.take(maxGames.clamp(1, 100));
+
+    final clusters = <String, _PersonalBranchCluster>{};
+    for (final game in recent) {
+      if (game.pgn.trim().isEmpty) continue;
+      final isWhite = matchesPlayerHandles(game.white, playerHandles);
+      final isBlack = matchesPlayerHandles(game.black, playerHandles);
+      Side? playerSide;
+      if (isWhite && !isBlack) {
+        playerSide = Side.white;
+      } else if (isBlack && !isWhite) {
+        playerSide = Side.black;
+      } else if (!isWhite &&
+          !isBlack &&
+          (game.mode == 'ai' || game.mode == 'local')) {
+        playerSide = Side.white;
+      }
+      if (playerSide == null) continue;
+      if (filterSide != null && playerSide != filterSide) continue;
+
+      final pgnGame = PgnGame.parsePgn(game.pgn);
+      final variant = (pgnGame.headers['Variant'] ?? '').toLowerCase();
+      if (variant.contains('960') ||
+          variant.contains('fischer') ||
+          (pgnGame.headers['FEN'] ?? '').trim().isNotEmpty) {
+        continue;
+      }
+
+      Position pos = Chess.initial;
+      final movesUci = <String>[];
+      final movesSan = <String>[];
+      for (final node in pgnGame.moves.mainline()) {
+        if (movesUci.length >= maxPly) break;
+        final parsed = pos.parseSan(node.san);
+        if (parsed == null || !pos.isLegal(parsed)) break;
+        final norm = parsed is NormalMove ? pos.normalizeMove(parsed) : parsed;
+        movesUci.add(_toStandardUci(pos, norm));
+        final (nextPos, cleanSan) = pos.makeSan(norm);
+        pos = nextPos;
+        movesSan.add(cleanSan);
+      }
+
+      if (movesUci.length < minPly) continue;
+
+      final branchLen = movesUci.length >= 6 ? 6 : movesUci.length;
+      final branchUci = movesUci.sublist(0, branchLen);
+      final branchSan = movesSan.sublist(0, branchLen);
+      final key = '${playerSide.name}|${branchUci.join(' ')}';
+
+      final outcome = resolvePlayerOutcome(game, playerHandles);
+      final ecoRaw = (pgnGame.headers['ECO'] ?? '').trim().toUpperCase();
+      final eco = ecoRaw.length >= 3 ? ecoRaw.substring(0, 3) : 'PRS';
+      final headerName = _extractOpeningLabel(pgnGame.headers);
+
+      final cluster = clusters.putIfAbsent(
+        key,
+        () => _PersonalBranchCluster(
+          side: playerSide!,
+          baseUci: branchUci,
+          baseSan: branchSan,
+          eco: eco,
+          openingLabel: headerName,
+        ),
+      );
+      cluster.games += 1;
+      if (outcome == 'win') {
+        cluster.wins += 1;
+      } else if (outcome == 'loss') {
+        cluster.losses += 1;
+      } else if (outcome == 'draw') {
+        cluster.draws += 1;
+      }
+      if (cluster.eco == 'PRS' && eco != 'PRS') cluster.eco = eco;
+      if (cluster.openingLabel.isEmpty && headerName.isNotEmpty) {
+        cluster.openingLabel = headerName;
+      }
+    }
+
+    if (clusters.isEmpty) return const [];
+
+    final ranked = clusters.values.toList(growable: false)
+      ..sort((a, b) {
+        final byGames = b.games.compareTo(a.games);
+        if (byGames != 0) return byGames;
+        return b.losses.compareTo(a.losses);
+      });
+
+    final selected = ranked.take(maxLines.clamp(1, 30)).toList(growable: false);
+    final result = <OpeningLine>[];
+
+    for (final cluster in selected) {
+      Position pos = Chess.initial;
+      final extendedUci = <String>[];
+      final extendedSan = <String>[];
+      for (final uci in cluster.baseUci) {
+        final mv = Move.parse(uci);
+        if (mv == null) break;
+        final norm = mv is NormalMove ? pos.normalizeMove(mv) : mv;
+        if (!pos.isLegal(norm)) break;
+        extendedUci.add(_toStandardUci(pos, norm));
+        final (nextPos, cleanSan) = pos.makeSan(norm);
+        pos = nextPos;
+        extendedSan.add(cleanSan);
+      }
+
+      // Extend shorter branches toward maxPly using book replies.
+      while (extendedUci.length < maxPly) {
+        final stats = await resolvePosition(pos.fen, extendedUci);
+        if (stats == null || stats.moves.isEmpty) break;
+        final candidates = _filterLegalCandidates(pos, stats.moves);
+        if (candidates.isEmpty) break;
+        final pick = candidates.first;
+        extendedUci.add(pick.standardUci);
+        final (nextPos, cleanSan) = pos.makeSan(pick.normMove);
+        pos = nextPos;
+        extendedSan.add(cleanSan);
+      }
+
+      final hash = BinaryOpeningBook.fnv1a64(
+        '${cluster.side.name}|${cluster.baseUci.join(' ')}',
+      ).toUnsigned(32).toRadixString(16);
+
+      final winPct = cluster.games > 0
+          ? ((cluster.wins * 100) / cluster.games).round()
+          : 0;
+      final lossPct = cluster.games > 0
+          ? ((cluster.losses * 100) / cluster.games).round()
+          : 0;
+      final shortMoves = extendedSan.take(6).join(' ');
+      final displayEn = cluster.openingLabel.isNotEmpty
+          ? cluster.openingLabel
+          : shortMoves;
+      final sideAr = cluster.side == Side.white ? 'أبيض' : 'أسود';
+      final sideEn = cluster.side == Side.white ? 'White' : 'Black';
+
+      result.add(
+        OpeningLine(
+          id: 'personal_${cluster.side.name}_$hash',
+          eco: cluster.eco,
+          nameAr: '$displayEn ($sideAr)',
+          nameEn: '$displayEn ($sideEn)',
+          side: cluster.side,
+          category: 'personal',
+          movesUci: extendedUci,
+          movesSan: extendedSan,
+          ideaAr:
+              'من مبارياتك (${cluster.games} مباراة • فوز $winPct% • خسارة $lossPct%): $shortMoves',
+          ideaEn:
+              'From your games (${cluster.games} played • $winPct% W • $lossPct% L): $shortMoves',
+          keyTrapAr:
+              cluster.losses > cluster.wins
+                  ? 'نسبة خسارتك مرتفعة في هذا التفرع — تدرّب على ترتيب النقلات والرد الصحيح.'
+                  : 'حافظ على هذا الخط وعمّق ردودك أمام تنويعات الخصوم.',
+          keyTrapEn:
+              cluster.losses > cluster.wins
+                  ? 'High loss rate in this branch — drill the move order and key replies.'
+                  : 'Solid score in your games — sharpen opponent side-lines.',
+          difficulty: cluster.losses > cluster.wins ? 3 : 2,
+          isCustom: true,
+        ),
+      );
+    }
+
+    return result;
+  }
+
+  static String _extractOpeningLabel(Map<String, String> headers) {
+    final direct = (headers['Opening'] ?? '').trim();
+    if (direct.isNotEmpty && direct != '?') {
+      return direct.split(':').first.trim();
+    }
+    final ecoUrl = (headers['ECOUrl'] ?? '').trim();
+    if (ecoUrl.isNotEmpty) {
+      final seg = ecoUrl.split('/').lastWhere((s) => s.isNotEmpty, orElse: () => '');
+      if (seg.isNotEmpty) {
+        return seg
+            .replaceAll('-', ' ')
+            .replaceAll('_', ' ')
+            .split(' ')
+            .take(4)
+            .join(' ');
+      }
+    }
+    return '';
+  }
+}
+
+class _PersonalBranchCluster {
+  _PersonalBranchCluster({
+    required this.side,
+    required this.baseUci,
+    required this.baseSan,
+    required this.eco,
+    required this.openingLabel,
+  });
+
+  final Side side;
+  final List<String> baseUci;
+  final List<String> baseSan;
+  String eco;
+  String openingLabel;
+  int games = 0;
+  int wins = 0;
+  int draws = 0;
+  int losses = 0;
 }
 
 class _BranchNode {

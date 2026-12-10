@@ -1,5 +1,6 @@
 package com.chessmind.chessmind
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,7 +9,17 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -17,6 +28,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Calendar
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class DailyReminderReceiver : BroadcastReceiver() {
     companion object {
@@ -31,6 +43,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
         private const val COACH_NOTIFICATION_ID = 7105
         private const val REMINDER_REQ_CODE = 7100
         private const val BG_SYNC_REQ_CODE = 7106
+        private const val BG_SYNC_WORK_NAME = "chessmind_coach_bg_sync"
         private val bgExecutor = Executors.newSingleThreadExecutor()
 
         fun buildPendingIntent(context: Context, isArabic: Boolean): PendingIntent {
@@ -68,22 +81,36 @@ class DailyReminderReceiver : BroadcastReceiver() {
         }
 
         fun configureBackgroundSyncAlarm(context: Context, enabled: Boolean): Boolean {
-            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
-            val pending = buildBgSyncPendingIntent(context)
-            am.cancel(pending)
-            if (!enabled) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (am != null) {
+                val pending = buildBgSyncPendingIntent(context)
+                am.cancel(pending)
                 pending.cancel()
-                return true
             }
-            // Battery-friendly ~3-hour inexact check for newly completed online games
-            val intervalMs = 3L * 60L * 60L * 1000L
-            am.setInexactRepeating(
-                AlarmManager.RTC_WAKEUP,
-                System.currentTimeMillis() + intervalMs,
-                intervalMs,
-                pending
-            )
-            return true
+            return try {
+                val wm = WorkManager.getInstance(context.applicationContext)
+                if (!enabled) {
+                    wm.cancelUniqueWork(BG_SYNC_WORK_NAME)
+                } else {
+                    val constraints = Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                    val request = PeriodicWorkRequestBuilder<CoachSyncWorker>(
+                        3,
+                        TimeUnit.HOURS
+                    )
+                        .setConstraints(constraints)
+                        .build()
+                    wm.enqueueUniquePeriodicWork(
+                        BG_SYNC_WORK_NAME,
+                        ExistingPeriodicWorkPolicy.UPDATE,
+                        request
+                    )
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
         }
 
         fun scheduleDailyAlarm(context: Context, hour: Int, minute: Int, isArabic: Boolean): Boolean {
@@ -115,7 +142,23 @@ class DailyReminderReceiver : BroadcastReceiver() {
             pending.cancel()
         }
 
+        private fun canPostNotifications(context: Context): Boolean {
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                return false
+            }
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            return true
+        }
+
         fun showReminderNotification(context: Context, isArabic: Boolean, isTest: Boolean) {
+            if (!canPostNotifications(context)) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val name = if (isArabic) "تذكير التدريب اليومي" else "Daily Training Reminder"
@@ -125,6 +168,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
 
             val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NOTIFICATION_ROUTE, "/puzzles")
             }
             val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -153,7 +197,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context)
             }
-                .setSmallIcon(context.applicationInfo.icon)
+                .setSmallIcon(R.drawable.ic_stat_chessmind)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body))
@@ -171,6 +215,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
             body: String,
             route: String = "/flashcards"
         ) {
+            if (!canPostNotifications(context)) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(
@@ -200,7 +245,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context)
             }
-                .setSmallIcon(context.applicationInfo.icon)
+                .setSmallIcon(R.drawable.ic_stat_chessmind)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body))
@@ -234,7 +279,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun checkNewOnlineGamesAndNotify(context: Context) {
+        internal fun checkNewOnlineGamesAndNotify(context: Context) {
             val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
             val lichessUser = (prefs.getString("flutter.settings_lichess_user", "") ?: "").trim()
             val chessComUser = (prefs.getString("flutter.settings_chesscom_user", "") ?: "").trim().lowercase()
@@ -300,9 +345,20 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 }
             }
 
+            // Seed initial baseline quietly without spamming notifications on first background sync
+            if (notifiedRaw.isBlank()) {
+                if (newlyDetected.isNotEmpty()) {
+                    val baseline = newlyDetected.asReversed().distinct().takeLast(250)
+                    prefs.edit()
+                        .putString("flutter.coach_notified_game_ids_csv", baseline.joinToString(","))
+                        .apply()
+                }
+                return
+            }
+
             // Only notify once at least 3 new completed games have accumulated since last digest
-            if (newlyDetected.size >= 3) {
-                notifiedIds.addAll(newlyDetected)
+            if (newlyDetected.size >= 3 && canPostNotifications(context)) {
+                notifiedIds.addAll(newlyDetected.asReversed())
                 val trimmedSet = if (notifiedIds.size > 250) {
                     notifiedIds.toList().takeLast(250)
                 } else {
@@ -319,7 +375,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     "Analysis Ready for Your Last $count Games 🎯"
                 }
                 val body = if (isArabic) {
-                    "تعال شوف تحليل الأغلاطات اللي عملتها والفرص الضائعة، وإيه اللي محتاج تذاكره عشان تتحسن!"
+                    "افتح تقرير المدرب لمراجعة الأخطاء والفرص الضائعة، واكتشف ما تحتاج للتدرب عليه الآن."
                 } else {
                     "Tap to review the mistakes you made, missed tactics, and your personalized study plan!"
                 }
@@ -348,15 +404,17 @@ class DailyReminderReceiver : BroadcastReceiver() {
         }
 
         if (action == ACTION_COACH_BG_SYNC) {
-            val pendingResult = goAsync()
-            val appCtx = context.applicationContext
-            bgExecutor.execute {
-                try {
-                    checkNewOnlineGamesAndNotify(appCtx)
-                } finally {
-                    pendingResult.finish()
-                }
-            }
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val work = OneTimeWorkRequestBuilder<CoachSyncWorker>()
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                "chessmind_coach_bg_sync_once",
+                ExistingWorkPolicy.KEEP,
+                work
+            )
             return
         }
 

@@ -1,0 +1,1135 @@
+{
+  "version": 1,
+  "description": "Golden parity vectors verifying 1:1 rule agreement between chessmind_rs (boss_engine.rs) and Dart Web fallback (boss_engine_dart.dart).",
+  "vectors": [
+    {
+      "id": "hex_king_jump_over_obstacle",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "easy",
+        "turn": "w",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 3,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 0, "side": "w", "kind": "king" },
+          { "sq": 4, "side": "w", "kind": "hex_king", "shield_hp": 2 },
+          { "sq": 12, "side": "b", "kind": "pawn" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 4, "to": 20, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "outcome": "ongoing",
+        "queen_leap_cd": 0,
+        "piece_at_to": "hex_king"
+      }
+    },
+    {
+      "id": "hex_king_queen_leap_sets_cd_2",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "easy",
+        "turn": "w",
+        "turn_number": 1,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 0, "side": "w", "kind": "king" },
+          { "sq": 4, "side": "w", "kind": "hex_king", "shield_hp": 2 },
+          { "sq": 12, "side": "b", "kind": "pawn" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 4, "to": 36, "is_queen_leap": true, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "queen_leap_cd": 2,
+        "event_types": ["queen_leap"]
+      }
+    },
+    {
+      "id": "hex_king_summon_cycle_kill_10",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 10,
+        "white_kills": 9,
+        "queen_leap_cd": 2,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 0, "side": "w", "kind": "king" },
+          { "sq": 4, "side": "w", "kind": "hex_king", "shield_hp": 2 },
+          { "sq": 12, "side": "b", "kind": "pawn" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 4, "to": 12, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "white_kills": 10,
+        "queen_leap_cd": 1,
+        "event_types": ["capture", "hex_summon"],
+        "summoned_kind": "hex_knight"
+      }
+    },
+    {
+      "id": "hex_bishop_jumping_check_unblockable",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 6,
+        "white_kills": 6,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 0, "side": "w", "kind": "king" },
+          { "sq": 4, "side": "w", "kind": "hex_king" },
+          { "sq": 19, "side": "w", "kind": "hex_bishop" },
+          { "sq": 42, "side": "b", "kind": "pawn" },
+          { "sq": 51, "side": "b", "kind": "queen" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 19, "to": 33, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "event_types": ["check"]
+      }
+    },
+    {
+      "id": "alien_pawn_same_row_clone_right_priority",
+      "state": {
+        "stage": "alien_pawn",
+        "difficulty": "easy",
+        "turn": "w",
+        "turn_number": 1,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 3,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 12, "side": "w", "kind": "alien_pawn" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 12, "to": 28, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "alien_count": 2,
+        "piece_at_29": "alien_pawn",
+        "event_types": ["alien_clone"]
+      }
+    },
+    {
+      "id": "alien_pawn_same_row_clone_left_fallback",
+      "state": {
+        "stage": "alien_pawn",
+        "difficulty": "easy",
+        "turn": "w",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 12, "side": "w", "kind": "alien_pawn" },
+          { "sq": 21, "side": "b", "kind": "pawn" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 12, "to": 20, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "alien_count": 2,
+        "piece_at_19": "alien_pawn"
+      }
+    },
+    {
+      "id": "alien_pawn_capture_double_spawn",
+      "state": {
+        "stage": "alien_pawn",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 3,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 20, "side": "w", "kind": "alien_pawn" },
+          { "sq": 29, "side": "b", "kind": "knight" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 20, "to": 29, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "alien_count": 3,
+        "event_types": ["capture", "alien_double_spawn"]
+      }
+    },
+    {
+      "id": "alien_pawn_14_cap_enforced",
+      "state": {
+        "stage": "alien_pawn",
+        "difficulty": "easy",
+        "turn": "w",
+        "turn_number": 8,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 8, "side": "w", "kind": "alien_pawn" },
+          { "sq": 9, "side": "w", "kind": "alien_pawn" },
+          { "sq": 10, "side": "w", "kind": "alien_pawn" },
+          { "sq": 11, "side": "w", "kind": "alien_pawn" },
+          { "sq": 12, "side": "w", "kind": "alien_pawn" },
+          { "sq": 13, "side": "w", "kind": "alien_pawn" },
+          { "sq": 14, "side": "w", "kind": "alien_pawn" },
+          { "sq": 15, "side": "w", "kind": "alien_pawn" },
+          { "sq": 16, "side": "w", "kind": "alien_pawn" },
+          { "sq": 17, "side": "w", "kind": "alien_pawn" },
+          { "sq": 18, "side": "w", "kind": "alien_pawn" },
+          { "sq": 19, "side": "w", "kind": "alien_pawn" },
+          { "sq": 20, "side": "w", "kind": "alien_pawn" },
+          { "sq": 21, "side": "w", "kind": "alien_pawn" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 16, "to": 24, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "alien_count": 14
+      }
+    },
+    {
+      "id": "alien_hive_march_promotes_rank8_and_skips_pinned",
+      "state": {
+        "stage": "alien_pawn",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 5,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 12, "side": "w", "kind": "alien_pawn" },
+          { "sq": 22, "side": "w", "kind": "alien_pawn" },
+          { "sq": 48, "side": "w", "kind": "alien_pawn" },
+          { "sq": 31, "side": "b", "kind": "bishop" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "hive_march" },
+      "expect": {
+        "legal": true,
+        "hive_march_cd": 3,
+        "piece_at_56": "alien_beast",
+        "piece_at_20": "alien_pawn",
+        "alien_count": 3
+      }
+    },
+    {
+      "id": "alien_beast_leaves_pawn_trail",
+      "state": {
+        "stage": "alien_pawn",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 9,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 2,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 56, "side": "w", "kind": "alien_beast" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 56, "to": 35, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "piece_at_35": "alien_beast",
+        "piece_at_56": "alien_pawn",
+        "alien_count": 2
+      }
+    },
+    {
+      "id": "arcane_boss_capture_charges_energy",
+      "state": {
+        "stage": "arcane_boss",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 2,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 12, "side": "w", "kind": "arcane_boss" },
+          { "sq": 29, "side": "b", "kind": "knight" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 12, "to": 29, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "arcane_energy": 5,
+        "piece_at_to": "arcane_boss"
+      }
+    },
+    {
+      "id": "arcane_frost_lock_resolves_check_and_freezes",
+      "state": {
+        "stage": "arcane_boss",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 4,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 5,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 19, "side": "w", "kind": "arcane_boss" },
+          { "sq": 36, "side": "b", "kind": "rook" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "frost_lock", "from": -1, "to": 36 },
+      "expect": {
+        "legal": true,
+        "arcane_energy": 0,
+        "frozen_at_36": 2,
+        "event_types": ["frost_lock"]
+      }
+    },
+    {
+      "id": "arcane_blast_3x3_spares_kings_and_recharges",
+      "state": {
+        "stage": "arcane_boss",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 6,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 12,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 20, "side": "w", "kind": "arcane_boss" },
+          { "sq": 52, "side": "b", "kind": "pawn" },
+          { "sq": 53, "side": "b", "kind": "rook" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "arcane_blast", "from": 20, "to": 52 },
+      "expect": {
+        "legal": true,
+        "arcane_energy": 8,
+        "piece_at_60": "king",
+        "empty_at_52": true,
+        "empty_at_53": true,
+        "event_types": ["arcane_blast"]
+      }
+    },
+    {
+      "id": "arcane_shield_bounces_black_attacker",
+      "state": {
+        "stage": "arcane_boss",
+        "difficulty": "easy",
+        "turn": "b",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 1,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 27, "side": "w", "kind": "arcane_boss" },
+          { "sq": 59, "side": "b", "kind": "queen" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 59, "to": 27, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "arcane_shield_hp": 0,
+        "piece_at_27": "arcane_boss",
+        "piece_at_59": "queen",
+        "event_types": ["shield_break"]
+      }
+    },
+    {
+      "id": "alien_ufo_grasshopper_jump_and_tractor_beam",
+      "state": {
+        "stage": "alien_ufo",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 11, "side": "w", "kind": "alien_ufo" },
+          { "sq": 51, "side": "b", "kind": "pawn" },
+          { "sq": 60, "side": "b", "kind": "king" },
+          { "sq": 59, "side": "b", "kind": "queen" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "tractor_beam", "from": 11, "to": 59 },
+      "expect": {
+        "legal": true,
+        "piece_at_11": "alien_ufo",
+        "piece_at_59": "cow",
+        "cow_turns_at_59": 2,
+        "event_types": ["tractor_beam"]
+      }
+    },
+    {
+      "id": "alien_ufo_knightrider_reach",
+      "state": {
+        "stage": "alien_ufo",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 12, "side": "w", "kind": "alien_ufo" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 12, "to": 57, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "piece_at_57": "alien_ufo"
+      }
+    },
+    {
+      "id": "alien_ufo_cow_abducts_when_ufo_alive",
+      "state": {
+        "stage": "alien_ufo",
+        "difficulty": "easy",
+        "turn": "b",
+        "turn_number": 5,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 12, "side": "w", "kind": "alien_ufo" },
+          { "sq": 35, "side": "b", "kind": "cow", "frozen_turns": 0, "cow_turns": 1 },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 60, "to": 61, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "empty_at_35": true,
+        "event_types": ["cow_abduct"]
+      }
+    },
+    {
+      "id": "alien_ufo_cow_stays_when_ufo_dead",
+      "state": {
+        "stage": "alien_ufo",
+        "difficulty": "hard",
+        "turn": "b",
+        "turn_number": 6,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 35, "side": "b", "kind": "cow", "frozen_turns": 0, "cow_turns": 1 },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 60, "to": 61, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "piece_at_35": "cow"
+      }
+    },
+    {
+      "id": "alien_ufo_mothership_sacrifice_saves_checkmate",
+      "state": {
+        "stage": "alien_ufo",
+        "difficulty": "medium",
+        "turn": "b",
+        "turn_number": 8,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 0, "side": "w", "kind": "king" },
+          { "sq": 42, "side": "w", "kind": "alien_ufo" },
+          { "sq": 16, "side": "b", "kind": "pawn" },
+          { "sq": 25, "side": "b", "kind": "queen" },
+          { "sq": 63, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 25, "to": 9, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "outcome": "ongoing",
+        "mothership_used": true,
+        "empty_at_42": true,
+        "event_types": ["mothership_sacrifice"]
+      }
+    },
+    {
+      "id": "the_wall_advance_chain_push_and_edge_crush",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 2,
+        "wall_hp": 5,
+        "wall_t5_applied": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 16, "side": "w", "kind": "wall_segment" },
+          { "sq": 17, "side": "w", "kind": "wall_segment" },
+          { "sq": 18, "side": "w", "kind": "wall_segment" },
+          { "sq": 19, "side": "w", "kind": "wall_segment" },
+          { "sq": 20, "side": "w", "kind": "wall_segment" },
+          { "sq": 21, "side": "w", "kind": "wall_segment" },
+          { "sq": 22, "side": "w", "kind": "wall_segment" },
+          { "sq": 23, "side": "w", "kind": "wall_segment" },
+          { "sq": 26, "side": "b", "kind": "pawn" },
+          { "sq": 34, "side": "b", "kind": "pawn" },
+          { "sq": 42, "side": "b", "kind": "pawn" },
+          { "sq": 50, "side": "b", "kind": "pawn" },
+          { "sq": 58, "side": "b", "kind": "bishop" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "wall_advance", "from": -1, "to": -1, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "outcome": "ongoing",
+        "wall_rank": 3,
+        "wall_hp": 5,
+        "piece_at_24": "wall_segment",
+        "piece_at_26": "wall_segment",
+        "piece_at_34": "pawn",
+        "piece_at_58": "pawn",
+        "empty_at_16": true,
+        "event_types": ["wall_push", "wall_crush"]
+      }
+    },
+    {
+      "id": "the_wall_caps_at_rank_7",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 6,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 6,
+        "wall_hp": 5,
+        "wall_t5_applied": true,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 48, "side": "w", "kind": "wall_segment" },
+          { "sq": 49, "side": "w", "kind": "wall_segment" },
+          { "sq": 50, "side": "w", "kind": "wall_segment" },
+          { "sq": 51, "side": "w", "kind": "wall_segment" },
+          { "sq": 52, "side": "w", "kind": "wall_segment" },
+          { "sq": 53, "side": "w", "kind": "wall_segment" },
+          { "sq": 54, "side": "w", "kind": "wall_segment" },
+          { "sq": 55, "side": "w", "kind": "wall_segment" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "wall_advance", "from": -1, "to": -1, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": false
+      }
+    },
+    {
+      "id": "the_wall_retreat_pushes_and_crushes_black_piece",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 3,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 2,
+        "wall_hp": 5,
+        "wall_t5_applied": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 0, "side": "w", "kind": "king" },
+          { "sq": 2, "side": "b", "kind": "rook" },
+          { "sq": 10, "side": "b", "kind": "knight" },
+          { "sq": 16, "side": "w", "kind": "wall_segment" },
+          { "sq": 17, "side": "w", "kind": "wall_segment" },
+          { "sq": 18, "side": "w", "kind": "wall_segment" },
+          { "sq": 19, "side": "w", "kind": "wall_segment" },
+          { "sq": 20, "side": "w", "kind": "wall_segment" },
+          { "sq": 21, "side": "w", "kind": "wall_segment" },
+          { "sq": 22, "side": "w", "kind": "wall_segment" },
+          { "sq": 23, "side": "w", "kind": "wall_segment" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "wall_retreat", "from": -1, "to": -1, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "wall_rank": 1,
+        "piece_at_10": "wall_segment",
+        "piece_at_2": "knight",
+        "empty_at_18": true,
+        "event_types": ["wall_push", "wall_crush"]
+      }
+    },
+    {
+      "id": "the_wall_hit_bounces_attacking_piece",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "b",
+        "turn_number": 1,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 2,
+        "wall_hp": 5,
+        "wall_t5_applied": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 16, "side": "w", "kind": "wall_segment" },
+          { "sq": 17, "side": "w", "kind": "wall_segment" },
+          { "sq": 18, "side": "w", "kind": "wall_segment" },
+          { "sq": 19, "side": "w", "kind": "wall_segment" },
+          { "sq": 20, "side": "w", "kind": "wall_segment" },
+          { "sq": 21, "side": "w", "kind": "wall_segment" },
+          { "sq": 22, "side": "w", "kind": "wall_segment" },
+          { "sq": 23, "side": "w", "kind": "wall_segment" },
+          { "sq": 35, "side": "b", "kind": "queen" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 35, "to": 19, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "wall_rank": 2,
+        "wall_hp": 4,
+        "piece_at_19": "wall_segment",
+        "piece_at_35": "queen",
+        "event_types": ["wall_hit"]
+      }
+    },
+    {
+      "id": "the_wall_collapses_at_zero_hp",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "b",
+        "turn_number": 4,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 2,
+        "wall_hp": 1,
+        "wall_t5_applied": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 16, "side": "w", "kind": "wall_segment" },
+          { "sq": 17, "side": "w", "kind": "wall_segment" },
+          { "sq": 18, "side": "w", "kind": "wall_segment" },
+          { "sq": 19, "side": "w", "kind": "wall_segment" },
+          { "sq": 20, "side": "w", "kind": "wall_segment" },
+          { "sq": 21, "side": "w", "kind": "wall_segment" },
+          { "sq": 22, "side": "w", "kind": "wall_segment" },
+          { "sq": 23, "side": "w", "kind": "wall_segment" },
+          { "sq": 35, "side": "b", "kind": "queen" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 35, "to": 19, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "wall_rank": -1,
+        "wall_hp": 0,
+        "piece_at_19": "queen",
+        "empty_at_16": true,
+        "empty_at_23": true,
+        "empty_at_35": true,
+        "event_types": ["wall_collapse"]
+      }
+    },
+    {
+      "id": "the_wall_advance_promotes_allied_spear_knight_at_rank_8",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 8,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 5,
+        "wall_hp": 5,
+        "wall_t5_applied": true,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 40, "side": "w", "kind": "wall_segment" },
+          { "sq": 41, "side": "w", "kind": "wall_segment" },
+          { "sq": 42, "side": "w", "kind": "wall_segment" },
+          { "sq": 43, "side": "w", "kind": "wall_segment" },
+          { "sq": 44, "side": "w", "kind": "wall_segment" },
+          { "sq": 45, "side": "w", "kind": "wall_segment" },
+          { "sq": 46, "side": "w", "kind": "wall_segment" },
+          { "sq": 47, "side": "w", "kind": "wall_segment" },
+          { "sq": 49, "side": "w", "kind": "spear_knight" },
+          { "sq": 63, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "wall_advance", "from": -1, "to": -1, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "wall_rank": 6,
+        "piece_at_49": "wall_segment",
+        "piece_at_57": "royal_lancer",
+        "event_types": ["wall_push", "lancer_promote"]
+      }
+    },
+    {
+      "id": "the_wall_t5_reinforcement_adds_2_hp",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "b",
+        "turn_number": 4,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 1,
+        "wall_hp": 3,
+        "wall_t5_applied": false,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 8, "side": "w", "kind": "wall_segment" },
+          { "sq": 9, "side": "w", "kind": "wall_segment" },
+          { "sq": 10, "side": "w", "kind": "wall_segment" },
+          { "sq": 11, "side": "w", "kind": "wall_segment" },
+          { "sq": 12, "side": "w", "kind": "wall_segment" },
+          { "sq": 13, "side": "w", "kind": "wall_segment" },
+          { "sq": 14, "side": "w", "kind": "wall_segment" },
+          { "sq": 15, "side": "w", "kind": "wall_segment" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 60, "to": 61, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "wall_hp": 5,
+        "wall_t5_applied": true,
+        "event_types": ["wall_upgrade"]
+      }
+    },
+    {
+      "id": "the_wall_t15_double_shielded_spear_summon",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 15,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 0,
+        "arcane_shield_hp": 0,
+        "mothership_used": false,
+        "wall_rank": 2,
+        "wall_hp": 5,
+        "wall_t5_applied": true,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 16, "side": "w", "kind": "wall_segment" },
+          { "sq": 17, "side": "w", "kind": "wall_segment" },
+          { "sq": 18, "side": "w", "kind": "wall_segment" },
+          { "sq": 19, "side": "w", "kind": "wall_segment" },
+          { "sq": 20, "side": "w", "kind": "wall_segment" },
+          { "sq": 21, "side": "w", "kind": "wall_segment" },
+          { "sq": 22, "side": "w", "kind": "wall_segment" },
+          { "sq": 23, "side": "w", "kind": "wall_segment" },
+          { "sq": 63, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "summon_spear", "from": -1, "to": 27, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "piece_at_27": "spear_knight",
+        "piece_at_28": "spear_knight",
+        "shield_at_27": 1,
+        "shield_at_28": 1,
+        "diag_at_27": true,
+        "event_types": ["spear_summon"]
+      }
+    },
+    {
+      "id": "chaos_joker_captures_guarded_enemy_with_e1_king",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 2,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 11, "side": "w", "kind": "hex_king", "shield_hp": 2 },
+          { "sq": 35, "side": "b", "kind": "knight" },
+          { "sq": 59, "side": "b", "kind": "queen" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 11, "to": 35, "is_queen_leap": true, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "white_kills": 1,
+        "piece_at_35": "hex_king",
+        "shield_at_35": 2,
+        "event_types": ["capture", "queen_leap"]
+      }
+    },
+    {
+      "id": "chaos_joker_gravity_pull_and_freeze",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 3,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "special_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 28, "side": "w", "kind": "hex_king", "shield_hp": 2 },
+          { "sq": 52, "side": "b", "kind": "rook" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "gravity_pull", "from": 28, "to": 52, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "special_cd": 3,
+        "empty_at_52": true,
+        "piece_at_36": "rook",
+        "frozen_at_36": 1,
+        "event_types": ["gravity_pull"]
+      }
+    },
+    {
+      "id": "space_gremlin_instant_mutate",
+      "state": {
+        "stage": "alien_pawn",
+        "difficulty": "easy",
+        "turn": "w",
+        "turn_number": 5,
+        "white_kills": 3,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "mutate_charges": 1,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 20, "side": "w", "kind": "alien_pawn" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "instant_mutate", "from": -1, "to": 20, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "mutate_charges": 0,
+        "piece_at_20": "alien_beast",
+        "event_types": ["alien_evolve"]
+      }
+    },
+    {
+      "id": "mad_wizard_twin_frost_at_3_kills",
+      "state": {
+        "stage": "arcane_boss",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 6,
+        "white_kills": 3,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "arcane_energy": 5,
+        "arcane_shield_hp": 1,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 12, "side": "w", "kind": "arcane_boss" },
+          { "sq": 35, "side": "b", "kind": "rook" },
+          { "sq": 36, "side": "b", "kind": "knight" },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "frost_lock", "from": -1, "to": 35, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "arcane_energy": 0,
+        "frozen_at_36": 2,
+        "event_types": ["frost_lock"]
+      }
+    },
+    {
+      "id": "cow_ufo_warp_swap",
+      "state": {
+        "stage": "alien_ufo",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 4,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "special_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 28, "side": "w", "kind": "alien_ufo" },
+          { "sq": 43, "side": "b", "kind": "cow", "cow_turns": 2 },
+          { "sq": 60, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "warp_swap", "from": 28, "to": 43, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "special_cd": 3,
+        "piece_at_43": "alien_ufo",
+        "piece_at_28": "cow",
+        "event_types": ["warp_swap"]
+      }
+    },
+    {
+      "id": "gambit_shielded_check_recoils_on_capture",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "medium",
+        "turn": "b",
+        "turn_number": 2,
+        "white_kills": 1,
+        "queen_leap_cd": 2,
+        "hive_march_cd": 0,
+        "special_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 52, "side": "w", "kind": "hex_king", "shield_hp": 2 },
+          { "sq": 59, "side": "b", "kind": "queen" },
+          { "sq": 60, "side": "b", "kind": "king" },
+          { "sq": 61, "side": "b", "kind": "bishop" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 59, "to": 52, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "outcome": "ongoing",
+        "empty_at_52": true,
+        "piece_at_43": "hex_king",
+        "shield_at_43": 1,
+        "piece_at_59": "queen",
+        "event_types": ["shield_break"]
+      }
+    }
+  ]
+}

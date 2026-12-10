@@ -156,11 +156,12 @@ class LocalChessCoachService {
 
     // Native Rust tactical motif check on the engine's top move
     String? motifHint;
-    if (bestUci != null && afterBest != null) {
+    if (bestUci != null && afterBest != null && bestMoveObj != null) {
+      final canonBest = canonicalEngineUci(pos, bestMoveObj);
       final rust = ChessMindRustBridge.instance.analyzeMove(
         fenBefore: context.fen,
-        moveUci: bestUci,
-        bestMoveUci: bestUci,
+        moveUci: canonBest,
+        bestMoveUci: canonBest,
         evalBeforeCp: topLine?.centipawns,
         mateBefore: topLine?.mateIn,
         evalAfterCp: topLine?.centipawns,
@@ -227,8 +228,15 @@ class LocalChessCoachService {
         reasonAr = 'تفرض سلسلة إجبارية تنتهي بكش مات في $m نقلات';
         reasonEn = 'starts a forced mating net in $m moves';
       } else if (bestMoveObj is NormalMove) {
-        final cap = pos.board.roleAt(bestMoveObj.to);
-        if (cap != null) {
+        final isCastle = pos.board.roleAt(bestMoveObj.from) == Role.king &&
+            (pos.board.roleAt(bestMoveObj.to) == Role.rook &&
+                pos.board.sideAt(bestMoveObj.to) == side ||
+                (bestMoveObj.from.file - bestMoveObj.to.file).abs() > 1);
+        final cap = isCastle ? null : pos.board.roleAt(bestMoveObj.to);
+        if (isCastle) {
+          reasonAr = 'تؤمّن الملك عبر التبييت وتفعّل الرخ نحو الوسط';
+          reasonEn = 'secures the king by castling and brings the rook toward the center';
+        } else if (cap != null) {
           reasonAr = 'تكسب مادة أو تزيل مدافعاً مهماً (${_roleAr(cap)} في ${bestMoveObj.to.name})';
           reasonEn = 'captures key material or removes an important defender (${_roleEn(cap)} on ${bestMoveObj.to.name})';
         } else if (afterBest != null && afterBest.isCheck) {

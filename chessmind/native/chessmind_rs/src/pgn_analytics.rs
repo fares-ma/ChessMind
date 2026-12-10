@@ -76,13 +76,10 @@ pub fn analyze_games_tsv_json(tsv: &str, username: &str) -> String {
 
         let is_white = !me.is_empty() && white.to_ascii_lowercase() == me;
         let is_black = !me.is_empty() && black.to_ascii_lowercase() == me;
-        let side = if is_white {
-            "white"
-        } else if is_black {
-            "black"
-        } else {
-            "white"
-        };
+        if !me.is_empty() && !is_white && !is_black {
+            continue;
+        }
+        let side = if is_black { "black" } else { "white" };
         let (opp_name, opp_elo) = if side == "white" {
             (black, b_elo)
         } else {
@@ -172,10 +169,12 @@ pub fn analyze_games_tsv_json(tsv: &str, username: &str) -> String {
 
     let mut strongest: Option<&OpAcc> = None;
     let mut weakest: Option<&OpAcc> = None;
+    let mut qualifying_openings = 0usize;
     for op in &op_list {
         if op.games < 2 {
             continue;
         }
+        qualifying_openings += 1;
         let wr = (op.wins as f64 + 0.5 * op.draws as f64) / (op.games as f64);
         if strongest
             .map(|s| wr > (s.wins as f64 + 0.5 * s.draws as f64) / (s.games as f64))
@@ -189,6 +188,9 @@ pub fn analyze_games_tsv_json(tsv: &str, username: &str) -> String {
         {
             weakest = Some(op);
         }
+    }
+    if qualifying_openings < 2 {
+        weakest = None;
     }
 
     let mut rival_list: Vec<RivalAcc> = rivals.into_values().filter(|r| r.games >= 2).collect();

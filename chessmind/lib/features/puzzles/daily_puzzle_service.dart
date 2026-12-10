@@ -402,7 +402,7 @@ class LichessDailyPuzzleService {
       if (parsed == null) return null;
       final norm = parsed is NormalMove ? pos.normalizeMove(parsed) : parsed;
       if (!pos.isLegal(norm)) return null;
-      verifiedMoves.add(rawUci);
+      verifiedMoves.add(norm.uci);
       pos = pos.playUnchecked(norm);
     }
 
@@ -410,6 +410,23 @@ class LichessDailyPuzzleService {
       fen: setup.fenBefore,
       movesUci: List<String>.unmodifiable(verifiedMoves),
     );
+  }
+
+  static bool isValidPuzzleSequence(String fen, List<String> movesUci) {
+    if (movesUci.length < 2) return false;
+    try {
+      Position pos = Chess.fromSetup(Setup.parseFen(fen));
+      for (final raw in movesUci) {
+        final parsed = Move.parse(raw.trim());
+        if (parsed == null) return false;
+        final norm = parsed is NormalMove ? pos.normalizeMove(parsed) : parsed;
+        if (!pos.isLegal(norm)) return false;
+        pos = pos.playUnchecked(norm);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   static String _extractPlayerName(
@@ -481,7 +498,10 @@ final dailyPuzzleProvider = FutureProvider<DailyPuzzleBundle>((ref) async {
       final serverRes = await apiClient.getDailyPuzzle();
       if (serverRes.success &&
           serverRes.data != null &&
-          serverRes.data!.movesUci.length >= 2) {
+          LichessDailyPuzzleService.isValidPuzzleSequence(
+            serverRes.data!.fen,
+            serverRes.data!.movesUci,
+          )) {
         final item = serverRes.data!;
         final primary = item.themes.isNotEmpty ? item.themes.first : 'crushing';
         final copy = LichessDailyPuzzleService._copyForTheme(

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections import OrderedDict
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 import hashlib
 import hmac
@@ -15,12 +16,13 @@ import math
 import os
 import re
 import smtplib
+import ssl
 import time
 from typing import Any
 import uuid
 
 import chess.pgn
-from fastapi import Depends, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -40,7 +42,7 @@ from .auth import (
     verify_password,
 )
 from .config import Settings
-from .db import Database
+from .db import Database, validate_board_fen
 from .engine_pool import StockfishPool
 from .landing import load_release_metadata, render_landing_html
 from .models import (
@@ -107,18 +109,23 @@ def _error_response(
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or Settings.from_env()
-    db = Database(cfg.db_path, cfg.lichess_daily_url)
+    db = Database(cfg.db_path, cfg.lichess_daily_url, session_ttl_days=cfg.session_ttl_days)
     auth = AuthManager(cfg, db)
     pool = StockfishPool(cfg, db)
     syzygy = SyzygyService(db, cfg.syzygy_upstream_url)
     mp_hub = MultiplayerHub(db)
     ai_coach_cache: OrderedDict[str, str] = OrderedDict()
+    apple_jwks_cache: dict[str, Any] = {"fetched_at": 0.0, "last_attempt": 0.0, "keys": []}
     require_user = get_auth_dependency(auth)
     require_user_details = get_auth_details_dependency(auth)
+    local_origin_re = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", re.IGNORECASE)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        await pool.start()
+        try:
+            await pool.start()
+        except Exception:
+            pass
         mp_hub.start_watchdog()
         try:
             yield
@@ -127,14 +134,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await pool.stop()
 
     app = FastAPI(title="ChessMind Unified Backend", version="2.2.0", lifespan=lifespan)
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
 
     static_dir = os.path.join(os.path.dirname(__file__), "static")
     if os.path.isdir(static_dir):
@@ -156,18 +155,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 req_id,
             )
         if request.method in ("POST", "PUT", "PATCH"):
-            raw_body = await request.body()
-            if len(raw_body) > cfg.max_body_bytes:
-                return _error_response(
-                    413,
-                    "VALIDATION_ERROR",
-                    f"Request body exceeds maximum {cfg.max_body_bytes} bytes.",
-                    req_id,
-                )
+            total_bytes = 0
+            chunks: list[bytes] = []
+            async for chunk in request.stream():
+                total_bytes += len(chunk)
+                if total_bytes > cfg.max_body_bytes:
+                    return _error_response(
+                        413,
+                        "VALIDATION_ERROR",
+                        f"Request body exceeds maximum {cfg.max_body_bytes} bytes.",
+                        req_id,
+                    )
+                chunks.append(chunk)
+            request._body = b"".join(chunks)
 
         response = await call_next(request)
         response.headers["X-Request-Id"] = req_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        ctype = (response.headers.get("content-type") or "").lower()
+        if "text/html" in ctype:
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data: https:; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                "font-src 'self' https://fonts.gstatic.com; "
+                "script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+            )
+        else:
+            response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         return response
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(cfg.cors_allow_origins),
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-ChessMind-Key", "X-Request-Id"],
+    )
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError):
@@ -222,9 +249,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_health(request: Request):
         try:
             c = db.counts()
-        except Exception as exc:
+        except Exception:
             req_id = getattr(request.state, "request_id", f"req_{uuid.uuid4().hex[:12]}")
-            return _error_response(503, "INTERNAL_ERROR", f"SQLite unreachable: {exc}", req_id, retry_after_ms=2000)
+            return _error_response(503, "INTERNAL_ERROR", "Database temporarily unavailable.", req_id, retry_after_ms=2000)
         return {
             "status": "ok" if pool.ready else "degraded",
             "version": "2.2.0",
@@ -251,10 +278,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/v1/auth/guest", response_model=AuthResponse)
     async def post_auth_guest(req: GuestAuthRequest, request: Request):
         auth.check_ip_rate_limit(request)
-        user, token = db.provision_guest(
+        user, token, new_secret = db.provision_guest(
             device_id=req.device_id,
             client_app=req.client_app,
             platform=req.platform,
+            device_secret=req.device_secret,
         )
         return AuthResponse(
             user_id=str(user["user_id"]),
@@ -262,6 +290,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             email=None,
             display_name=user.get("display_name"),
             session_token=token,
+            device_secret=new_secret,
             recovery_code=None,
         )
 
@@ -269,17 +298,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_auth_register(req: RegisterRequest, request: Request):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
-        pw_hash = hash_password(req.password)
+        pw_hash = await asyncio.to_thread(hash_password, req.password)
         recovery_code = generate_recovery_code()
         rec_hash = hash_recovery_code(recovery_code)
 
-        guest_uid: str | None = None
-        if req.guest_token:
-            g_user = db.lookup_session_user(req.guest_token.strip())
-            if g_user is not None and g_user.get("account_type") == "guest":
-                guest_uid = str(g_user["user_id"])
-
-        user, token = db.register_user(
+        user, token, merged_ts, merged_state = db.register_user_with_merge(
             email=email,
             password_hash=pw_hash,
             recovery_code_hash=rec_hash,
@@ -287,11 +310,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             device_id=req.device_id,
             client_app=req.client_app,
             platform=req.platform,
-        )
-
-        merged_ts, merged_state = db.merge_guest_and_client_into_account(
-            target_user_id=str(user["user_id"]),
-            guest_user_id=guest_uid,
+            guest_raw_token=req.guest_token,
             client_updated_at=req.client_updated_at,
             client_state=req.client_state,
             merge_fn=merge_sync_state,
@@ -313,22 +332,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
         user = db.get_user_auth_by_email(email)
-        if user is None or not verify_password(req.password, user.get("password_hash")):
+        stored_pw = user.get("password_hash") if user is not None else None
+        ok = await asyncio.to_thread(verify_password, req.password, stored_pw)
+        if user is None or not ok:
             raise ApiError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
 
         guest_uid: str | None = None
-        if req.guest_token:
-            g_user = db.lookup_session_user(req.guest_token.strip())
+        guest_raw = req.guest_token.strip() if req.guest_token and req.guest_token.strip() else None
+        if guest_raw:
+            g_user = db.lookup_session_user(guest_raw)
             if g_user is not None and g_user.get("account_type") == "guest":
                 guest_uid = str(g_user["user_id"])
-
-        token = db.create_session(
-            user_id=str(user["user_id"]),
-            device_id=req.device_id,
-            client_app=req.client_app,
-            platform=req.platform,
-            prefix="cm_usr_",
-        )
 
         merged_ts, merged_state = db.merge_guest_and_client_into_account(
             target_user_id=str(user["user_id"]),
@@ -336,6 +350,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             client_updated_at=req.client_updated_at,
             client_state=req.client_state,
             merge_fn=merge_sync_state,
+        )
+        if guest_raw and guest_uid is not None:
+            db.revoke_session(guest_raw)
+
+        token = db.create_session(
+            user_id=str(user["user_id"]),
+            device_id=req.device_id,
+            client_app=req.client_app,
+            platform=req.platform,
+            prefix="cm_usr_",
         )
 
         return AuthResponse(
@@ -368,9 +392,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(400, "VALIDATION_ERROR", "Password change requires a registered account.")
         uid = str(user_info["user_id"])
         full_user = db.get_user_auth_by_id(uid)
-        if full_user is None or not verify_password(req.current_password, full_user.get("password_hash")):
+        stored_pw = full_user.get("password_hash") if full_user is not None else None
+        ok = await asyncio.to_thread(verify_password, req.current_password, stored_pw)
+        if full_user is None or not ok:
             raise ApiError(401, "INVALID_CREDENTIALS", "Current password is incorrect.")
-        new_hash = hash_password(req.new_password)
+        new_hash = await asyncio.to_thread(hash_password, req.new_password)
         db.update_user_credentials(
             user_id=uid,
             new_password_hash=new_hash,
@@ -383,24 +409,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_auth_recover(req: RecoverPasswordRequest, request: Request):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
-        user = db.get_user_auth_by_email(email)
-        if user is None or not user.get("recovery_code_hash"):
-            raise ApiError(401, "INVALID_CREDENTIALS", "Invalid email or recovery code.")
-        provided_hash = hash_recovery_code(req.recovery_code)
-        if not hmac.compare_digest(provided_hash, str(user["recovery_code_hash"])):
-            raise ApiError(401, "INVALID_CREDENTIALS", "Invalid email or recovery code.")
-
-        new_pw_hash = hash_password(req.new_password)
+        new_pw_hash = await asyncio.to_thread(hash_password, req.new_password)
         next_recovery_code = generate_recovery_code()
         next_recovery_hash = hash_recovery_code(next_recovery_code)
-        uid = str(user["user_id"])
-        db.update_user_credentials(
-            user_id=uid,
+        user = db.verify_and_consume_recovery_code(
+            email=email,
+            recovery_code=req.recovery_code,
             new_password_hash=new_pw_hash,
-            new_recovery_code_hash=next_recovery_hash,
-            revoke_other_sessions=True,
-            keep_raw_token=None,
+            next_recovery_code_hash=next_recovery_hash,
         )
+        uid = str(user["user_id"])
         token = db.create_session(
             user_id=uid,
             device_id=req.device_id,
@@ -439,10 +457,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _verify_rs256_pkcs1(signing_input: bytes, signature: bytes, n_b64: str, e_b64: str) -> bool:
         n = int.from_bytes(_b64url_decode(n_b64), "big")
         e = int.from_bytes(_b64url_decode(e_b64), "big")
+        if n <= 0 or e <= 1:
+            return False
         k = (n.bit_length() + 7) // 8
-        if len(signature) != k:
+        if k < 128 or len(signature) != k:
             return False
         s_int = int.from_bytes(signature, "big")
+        if s_int < 0 or s_int >= n:
+            return False
         m_int = pow(s_int, e, n)
         em = m_int.to_bytes(k, "big")
         digest = hashlib.sha256(signing_input).digest()
@@ -454,6 +476,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return False
         expected = b"\x00\x01" + (b"\xff" * ps_len) + b"\x00" + t
         return hmac.compare_digest(em, expected)
+
+    def _merge_oauth_guest(
+        *,
+        target_user_id: str,
+        guest_token: str | None,
+        client_updated_at: str | None,
+        client_state: dict[str, Any] | None,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        guest_uid: str | None = None
+        guest_raw = guest_token.strip() if guest_token and guest_token.strip() else None
+        if guest_raw:
+            g_user = db.lookup_session_user(guest_raw)
+            if g_user is not None and g_user.get("account_type") == "guest":
+                guest_uid = str(g_user["user_id"])
+        if not guest_uid and not (isinstance(client_state, dict) and client_state):
+            return None, None
+        merged_ts, merged_state = db.merge_guest_and_client_into_account(
+            target_user_id=target_user_id,
+            guest_user_id=guest_uid,
+            client_updated_at=client_updated_at,
+            client_state=client_state,
+            merge_fn=merge_sync_state,
+        )
+        if guest_raw and guest_uid is not None:
+            db.revoke_session(guest_raw)
+        return merged_ts, merged_state
 
     @app.post("/v1/auth/oauth/google", response_model=AuthResponse)
     async def post_oauth_google(req: OAuthGoogleRequest, request: Request):
@@ -471,10 +519,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     params={"id_token": req.id_token},
                 )
         except Exception as exc:
-            raise ApiError(502, "UPSTREAM_ERROR", f"Google token verification failed: {exc}") from exc
+            raise ApiError(502, "UPSTREAM_ERROR", "Google token verification unavailable.") from exc
         if resp.status_code != 200:
             raise ApiError(401, "INVALID_CREDENTIALS", "Invalid Google ID token.")
-        info = resp.json()
+        try:
+            info = resp.json()
+        except ValueError as exc:
+            raise ApiError(502, "UPSTREAM_ERROR", "Google token verification returned invalid JSON.") from exc
+        if not isinstance(info, dict):
+            raise ApiError(502, "UPSTREAM_ERROR", "Unexpected Google verification payload.")
+        iss = str(info.get("iss") or "").strip()
+        if iss not in ("accounts.google.com", "https://accounts.google.com"):
+            raise ApiError(401, "INVALID_CREDENTIALS", "Invalid Google token issuer.")
+        try:
+            exp_ts = float(info.get("exp") or 0)
+        except (ValueError, TypeError):
+            exp_ts = 0.0
+        if exp_ts <= time.time():
+            raise ApiError(401, "INVALID_CREDENTIALS", "Expired Google ID token.")
+        if req.nonce:
+            tok_nonce = str(info.get("nonce") or "").strip()
+            if not tok_nonce or not hmac.compare_digest(tok_nonce, req.nonce.strip()):
+                raise ApiError(401, "INVALID_CREDENTIALS", "Google token nonce mismatch.")
         aud = str(info.get("aud") or "")
         allowed_auds = {a.strip() for a in cfg.google_oauth_client_id.split(",") if a.strip()}
         if aud not in allowed_auds:
@@ -482,14 +548,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sub = str(info.get("sub") or "").strip()
         if not sub:
             raise ApiError(401, "INVALID_CREDENTIALS", "Google token missing subject.")
+        email_verified = str(info.get("email_verified") or "").strip().lower() == "true" or info.get("email_verified") is True
+        if not email_verified:
+            raise ApiError(401, "INVALID_CREDENTIALS", "Google email is not verified.")
         user, token = db.oauth_login_or_register(
             provider="google",
             sub=sub,
             email=info.get("email"),
+            email_verified=email_verified,
             display_name=info.get("name"),
             device_id=req.device_id,
             client_app=req.client_app,
             platform=req.platform,
+        )
+        merged_ts, merged_state = _merge_oauth_guest(
+            target_user_id=str(user["user_id"]),
+            guest_token=req.guest_token,
+            client_updated_at=req.client_updated_at,
+            client_state=req.client_state,
         )
         return AuthResponse(
             user_id=str(user["user_id"]),
@@ -497,6 +573,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             email=user.get("email"),
             display_name=user.get("display_name"),
             session_token=token,
+            server_updated_at=merged_ts,
+            merged_state=merged_state,
         )
 
     @app.post("/v1/auth/oauth/apple", response_model=AuthResponse)
@@ -516,45 +594,110 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             claims = json.loads(_b64url_decode(parts[1]))
             signature = _b64url_decode(parts[2])
         except Exception as exc:
-            raise ApiError(401, "INVALID_CREDENTIALS", f"Malformed Apple JWT: {exc}") from exc
+            raise ApiError(401, "INVALID_CREDENTIALS", "Malformed Apple JWT.") from exc
+        if not isinstance(header, dict) or not isinstance(claims, dict):
+            raise ApiError(401, "INVALID_CREDENTIALS", "Malformed Apple JWT.")
 
         kid = str(header.get("kid") or "")
         alg = str(header.get("alg") or "")
         if alg != "RS256" or not kid:
             raise ApiError(401, "INVALID_CREDENTIALS", "Unsupported Apple JWT algorithm.")
 
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                jwks_resp = await client.get("https://appleid.apple.com/auth/keys")
-            jwks = jwks_resp.json().get("keys", []) if jwks_resp.status_code == 200 else []
-        except Exception as exc:
-            raise ApiError(502, "UPSTREAM_ERROR", f"Apple JWKS lookup failed: {exc}") from exc
+        now_jwks = time.time()
+        jwks = (
+            apple_jwks_cache["keys"]
+            if (now_jwks - float(apple_jwks_cache["fetched_at"])) < 3600.0 and apple_jwks_cache["keys"]
+            else None
+        )
+
+        async def _fetch_apple_jwks() -> list[dict[str, Any]]:
+            apple_jwks_cache["last_attempt"] = time.time()
+            try:
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    jwks_resp = await client.get("https://appleid.apple.com/auth/keys")
+                jwks_body = jwks_resp.json() if jwks_resp.status_code == 200 else {}
+                fetched = jwks_body.get("keys", []) if isinstance(jwks_body, dict) else []
+                if fetched:
+                    apple_jwks_cache["keys"] = fetched
+                    apple_jwks_cache["fetched_at"] = time.time()
+                return fetched
+            except ValueError as exc:
+                raise ApiError(502, "UPSTREAM_ERROR", "Apple JWKS returned invalid JSON.") from exc
+            except Exception as exc:
+                raise ApiError(502, "UPSTREAM_ERROR", "Apple JWKS lookup unavailable.") from exc
+
+        if jwks is None:
+            jwks = await _fetch_apple_jwks()
 
         matched_key = next((k for k in jwks if k.get("kid") == kid), None)
+        if not matched_key and (time.time() - float(apple_jwks_cache.get("last_attempt", 0.0))) >= 60.0:
+            jwks = await _fetch_apple_jwks()
+            matched_key = next((k for k in jwks if k.get("kid") == kid), None)
         if not matched_key:
             raise ApiError(401, "INVALID_CREDENTIALS", "Apple signing key not found.")
         signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
-        if not _verify_rs256_pkcs1(signing_input, signature, str(matched_key["n"]), str(matched_key["e"])):
+        try:
+            valid_sig = _verify_rs256_pkcs1(signing_input, signature, str(matched_key["n"]), str(matched_key["e"]))
+        except Exception:
+            valid_sig = False
+        if not valid_sig:
             raise ApiError(401, "INVALID_CREDENTIALS", "Apple JWT signature invalid.")
 
         if str(claims.get("iss") or "") != "https://appleid.apple.com":
             raise ApiError(401, "INVALID_CREDENTIALS", "Invalid Apple issuer.")
-        if str(claims.get("aud") or "") != cfg.apple_client_id:
+        allowed_apple_auds = {a.strip() for a in cfg.apple_client_id.split(",") if a.strip()}
+        if str(claims.get("aud") or "") not in allowed_apple_auds:
             raise ApiError(401, "INVALID_CREDENTIALS", "Apple audience mismatch.")
-        if float(claims.get("exp") or 0) < time.time():
+        now_sec = time.time()
+        try:
+            exp_val = float(claims.get("exp") or 0)
+        except (ValueError, TypeError):
+            exp_val = 0.0
+        if exp_val <= now_sec:
             raise ApiError(401, "INVALID_CREDENTIALS", "Expired Apple identity token.")
+        if claims.get("nbf") is not None:
+            try:
+                if float(claims["nbf"]) > now_sec + 60.0:
+                    raise ApiError(401, "INVALID_CREDENTIALS", "Apple token not yet valid.")
+            except (ValueError, TypeError) as exc:
+                raise ApiError(401, "INVALID_CREDENTIALS", "Malformed Apple JWT timing.") from exc
+        if claims.get("iat") is not None:
+            try:
+                if float(claims["iat"]) > now_sec + 300.0:
+                    raise ApiError(401, "INVALID_CREDENTIALS", "Invalid Apple token issue time.")
+            except (ValueError, TypeError) as exc:
+                raise ApiError(401, "INVALID_CREDENTIALS", "Malformed Apple JWT timing.") from exc
+        if req.nonce:
+            clean_nonce = req.nonce.strip()
+            claim_nonce = str(claims.get("nonce") or "").strip()
+            sha_nonce = hashlib.sha256(clean_nonce.encode("utf-8")).hexdigest()
+            if not claim_nonce or not (
+                hmac.compare_digest(claim_nonce, clean_nonce) or hmac.compare_digest(claim_nonce, sha_nonce)
+            ):
+                raise ApiError(401, "INVALID_CREDENTIALS", "Apple token nonce mismatch.")
         sub = str(claims.get("sub") or "").strip()
         if not sub:
             raise ApiError(401, "INVALID_CREDENTIALS", "Apple token missing subject.")
+        apple_email_verified = (
+            claims.get("email_verified") is True
+            or str(claims.get("email_verified") or "").strip().lower() == "true"
+        )
 
         user, token = db.oauth_login_or_register(
             provider="apple",
             sub=sub,
-            email=claims.get("email"),
+            email=claims.get("email") if apple_email_verified else None,
+            email_verified=apple_email_verified,
             display_name=req.display_name,
             device_id=req.device_id,
             client_app=req.client_app,
             platform=req.platform,
+        )
+        merged_ts, merged_state = _merge_oauth_guest(
+            target_user_id=str(user["user_id"]),
+            guest_token=req.guest_token,
+            client_updated_at=req.client_updated_at,
+            client_state=req.client_state,
         )
         return AuthResponse(
             user_id=str(user["user_id"]),
@@ -562,6 +705,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             email=user.get("email"),
             display_name=user.get("display_name"),
             session_token=token,
+            server_updated_at=merged_ts,
+            merged_state=merged_state,
         )
 
     def _send_reset_email(to_email: str, code: str) -> bool:
@@ -579,7 +724,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 f"{code}\n"
             )
             with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=10) as smtp:
-                smtp.starttls()
+                smtp.starttls(context=ssl.create_default_context())
                 if cfg.smtp_user and cfg.smtp_password:
                     smtp.login(cfg.smtp_user, cfg.smtp_password)
                 smtp.send_message(msg)
@@ -588,21 +733,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return False
 
     @app.post("/v1/auth/password/forgot")
-    async def post_password_forgot(req: ForgotPasswordRequest, request: Request):
+    async def post_password_forgot(
+        req: ForgotPasswordRequest,
+        request: Request,
+        background_tasks: BackgroundTasks,
+    ):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
         created = db.create_password_reset_code(email)
-        sent_email = False
+        smtp_ready = bool(cfg.smtp_host)
         dev_code: str | None = None
         if created is not None:
             code, _ = created
-            sent_email = _send_reset_email(email, code)
+            if smtp_ready:
+                background_tasks.add_task(_send_reset_email, email, code)
             if cfg.expose_dev_reset_code:
                 dev_code = code
         out: dict[str, Any] = {
             "status": "ok",
-            "email_sent": sent_email,
-            "smtp_configured": bool(cfg.smtp_host),
+            # Uniform response avoids disclosing whether an email exists.
+            "email_sent": smtp_ready,
+            "smtp_configured": smtp_ready,
         }
         if dev_code is not None:
             out["dev_code"] = dev_code
@@ -612,7 +763,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_password_reset(req: ResetPasswordRequest, request: Request):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
-        new_pw_hash = hash_password(req.new_password)
+        new_pw_hash = await asyncio.to_thread(hash_password, req.new_password)
         user = db.consume_password_reset_code(email, req.code, new_pw_hash)
         uid = str(user["user_id"])
         token = db.create_session(
@@ -673,7 +824,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         q: str | None = Query(default=None, max_length=100),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0, le=250000),
-        seed: int | None = Query(default=None),
+        seed: int | None = Query(default=None, ge=-2147483648, le=2147483647),
     ):
         return db.query_puzzles(
             theme=theme,
@@ -807,7 +958,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     def _build_ai_prompts(req: AiCoachRequest) -> tuple[str, str, str]:
-        cache_key = f"{cfg.ai_model}|{req.locale}|{req.fen.strip()}|{req.last_move or ''}|{req.best_move or ''}|{req.question.strip().lower()}"
+        board = validate_board_fen(req.fen)
+        norm_fen = board.fen()
+        eval_norm = (req.eval_text or "").strip()
+        cache_key = (
+            f"{cfg.ai_model}|{req.locale}|{norm_fen}|{req.last_move or ''}|{req.best_move or ''}|"
+            f"{eval_norm}|{req.question.strip().lower()}"
+        )
         sys_prompt = (
             "أنت مدرب شطرنج دولي محترف داخل تطبيق ChessMind. "
             "اشرح بالعربية الواضحة والمختصرة (3 إلى 5 جمل كحد أقصى) بالاعتماد حصراً على الـ FEN وتقييم Stockfish المرفقين، ولا تخترع نقلات غير قانونية."
@@ -816,16 +973,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Respond concisely (3–5 sentences max) grounded strictly in the provided FEN and Stockfish evaluation; never hallucinate illegal moves."
         )
         user_msg = (
-            f"FEN: {req.fen}\n"
+            f"FEN: {norm_fen}\n"
             f"Last move: {req.last_move or 'N/A'}\n"
             f"Engine best move: {req.best_move or 'N/A'}\n"
-            f"Engine eval: {req.eval_text or 'N/A'}\n"
+            f"Engine eval: {eval_norm or 'N/A'}\n"
             f"Question: {req.question}"
         )
         return cache_key, sys_prompt, user_msg
 
+    def _consume_ai_quotas(user_info: dict, request: Request, locale: str) -> tuple[str, str]:
+        user_id = str(user_info["user_id"])
+        is_guest = user_info.get("account_type") == "guest"
+        user_cap = cfg.ai_guest_daily_quota if is_guest else cfg.ai_daily_quota_per_user
+        ip = auth.extract_client_ip(request)
+        ip_key = f"ip:{ip}"
+        ok_ip, used_ip, cap_ip = db.consume_ai_quota(ip_key, cfg.ai_ip_daily_quota)
+        if not ok_ip:
+            raise ApiError(
+                429,
+                "AI_QUOTA_EXCEEDED",
+                f"بلغت الحد اليومي للشبكة للمدرب السحابي ({used_ip}/{cap_ip}) — يستمر المدرب المحلي أوفلاين بالعمل مجاناً."
+                if locale == "ar"
+                else f"Daily network cloud AI quota reached ({used_ip}/{cap_ip}) — local offline Stockfish coach stays unlimited.",
+                retry_after_ms=60000,
+            )
+        allowed, used, cap = db.consume_ai_quota(user_id, user_cap)
+        if not allowed:
+            db.refund_ai_quota(ip_key)
+            raise ApiError(
+                429,
+                "AI_QUOTA_EXCEEDED",
+                f"بلغت الحد اليومي للمدرب السحابي ({used}/{cap}) — يستمر المدرب المحلي أوفلاين بالعمل مجاناً، أو أضف مفتاح AI الخاص بك."
+                if locale == "ar"
+                else f"Daily cloud AI quota reached ({used}/{cap}) — local offline Stockfish coach stays unlimited, or add your own AI key.",
+                retry_after_ms=60000,
+            )
+        return user_id, ip_key
+
+    def _refund_ai_quotas(user_id: str, ip_key: str) -> None:
+        db.refund_ai_quota(user_id)
+        db.refund_ai_quota(ip_key)
+
     @app.post("/v1/ai/coach", response_model=AiCoachResponse)
-    async def post_ai_coach(req: AiCoachRequest, user_id: str = Depends(require_user)):
+    async def post_ai_coach(
+        req: AiCoachRequest,
+        request: Request,
+        user_info: dict = Depends(require_user_details),
+    ):
         cache_key, sys_prompt, user_msg = _build_ai_prompts(req)
         if cache_key in ai_coach_cache:
             ai_coach_cache.move_to_end(cache_key)
@@ -858,16 +1052,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 else "Default AI Coach is currently unavailable — you can switch the model or add your own AI API key in Settings.",
             )
 
-        allowed, used, cap = db.consume_ai_quota(user_id, cfg.ai_daily_quota_per_user)
-        if not allowed:
-            raise ApiError(
-                429,
-                "AI_QUOTA_EXCEEDED",
-                f"بلغت الحد اليومي للمدرب السحابي ({used}/{cap}) — يستمر المدرب المحلي أوفلاين بالعمل مجاناً، أو أضف مفتاح AI الخاص بك."
-                if req.locale == "ar"
-                else f"Daily cloud AI quota reached ({used}/{cap}) — local offline Stockfish coach stays unlimited, or add your own AI key.",
-                retry_after_ms=60000,
-            )
+        user_id, ip_key = _consume_ai_quotas(user_info, request, req.locale)
 
         try:
             async with httpx.AsyncClient(timeout=32.0) as client:
@@ -889,7 +1074,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                 )
         except Exception:
-            db.refund_ai_quota(user_id)
+            _refund_ai_quotas(user_id, ip_key)
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
@@ -899,7 +1084,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         if resp.status_code < 200 or resp.status_code >= 300:
-            db.refund_ai_quota(user_id)
+            _refund_ai_quotas(user_id, ip_key)
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
@@ -917,7 +1102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             answer = ""
 
         if not answer:
-            db.refund_ai_quota(user_id)
+            _refund_ai_quotas(user_id, ip_key)
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
@@ -942,7 +1127,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/v1/ai/coach/stream")
-    async def post_ai_coach_stream(req: AiCoachRequest, user_id: str = Depends(require_user)):
+    async def post_ai_coach_stream(
+        req: AiCoachRequest,
+        request: Request,
+        user_info: dict = Depends(require_user_details),
+    ):
         cache_key, sys_prompt, user_msg = _build_ai_prompts(req)
         cached_ans = ai_coach_cache.get(cache_key)
         cached_model = cfg.ai_model
@@ -963,19 +1152,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not cfg.ai_api_key:
             raise ApiError(503, "AI_SERVICE_UNAVAILABLE", "AI Coach unavailable.")
 
-        allowed, used, cap = db.consume_ai_quota(user_id, cfg.ai_daily_quota_per_user)
-        if not allowed:
-            raise ApiError(
-                429,
-                "AI_QUOTA_EXCEEDED",
-                f"Daily cloud AI quota reached ({used}/{cap}).",
-                retry_after_ms=60000,
-            )
+        user_id, ip_key = _consume_ai_quotas(user_info, request, req.locale)
 
         async def _upstream_sse():
             buf: list[str] = []
             in_think = False
             pending = ""
+            emitted_any = False
             try:
                 async with httpx.AsyncClient(timeout=35.0) as client:
                     async with client.stream(
@@ -998,7 +1181,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         },
                     ) as resp:
                         if resp.status_code < 200 or resp.status_code >= 300:
-                            db.refund_ai_quota(user_id)
+                            _refund_ai_quotas(user_id, ip_key)
                             yield f"data: {json.dumps({'error': f'HTTP {resp.status_code}', 'done': True})}\n\n"
                             return
                         async for line in resp.aiter_lines():
@@ -1047,15 +1230,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                         break
                             emit = "".join(out_parts)
                             if emit:
+                                emitted_any = True
                                 buf.append(emit)
                                 yield f"data: {json.dumps({'delta': emit, 'model': cfg.ai_model}, ensure_ascii=False)}\n\n"
                 if not in_think and pending:
+                    emitted_any = True
                     buf.append(pending)
                     yield f"data: {json.dumps({'delta': pending, 'model': cfg.ai_model}, ensure_ascii=False)}\n\n"
-            except Exception as exc:
-                db.refund_ai_quota(user_id)
-                yield f"data: {json.dumps({'error': type(exc).__name__, 'done': True})}\n\n"
-                return
+            except BaseException as exc:
+                if not emitted_any:
+                    _refund_ai_quotas(user_id, ip_key)
+                if isinstance(exc, Exception):
+                    yield f"data: {json.dumps({'error': type(exc).__name__, 'done': True})}\n\n"
+                    return
+                raise
 
             full_answer = "".join(buf).strip()
             if full_answer:
@@ -1067,7 +1255,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except Exception:
                     pass
             else:
-                db.refund_ai_quota(user_id)
+                _refund_ai_quotas(user_id, ip_key)
             yield f"data: {json.dumps({'done': True, 'cached': False, 'model': cfg.ai_model}, ensure_ascii=False)}\n\n"
 
         return StreamingResponse(_upstream_sse(), media_type="text/event-stream")
@@ -1144,6 +1332,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         st = await mp_hub.get_game_state(game_id, user_id)
         if st is None:
             raise ApiError(404, "NOT_FOUND", "Multiplayer game not found.")
+        if st.get("my_side") is None and (
+            st.get("status") == "waiting" or st.get("room_code") is not None
+        ):
+            raise ApiError(403, "FORBIDDEN", "Private room access denied.")
         return st
 
     @app.get("/v1/mp/history")
@@ -1161,45 +1353,81 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "players": players,
         }
 
-    async def _authenticate_ws_connection(websocket: WebSocket) -> dict[str, Any] | None:
-        tok = websocket.query_params.get("token")
-        key_hdr = websocket.headers.get("x-chessmind-key") or tok
+    def _is_ws_origin_allowed(websocket: WebSocket) -> bool:
+        origin = (websocket.headers.get("origin") or "").strip().rstrip("/")
+        if not origin:
+            return True
+        if origin in cfg.cors_allow_origins or local_origin_re.match(origin):
+            return True
+        return False
+
+    async def _safe_ws_close(websocket: WebSocket, code: int) -> None:
+        try:
+            await websocket.close(code=code)
+        except Exception:
+            pass
+
+    async def _authenticate_ws_connection(websocket: WebSocket) -> tuple[dict[str, Any] | None, bool]:
+        await websocket.accept()
+        if not _is_ws_origin_allowed(websocket):
+            await _safe_ws_close(websocket, 4403)
+            return None, True
+        try:
+            auth.check_ip_rate_limit(websocket)  # type: ignore[arg-type]
+        except ApiError:
+            await _safe_ws_close(websocket, 4429)
+            return None, True
+        tok = (websocket.query_params.get("token") or "").strip()
+        if tok:
+            await _safe_ws_close(websocket, 4401)
+            return None, True
+        key_hdr = websocket.headers.get("x-chessmind-key")
         auth_hdr = websocket.headers.get("authorization")
         if key_hdr or auth_hdr:
             try:
-                return auth.authenticate_details(key_hdr, auth_hdr)
+                return auth.authenticate_details(key_hdr, auth_hdr), True
             except ApiError:
-                await websocket.close(code=4401)
-                return None
-        await websocket.accept()
+                await _safe_ws_close(websocket, 4401)
+                return None, True
         try:
-            first_raw = await websocket.receive_text()
+            msg = await asyncio.wait_for(websocket.receive(), timeout=5.0)
+            if msg.get("type") == "websocket.disconnect":
+                return None, True
+            first_raw = msg.get("text")
+            if not isinstance(first_raw, str):
+                await _safe_ws_close(websocket, 1003)
+                return None, True
+            if len(first_raw.encode("utf-8")) > 16384:
+                await _safe_ws_close(websocket, 1009)
+                return None, True
             first_msg = json.loads(first_raw)
         except Exception:
-            await websocket.close(code=4401)
-            return None
+            await _safe_ws_close(websocket, 4401)
+            return None, True
         if not isinstance(first_msg, dict) or first_msg.get("type") != "auth":
-            await websocket.close(code=4401)
-            return None
+            await _safe_ws_close(websocket, 4401)
+            return None, True
         frame_tok = str(first_msg.get("token") or "").strip()
         try:
-            return auth.authenticate_details(frame_tok, None)
+            return auth.authenticate_details(frame_tok, None), True
         except ApiError:
-            await websocket.close(code=4401)
-            return None
+            await _safe_ws_close(websocket, 4401)
+            return None, True
+
+    def _ws_rate_ok(timestamps: list[float], now_mono: float, limit: int = 30, window: float = 10.0) -> bool:
+        cutoff = now_mono - window
+        while timestamps and timestamps[0] < cutoff:
+            timestamps.pop(0)
+        if len(timestamps) >= limit:
+            return False
+        timestamps.append(now_mono)
+        return True
 
     @app.websocket("/v1/mp/lobby/ws")
     async def ws_mp_lobby(websocket: WebSocket):
-        already_accepted = not (
-            websocket.query_params.get("token")
-            or websocket.headers.get("x-chessmind-key")
-            or websocket.headers.get("authorization")
-        )
-        user = await _authenticate_ws_connection(websocket)
+        user, _ = await _authenticate_ws_connection(websocket)
         if user is None:
             return
-        if not already_accepted:
-            await websocket.accept()
 
         uid = str(user["user_id"])
         display_name = websocket.query_params.get("name") or user.get("display_name")
@@ -1208,9 +1436,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             display_name=str(display_name) if display_name is not None else None,
             ws=websocket,
         )
+        msg_times: list[float] = []
         try:
             while True:
-                raw_msg = await websocket.receive_text()
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                raw_msg = msg.get("text")
+                if not isinstance(raw_msg, str):
+                    await _safe_ws_close(websocket, 1003)
+                    break
+                if len(raw_msg.encode("utf-8")) > 16384:
+                    await websocket.send_text(json.dumps({"type": "error", "code": "FRAME_TOO_LARGE", "message": "Frame exceeds 16 KB."}))
+                    await _safe_ws_close(websocket, 1009)
+                    break
+                if not _ws_rate_ok(msg_times, time.monotonic()):
+                    await websocket.send_text(json.dumps({"type": "error", "code": "RATE_LIMITED", "message": "Too many messages."}))
+                    continue
                 try:
                     payload = json.loads(raw_msg)
                 except Exception:
@@ -1228,30 +1470,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.websocket("/v1/mp/ws/{game_id}")
     async def ws_mp_game(websocket: WebSocket, game_id: str):
-        already_accepted = not (
-            websocket.query_params.get("token")
-            or websocket.headers.get("x-chessmind-key")
-            or websocket.headers.get("authorization")
-        )
-        user = await _authenticate_ws_connection(websocket)
+        user, _ = await _authenticate_ws_connection(websocket)
         if user is None:
             return
 
         uid = str(user["user_id"])
         initial = await mp_hub.get_game_state(game_id, uid)
         if initial is None:
-            await websocket.close(code=4404)
+            await _safe_ws_close(websocket, 4404)
+            return
+        if initial.get("my_side") is None and (
+            initial.get("status") == "waiting" or initial.get("room_code") is not None
+        ):
+            await _safe_ws_close(websocket, 4403)
             return
 
-        if not already_accepted:
-            await websocket.accept()
-        was_disconnected = mp_hub.register_socket(game_id, websocket, uid)
+        was_disconnected = await mp_hub.register_socket(game_id, websocket, uid)
         if was_disconnected:
             await mp_hub.broadcast_opponent_status(game_id, uid, connected=True)
+        msg_times: list[float] = []
         try:
             await websocket.send_text(json.dumps({"type": "state", "game": initial}, ensure_ascii=False))
             while True:
-                raw_msg = await websocket.receive_text()
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                raw_msg = msg.get("text")
+                if not isinstance(raw_msg, str):
+                    await _safe_ws_close(websocket, 1003)
+                    break
+                if len(raw_msg.encode("utf-8")) > 16384:
+                    await websocket.send_text(json.dumps({"type": "error", "code": "FRAME_TOO_LARGE", "message": "Frame exceeds 16 KB."}))
+                    await _safe_ws_close(websocket, 1009)
+                    break
+                if not _ws_rate_ok(msg_times, time.monotonic()):
+                    await websocket.send_text(json.dumps({"type": "error", "code": "RATE_LIMITED", "message": "Too many messages."}))
+                    continue
                 try:
                     payload = json.loads(raw_msg)
                 except Exception:
@@ -1265,13 +1519,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except WebSocketDisconnect:
             pass
         finally:
-            disconnected_uid = mp_hub.unregister_socket(game_id, websocket)
+            disconnected_uid = await mp_hub.unregister_socket(game_id, websocket)
             if disconnected_uid:
                 await mp_hub.broadcast_opponent_status(game_id, disconnected_uid, connected=False)
 
+    def _validate_day_utc(raw: str | None) -> str:
+        clean = (raw or "").strip()
+        today = datetime.now(timezone.utc).date()
+        if not clean:
+            return today.strftime("%Y-%m-%d")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", clean):
+            raise ApiError(422, "VALIDATION_ERROR", "day_utc must be YYYY-MM-DD.")
+        try:
+            parsed = datetime.strptime(clean, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise ApiError(422, "VALIDATION_ERROR", "Invalid day_utc date.") from exc
+        if parsed > today + timedelta(days=1) or parsed.year < 2020:
+            raise ApiError(422, "VALIDATION_ERROR", "day_utc out of valid range.")
+        return clean
+
     @app.post("/v1/daily/attempt")
     async def post_daily_attempt(req: DailyAttemptRequest, user_id: str = Depends(require_user)):
-        day_utc = (req.day_utc or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        day_utc = _validate_day_utc(req.day_utc)
         return db.record_daily_attempt(
             day_utc=day_utc,
             user_id=user_id,
@@ -1282,14 +1551,68 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/v1/daily/stats")
     async def get_daily_stats_endpoint(day_utc: str | None = None, user_id: str = Depends(require_user)):
-        day = (day_utc or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        day = _validate_day_utc(day_utc)
         return db.get_daily_stats(day, user_id)
+
+    @app.get("/auth/lichess", response_class=HTMLResponse)
+    async def get_lichess_oauth_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+    ):
+        """Lightweight Lichess PKCE callback page for Web / fallback browser redirects."""
+        payload_json = (
+            json.dumps(
+                {"code": code or "", "state": state or "", "error": error or ""},
+                ensure_ascii=False,
+            )
+            .replace("&", "\\u0026")
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
+        return HTMLResponse(
+            content=f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChessMind — Lichess Auth</title></head>
+<body style="font-family:system-ui,sans-serif;background:#101419;color:#F6F4F1;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
+  <div style="max-width:440px;padding:24px;border-radius:16px;background:#1A1F26;border:1px solid #2C3340;">
+    <h2 style="margin-top:0;">ChessMind · Lichess</h2>
+    <p id="msg" style="color:#C7CCD6;">Completing Lichess authorization…</p>
+    <code id="codeBox" style="display:none;padding:8px 12px;background:#101419;border-radius:8px;word-break:break-all;"></code>
+  </div>
+  <script>
+    const d = {payload_json};
+    if (d.error) {{
+      document.getElementById('msg').textContent = 'Authorization cancelled or failed: ' + d.error;
+    }} else if (d.code) {{
+      if (window.opener && !window.opener.closed) {{
+        try {{ window.opener.postMessage({{ type: 'chessmind-lichess-oauth', code: d.code, state: d.state }}, window.location.origin); }} catch (_) {{}}
+      }}
+      document.getElementById('msg').textContent = 'Authorization received! You can return to ChessMind.';
+      const box = document.getElementById('codeBox');
+      box.style.display = 'inline-block';
+      box.textContent = d.code;
+    }} else {{
+      document.getElementById('msg').textContent = 'No authorization code found.';
+    }}
+  </script>
+</body>
+</html>""",
+            status_code=200,
+        )
 
     @app.post("/v1/games/share")
     async def post_share_game(req: ShareGameRequest, request: Request, user_id: str = Depends(require_user)):
         parsed = chess.pgn.read_game(io.StringIO(req.pgn))
-        if parsed is None:
+        if parsed is None or parsed.errors:
             raise ApiError(422, "VALIDATION_ERROR", "Invalid PGN payload.")
+        b = parsed.board()
+        for mv in parsed.mainline_moves():
+            if mv not in b.legal_moves:
+                raise ApiError(422, "VALIDATION_ERROR", "PGN contains illegal moves.")
+            b.push(mv)
         created = db.create_shared_game(
             user_id=user_id,
             title=req.title,
@@ -1302,7 +1625,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         sid = str(created["share_id"])
         path = f"/g/{sid}"
-        base = str(request.base_url).rstrip("/")
+        base = cfg.public_base_url or str(request.base_url).rstrip("/")
         return {
             "share_id": sid,
             "path": path,
@@ -1361,7 +1684,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(default=50, ge=1, le=100),
         user_id: str = Depends(require_user),
     ):
-        return db.get_leaderboard(board=board, viewer_user_id=user_id, limit=limit)
+        return await asyncio.to_thread(db.get_leaderboard, board=board, viewer_user_id=user_id, limit=limit)
 
     @app.get("/v1/social/clubs")
     async def get_social_clubs(

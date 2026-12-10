@@ -71,7 +71,13 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               title: 'Local Game',
               white: next.playerSide == Side.white ? 'You' : next.botLevel.nameEn,
               black: next.playerSide == Side.black ? 'You' : next.botLevel.nameEn,
-              result: '*',
+              result: next.pgnString().contains('Result "1-0"')
+                  ? '1-0'
+                  : (next.pgnString().contains('Result "0-1"')
+                        ? '0-1'
+                        : (next.pgnString().contains('Result "1/2-1/2"')
+                              ? '1/2-1/2'
+                              : '*')),
               pgn: finishedPgn,
               playedAtIso: DateTime.now().toIso8601String(),
               mode: 'ai',
@@ -83,6 +89,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               maxCards: 3,
               maxGamesToScan: 1,
             ).then((cards) {
+              if (!mounted) return;
               final statsCtrl = ref.read(userStatsProvider.notifier);
               for (final c in cards) {
                 statsCtrl.upsertMistakeCard(c);
@@ -99,8 +106,10 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
     final displayedPos = play.displayedPosition;
     final canInteract =
         !play.isGameOver && !play.isEngineThinking && play.isViewingLive;
+    final allowPremove =
+        !play.isGameOver && !play.isLocalTwoPlayer && play.isViewingLive;
 
-    final playerSide = !canInteract
+    final playerSide = (!canInteract && !allowPremove)
         ? PlayerSide.none
         : (play.isLocalTwoPlayer
               ? PlayerSide.both
@@ -119,7 +128,8 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
     if (coachFb != null &&
         coachFb.showWhyArrow &&
         coachFb.bestMoveUci != null &&
-        play.isViewingLive) {
+        play.isViewingLive &&
+        (play.history.length - coachFb.ply) <= 1) {
       final bestMove = Move.parse(coachFb.bestMoveUci!);
       if (bestMove is NormalMove) {
         shapes.add(
@@ -182,14 +192,18 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              isAr ? 'العب' : 'Play',
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
+            Flexible(
+              child: Text(
+                isAr ? 'العب' : 'Play',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20),
+              ),
             ),
             if (play.isChess960 && play.chess960Position != null) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
@@ -208,14 +222,14 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         ),
         actions: [
           Padding(
-            padding: const EdgeInsetsDirectional.only(end: 4),
+            padding: const EdgeInsetsDirectional.only(end: 2),
             child: InkWell(
               borderRadius: BorderRadius.circular(20),
               onTap: () => ref
                   .read(settingsProvider.notifier)
                   .setPlayMode(settings.isCoachingMode ? 'match' : 'coaching'),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(20),
@@ -233,7 +247,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                           : Icons.emoji_events_outlined,
                       size: 14,
                     ),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 4),
                     Text(
                       settings.isCoachingMode
                           ? (isAr ? 'تدريب' : 'Coach')
@@ -249,16 +263,32 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             ),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            tooltip: isAr ? 'معارك الزعماء' : 'Boss Battles',
+            onPressed: () => context.push('/boss-battles'),
+            icon: const Icon(Icons.shield_moon_rounded),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: isAr ? 'اللعب أونلاين' : 'Online Multiplayer',
             onPressed: () => context.push('/multiplayer'),
             icon: const Icon(Icons.public_rounded),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: s.newGame,
             onPressed: () => _openNewGameSheet(context, play, ctrl, s, isAr),
             icon: const Icon(Icons.add_circle_outline_rounded),
           ),
           PopupMenuButton<String>(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: isAr ? 'خيارات أخرى' : 'Other options',
             icon: const Icon(Icons.more_horiz_rounded),
             onSelected: (choice) {
@@ -403,13 +433,17 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                     boardTheme: settings.boardTheme,
                     pieceSet: settings.pieceSet,
                     showCoordinates: settings.showCoordinates,
+                    enablePremoves: allowPremove,
+                    onPremoveChanged: ctrl.setPremove,
                     shapes: shapes,
                     onMove: (move, {viaDragAndDrop}) => ctrl.onUserMove(move),
                     gameData: GameData(
                       fen: displayedPos.fen,
                       playerSide: playerSide,
                       sideToMove: displayedPos.turn,
-                      validMoves: canInteract ? play.displayedValidMoves : const {},
+                      validMoves: (canInteract || allowPremove)
+                          ? play.displayedValidMoves
+                          : const {},
                       lastMove: play.displayedLastMove,
                       kingSquareInCheck: displayedPos.isCheck
                           ? displayedPos.board.kingOf(displayedPos.turn)
@@ -476,7 +510,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 ),
                 Expanded(
                   child: _ToolButton(
-                    icon: Icons.chevron_left_rounded,
+                    icon: isAr
+                        ? Icons.chevron_right_rounded
+                        : Icons.chevron_left_rounded,
                     label: isAr ? 'السابق' : 'Prev',
                     onTap: play.viewPly > 0
                         ? () => ctrl.jumpToPly(play.viewPly - 1)
@@ -485,7 +521,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 ),
                 Expanded(
                   child: _ToolButton(
-                    icon: Icons.chevron_right_rounded,
+                    icon: isAr
+                        ? Icons.chevron_left_rounded
+                        : Icons.chevron_right_rounded,
                     label: isAr ? 'التالي' : 'Next',
                     onTap: play.viewPly < play.history.length
                         ? () => ctrl.jumpToPly(play.viewPly + 1)
@@ -503,7 +541,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                             ref
                                 .read(reviewControllerProvider.notifier)
                                 .analyzePgn(play.pgnString());
-                            context.go('/review');
+                            context.go('/games');
                           }
                         : (play.history.isNotEmpty ? ctrl.resign : null),
                   ),
@@ -802,6 +840,14 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
   }
 
   String _outcomeText(PlayState play, AppStrings s) {
+    if (play.ruleDrawReason == 'threefold') {
+      return ref.read(settingsProvider).isArabic
+          ? 'تعادل بتكرار النقلات ثلاثاً'
+          : 'Draw by Threefold Repetition';
+    }
+    if (play.ruleDrawReason == 'fiftyMove') {
+      return s.fiftyMoveDraw;
+    }
     if (play.isDrawAgreed) {
       return ref.read(settingsProvider).isArabic
           ? 'تعادل بالاتفاق'
@@ -1128,6 +1174,19 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                   label: Text(s.startGame),
                 ),
                 const SizedBox(height: 10),
+                FilledButton.tonalIcon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    context.push('/boss-battles');
+                  },
+                  icon: const Icon(Icons.shield_moon_rounded),
+                  label: Text(
+                    isAr
+                        ? 'معارك الزعماء — 5 مراحل'
+                        : 'Boss Battles — 5 Stages',
+                  ),
+                ),
+                const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: () {
                     Navigator.of(ctx).pop();

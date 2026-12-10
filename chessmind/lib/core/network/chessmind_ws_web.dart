@@ -87,7 +87,7 @@ Future<ChessMindWebSocket> connectChessMindWebSocket(
     if (!completer.isCompleted) {
       // If no ?token= in URL and bearer header provided, send first-frame auth.
       if (!uri.queryParameters.containsKey('token') && headers != null) {
-        final key = headers['X-ChessMind-Key'] ?? headers['Authorization'];
+        final key = headers['Authorization'];
         if (key is String && key.isNotEmpty) {
           final rawTok = key.startsWith('Bearer ') ? key.substring(7) : key;
           ws.send(jsonEncode({'type': 'auth', 'token': rawTok}));

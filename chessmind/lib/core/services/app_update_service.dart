@@ -77,6 +77,8 @@ class AppUpdateService {
         }
       }
 
+      final hasApk = decoded['has_apk'] as bool?;
+      final editionAvailable = edMap?['available'] as bool? ?? hasApk ?? true;
       final relPath = (edMap?['download_path'] as String?)?.trim();
       final fallbackPath =
           slug == 'lite' ? '/download/chessmind-lite.apk' : '/download/chessmind-full.apk';
@@ -90,7 +92,7 @@ class AppUpdateService {
         latestVersion: latestVersion,
         latestVersionCode: latestVc,
         currentVersionCode: localVc,
-        hasUpdate: latestVc > localVc,
+        hasUpdate: latestVc > localVc && editionAvailable,
         editionSlug: slug,
         downloadUrl: downloadUrl,
         filename: (edMap?['filename'] as String?)?.trim() ??
@@ -158,12 +160,14 @@ class AvailableUpdateNotifier extends Notifier<AppUpdateCheckResult?> {
       baseUrl: settings.serverBaseUrl,
       client: client,
     );
-    await prefs.setString(
-      _kLastUpdateCheckIso,
-      DateTime.now().toUtc().toIso8601String(),
-    );
-    if (res != null && res.hasUpdate) {
-      state = res;
+    if (res != null) {
+      await prefs.setString(
+        _kLastUpdateCheckIso,
+        DateTime.now().toUtc().toIso8601String(),
+      );
+      if (res.hasUpdate) {
+        state = res;
+      }
     }
     return res;
   }

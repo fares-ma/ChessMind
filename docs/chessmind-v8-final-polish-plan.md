@@ -1,3 +1,5 @@
+> **[Historical Roadmap — v8.1]** Completed and superseded by `v8.9.0+17` (`CHESSMIND_GUIDE.md`, `GLOSSARY.md`, and `chessmind/pubspec.yaml` are authoritative).
+
 # ChessMind v8.1 — Pure Lotus Final Polish & Completeness Roadmap
 
 Saved as the permanent implementation specification & checklist for completing every remaining gap, cleanup, and high-impact upgrade cleanly in verified milestones.

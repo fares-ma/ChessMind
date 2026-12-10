@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/network/chessmind_api_client.dart';
+import '../../core/services/syzygy_tablebase_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
@@ -16,7 +18,9 @@ import '../../data/endgames_data.dart';
 import '../train/playout_and_position_lab_screen.dart';
 
 class EndgamesScreen extends ConsumerWidget {
-  const EndgamesScreen({super.key});
+  const EndgamesScreen({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -27,30 +31,7 @@ class EndgamesScreen extends ConsumerWidget {
     final drillsList =
         ref.watch(endgamesDatabaseProvider).value ?? kEndgameDrills;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          s.endgamesTitle,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 14),
-            child: Chip(
-              avatar: const Icon(
-                Icons.verified_rounded,
-                size: 16,
-                color: AppColors.emerald,
-              ),
-              label: Text(
-                '${stats.completedEndgameIds.length}/${drillsList.length}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: LayoutBuilder(
+    final body = LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 680;
           final horizontalPad = math.max(16.0, (constraints.maxWidth - 980) / 2);
@@ -210,7 +191,32 @@ class EndgamesScreen extends ConsumerWidget {
             ),
           );
         },
+      );
+    if (embedded) return body;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          s.endgamesTitle,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 14),
+            child: Chip(
+              avatar: const Icon(
+                Icons.verified_rounded,
+                size: 16,
+                color: AppColors.emerald,
+              ),
+              label: Text(
+                '${stats.completedEndgameIds.length}/${drillsList.length}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
       ),
+      body: body,
     );
   }
 }
@@ -247,17 +253,23 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   String? _resultBanner;
   bool _succeeded = false;
   int _sessionToken = 0;
+  ApiSyzygyProbeResponse? _syzygyStatus;
+  String _syzygyFenKey = '';
 
   @override
   void initState() {
     super.initState();
-    _loadDrill(widget.drill);
+    _loadDrill(widget.drill, fromInit: true);
   }
 
-  void _loadDrill(EndgameDrill drill) {
-    _sessionToken++;
+  void _loadDrill(EndgameDrill drill, {bool fromInit = false}) {
+    final token = ++_sessionToken;
     _drill = drill;
-    _position = Chess.fromSetup(Setup.parseFen(drill.fen));
+    try {
+      _position = Chess.fromSetup(Setup.parseFen(drill.fen));
+    } catch (_) {
+      _position = Chess.initial;
+    }
     _posBeforeMistake = null;
     _recommendedBeforeMistake = null;
     _showWhyMovesUci = const [];
@@ -270,9 +282,82 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     _thinking = false;
     _resultBanner = null;
     _succeeded = false;
-    if (_position.turn != _drill.playerSide) {
-      _playEngineReply();
+    _syzygyStatus = null;
+    _syzygyFenKey = '';
+    if (!fromInit && mounted) {
+      setState(() {});
     }
+    if (_position.turn != _drill.playerSide) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && token == _sessionToken) _playEngineReply();
+      });
+    } else if (_position.board.pieces.length <= 7) {
+      Future.microtask(() {
+        if (mounted && token == _sessionToken) {
+          _refreshSyzygyIfEligible(_position);
+        }
+      });
+    }
+  }
+
+  Future<void> _refreshSyzygyIfEligible(Position pos) async {
+    if (pos.board.pieces.length > 7) {
+      if (_syzygyStatus != null && mounted) {
+        setState(() {
+          _syzygyStatus = null;
+          _syzygyFenKey = '';
+        });
+      }
+      return;
+    }
+    final fen = pos.fen;
+    if (_syzygyFenKey == fen) return;
+    _syzygyFenKey = fen;
+    final token = _sessionToken;
+    final res = await ref.read(syzygyTablebaseProvider).probe(fen);
+    if (!mounted || token != _sessionToken || _syzygyFenKey != fen) return;
+    setState(() => _syzygyStatus = res);
+  }
+
+  static int? _syzygyWdlForPlayer(
+    String category,
+    Side playerSide,
+    Side sideToMove,
+  ) {
+    final int raw;
+    switch (category) {
+      case 'win':
+      case 'maybe-win':
+      case 'cursed-win':
+        raw = 1;
+      case 'draw':
+        raw = 0;
+      case 'loss':
+      case 'maybe-loss':
+      case 'blessed-loss':
+        raw = -1;
+      default:
+        return null;
+    }
+    return sideToMove == playerSide ? raw : -raw;
+  }
+
+  String? _formatSyzygyLabel(bool isAr) {
+    final st = _syzygyStatus;
+    if (st == null || _position.board.pieces.length > 7) return null;
+    final score = _syzygyWdlForPlayer(
+      st.category,
+      _drill.playerSide,
+      _position.turn,
+    );
+    if (score == null) return null;
+    final statusWord = switch (score) {
+      1 => isAr ? 'فوز نظري' : 'Theoretical Win',
+      0 => isAr ? 'تعادل نظري' : 'Theoretical Draw',
+      _ => isAr ? 'خسارة نظري' : 'Theoretical Loss',
+    };
+    final dtzPart = st.dtz != null ? ' • DTZ ${st.dtz!.abs()}' : '';
+    return 'Syzygy: $statusWord$dtzPart';
   }
 
   Position get _displayedPosition {
@@ -380,9 +465,46 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       return;
     }
 
-    // Check for tactical/positional blunder so player gets Lotus "Show why" + undo option
+    // Check theoretical Syzygy tablebase WDL drop first for <= 7 pieces
     final token = _sessionToken;
+    setState(() => _thinking = true);
     try {
+      if (prevPos.board.pieces.length <= 7 &&
+          nextPos.board.pieces.length <= 7) {
+        final syz = ref.read(syzygyTablebaseProvider);
+        final syzBefore = await syz.probe(prevPos.fen);
+        final syzAfter = await syz.probe(nextPos.fen);
+        if (!mounted || token != _sessionToken) return;
+        if (syzAfter != null) {
+          setState(() {
+            _syzygyStatus = syzAfter;
+            _syzygyFenKey = nextPos.fen;
+          });
+        }
+        if (syzBefore != null && syzAfter != null) {
+          final bRank = _syzygyWdlForPlayer(
+            syzBefore.category,
+            _drill.playerSide,
+            prevPos.turn,
+          );
+          final aRank = _syzygyWdlForPlayer(
+            syzAfter.category,
+            _drill.playerSide,
+            nextPos.turn,
+          );
+          if (bRank != null && aRank != null && aRank < bRank) {
+            setState(() {
+              _thinking = false;
+              _posBeforeMistake = prevPos;
+              _recommendedBeforeMistake = syzBefore.bestMoveUci != null
+                  ? Move.parse(syzBefore.bestMoveUci!)
+                  : null;
+              _mistakeWarning = true;
+            });
+            return;
+          }
+        }
+      }
       final engine = ref.read(chessEngineProvider);
       if (engine.isNativeStockfish) {
         final evBefore = await engine.evaluate(
@@ -399,8 +521,9 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
         final bCp = evBefore.effectiveCentipawns();
         final aCp = evAfter.effectiveCentipawns();
         final loss = _drill.playerSide == Side.white ? (bCp - aCp) : (aCp - bCp);
-        if (loss >= 220 && evBefore.bestMoveUci != norm.uci) {
+        if (loss >= 220 && !isSameMove(prevPos, evBefore.bestMoveUci, norm.uci)) {
           setState(() {
+            _thinking = false;
             _posBeforeMistake = prevPos;
             _recommendedBeforeMistake = evBefore.bestMoveUci != null
                 ? Move.parse(evBefore.bestMoveUci!)
@@ -410,8 +533,13 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           return;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted && token == _sessionToken) {
+        setState(() => _thinking = false);
+      }
+    }
 
+    if (!mounted || token != _sessionToken) return;
     await _playEngineReply();
   }
 
@@ -433,6 +561,9 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
             _lastMove = norm;
           });
           _checkCompletion(nextPos);
+          if (!nextPos.isGameOver) {
+            _refreshSyzygyIfEligible(nextPos);
+          }
         }
       }
     } finally {
@@ -477,13 +608,14 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           hapticsEnabled: settings.hapticsEnabled,
         );
     final token = _sessionToken;
+    final fen = _position.fen;
     final engine = ref.read(chessEngineProvider);
     final eval = await engine.evaluate(
-      _position.fen,
+      fen,
       depth: 10,
       moveTimeMs: 400,
     );
-    if (!mounted || token != _sessionToken) return;
+    if (!mounted || token != _sessionToken || _position.fen != fen) return;
     if (eval.bestMoveUci != null) {
       final m = Move.parse(eval.bestMoveUci!);
       if (m != null) setState(() => _hintMove = m);
@@ -563,11 +695,15 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
               );
             }
 
-            final goalHeader = _drill.goal == EndgameGoal.draw
+            final syzygyText = _formatSyzygyLabel(isAr);
+            final baseGoalHeader = _drill.goal == EndgameGoal.draw
                 ? (isAr
                     ? 'الوضع تعادل. حاول الصمود لـ $_drawSurviveTargetMoves نقلة! ($_playerMovesCount/$_drawSurviveTargetMoves)'
                     : 'This is a draw. Try to survive $_drawSurviveTargetMoves moves! ($_playerMovesCount/$_drawSurviveTargetMoves)')
                 : '${isAr ? 'العب من أجل الفوز!' : 'Play to win!'} • ${_drill.goalText(isAr)}';
+            final goalHeader = syzygyText != null
+                ? '$baseGoalHeader • $syzygyText'
+                : baseGoalHeader;
 
             return Align(
               alignment: Alignment.topCenter,
@@ -641,11 +777,14 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   }
 
   Widget _buildObjectiveCard(AppStrings s, bool isAr) {
-    final goalHeader = _drill.goal == EndgameGoal.draw
+    final syzygyText = _formatSyzygyLabel(isAr);
+    final baseGoalHeader = _drill.goal == EndgameGoal.draw
         ? (isAr
             ? 'الوضع تعادل. حاول الصمود لـ $_drawSurviveTargetMoves نقلة! ($_playerMovesCount/$_drawSurviveTargetMoves)'
             : 'This is a draw. Try to survive $_drawSurviveTargetMoves moves! ($_playerMovesCount/$_drawSurviveTargetMoves)')
         : '${isAr ? 'العب من أجل الفوز!' : 'Play to win!'} • ${_drill.goalText(isAr)}';
+    final goalHeader =
+        syzygyText != null ? '$baseGoalHeader\n$syzygyText' : baseGoalHeader;
 
     return Card(
       child: Padding(
@@ -868,9 +1007,9 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
                     : kEndgameDrills;
                 final curIdx = pool.indexWhere((d) => d.id == _drill.id);
                 final next = pool[(curIdx + 1) % pool.length];
-                setState(() => _loadDrill(next));
+                _loadDrill(next);
               } else {
-                setState(() => _loadDrill(_drill));
+                _loadDrill(_drill);
               }
             },
             icon: Icon(

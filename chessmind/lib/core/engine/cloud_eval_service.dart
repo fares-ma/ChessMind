@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -53,7 +54,7 @@ class CloudEvalResult {
 class CloudEvalService {
   static const Duration _timeout = Duration(seconds: 8);
   static const int _maxCacheEntries = 256;
-  static const String _userAgent = 'ChessMind/4.0';
+  static const String _userAgent = 'ChessMind/8.9';
 
   final LinkedHashMap<String, CloudEvalResult> _cache =
       LinkedHashMap<String, CloudEvalResult>();
@@ -135,8 +136,8 @@ class CloudEvalService {
       final res = await http
           .get(
             uri,
-            headers: const {
-              'User-Agent': _userAgent,
+            headers: {
+              if (!kIsWeb) 'User-Agent': _userAgent,
               'Accept': 'application/json',
             },
           )

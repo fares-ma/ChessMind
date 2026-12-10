@@ -14,11 +14,11 @@
 
 ### Highlights
 
-- **Minimalist Adaptive UI (Phone + Tablet)**: Apple Obsidian dark/light themes, one-hand phone navigation, split-pane tablet analysis cockpit, and **Ultra Performance Mode** for steady 60fps on budget devices.
+- **Minimalist Adaptive UI (Phone + Tablet + Web Wasm)**: Apple Obsidian dark/light themes, Liquid Glass translucent bottom navigation, one-hand phone navigation, split-pane tablet analysis cockpit, and **Reduce Visual Effects** mode for steady 60fps on budget devices.
 - **Native Rust Core (`chessmind_rs`)**: Sub-millisecond bitboard tactical motif detection (forks, pins, skewers, back-rank mates) and PGN/Chess.com/Lichess batch analytics via `dart:ffi`.
-- **100% Offline-First + Zero-Wait Cloud Sync**: Local SQLite database (`chessmind_local.db`), embedded Stockfish (`multistockfish`), 65 studio audio assets (17 SFX + 48 bilingual neural voice coach clips), and a 30-second offline circuit breaker.
+- **100% Offline-First + Zero-Wait Cloud Sync**: Local SQLite database (`chessmind_local.db` with 181,719 adaptive puzzles), embedded Stockfish 19 Full NNUE (with Light NNUE fallback), 77 studio audio assets (17 SFX + 60 bilingual neural voice coach clips in MSA `ar-SA` + English), and a 30-second offline circuit breaker.
 - **Built-In AI Chess Coach + Full BYOK**: Zero-config server proxy powered by **`SovereignEG/Qwen3.8-27B-FP8`**, with full user freedom to configure **Google Gemini, OpenAI, Anthropic Claude, or any custom OpenAI-compatible API/model/endpoint** in Settings.
-- **Structured Curriculum & Analytics**: 162 interactive lessons across 14 chapters, 60 canonical endgames, 183,954 cloud puzzles, 2,021,371 opening positions, 3-bucket mistake flashcards, and Chess.com / Lichess game import & analytics.
+- **Structured Curriculum & Personal Analytics (`v8.9.0+17`)**: 162 interactive lessons across 14 chapters, Today's Workout daily habit loop + streak recovery, Personal Game-Driven Opening Repertoire, 64 canonical endgames with 7-piece Syzygy verification, 2,021,371 opening positions (`CMBOOK1`), 3-bucket mistake flashcards, and Chess.com / Lichess game import & analytics.
 
 ---
 
@@ -29,9 +29,9 @@ Chess/
 ├── chessmind/                 # Flagship Flutter app (Android, iOS, Windows)
 │   ├── lib/                   # Riverpod state, GoRouter, Apple Obsidian theme, features
 │   ├── native/chessmind_rs/   # Native Rust FFI core (tactics + PGN analytics)
-│   ├── assets/                # 65 SFX/Voice clips + local SQLite + curriculum packs
-│   └── test/                  # 93 unit, widget, responsive & FFI tests
-├── server/                    # FastAPI + Stockfish 17 backend & bilingual landing page
+│   ├── assets/                # 77 SFX/Voice clips + local SQLite + curriculum packs
+│   └── test/                  # Unit, widget, responsive, FFI & v8.9 parity tests
+├── server/                    # FastAPI + Stockfish 19 backend & bilingual landing page
 │   ├── app/                   # REST API (/v1/*), AI Coach proxy, landing.py, static assets
 │   └── tests/                 # Pytest suite
 ├── shared/                    # OpenAPI contract, shared bilingual curriculum & ETL scripts

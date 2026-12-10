@@ -98,7 +98,22 @@ class LocalChessDb {
   Database? _db;
   Future<Database?>? _openFuture;
 
-  Future<Database?> open() => _openFuture ??= _doOpen();
+  Future<Database?> open() {
+    final existing = _openFuture;
+    if (existing != null) return existing;
+    final future = _doOpen();
+    _openFuture = future;
+    future.then((db) {
+      if (db == null && identical(_openFuture, future)) {
+        _openFuture = null;
+      }
+    }, onError: (_) {
+      if (identical(_openFuture, future)) {
+        _openFuture = null;
+      }
+    });
+    return future;
+  }
 
   Future<Database?> _doOpen() async {
     if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS && !Platform.isMacOS)) {
@@ -106,9 +121,24 @@ class LocalChessDb {
     }
     try {
       final dir = await getApplicationSupportDirectory();
-      final dbPath = p.join(dir.path, 'chessmind_local_v$_schemaAssetStamp.db');
+      final currentName = 'chessmind_local_v$_schemaAssetStamp.db';
+      final dbPath = p.join(dir.path, currentName);
       final f = File(dbPath);
       if (!await f.exists() || (await f.length()) < 100000) {
+        try {
+          if (await dir.exists()) {
+            await for (final entity in dir.list()) {
+              if (entity is File) {
+                final name = p.basename(entity.path);
+                if (name.startsWith('chessmind_local') &&
+                    name.endsWith('.db') &&
+                    name != currentName) {
+                  await entity.delete();
+                }
+              }
+            }
+          }
+        } catch (_) {}
         final data = await rootBundle.load('assets/data/chessmind_local.db.gz');
         final gzBytes = data.buffer.asUint8List(
           data.offsetInBytes,
@@ -117,8 +147,18 @@ class LocalChessDb {
         final rawBytes = await Isolate.run(() => gzip.decode(gzBytes));
         await f.parent.create(recursive: true);
         final tmp = File('$dbPath.tmp');
-        await tmp.writeAsBytes(rawBytes, flush: true);
-        await tmp.rename(dbPath);
+        try {
+          await tmp.writeAsBytes(rawBytes, flush: true);
+          if (await f.exists()) {
+            await f.delete();
+          }
+          await tmp.rename(dbPath);
+        } catch (_) {
+          try {
+            if (await tmp.exists()) await tmp.delete();
+          } catch (_) {}
+          rethrow;
+        }
       }
       _db = await openDatabase(dbPath, readOnly: true);
       return _db;
@@ -134,22 +174,30 @@ class LocalChessDb {
     int maxElo = 3000,
     int limit = 25,
     int offset = 0,
+    Set<String> excludeIds = const {},
+    bool randomize = true,
   }) async {
     final db = await open();
     if (db == null) return const [];
     try {
+      final hasTheme = theme != null && theme.isNotEmpty && theme != 'all';
+      final orderClause = randomize
+          ? 'RANDOM()'
+          : (hasTheme ? 'pt.rating ASC' : 'rating ASC');
+      final fetchLimit =
+          excludeIds.isEmpty ? limit : (limit * 3).clamp(limit, 250);
       final List<Map<String, Object?>> rows;
-      if (theme != null && theme.isNotEmpty && theme != 'all') {
+      if (hasTheme) {
         rows = await db.rawQuery(
           '''
           SELECT p.id, p.fen, p.rating, p.moves_uci, p.themes
           FROM puzzle_themes pt
           JOIN puzzles p ON p.id = pt.puzzle_id
           WHERE pt.theme = ? AND pt.rating BETWEEN ? AND ?
-          ORDER BY pt.rating ASC
+          ORDER BY $orderClause
           LIMIT ? OFFSET ?
           ''',
-          [theme, minElo, maxElo, limit, offset],
+          [theme, minElo, maxElo, fetchLimit, offset],
         );
       } else {
         rows = await db.rawQuery(
@@ -157,13 +205,13 @@ class LocalChessDb {
           SELECT id, fen, rating, moves_uci, themes
           FROM puzzles
           WHERE rating BETWEEN ? AND ?
-          ORDER BY rating ASC
+          ORDER BY $orderClause
           LIMIT ? OFFSET ?
           ''',
-          [minElo, maxElo, limit, offset],
+          [minElo, maxElo, fetchLimit, offset],
         );
       }
-      return rows
+      final allMapped = rows
           .map((r) {
             final moves = (r['moves_uci'] as String? ?? '')
                 .split(' ')
@@ -173,10 +221,7 @@ class LocalChessDb {
                 .split(RegExp(r'[\s,]+'))
                 .where((t) => t.isNotEmpty)
                 .toList(growable: false);
-            final primary = (theme != null &&
-                    theme.isNotEmpty &&
-                    theme != 'all' &&
-                    themes.contains(theme))
+            final primary = (hasTheme && themes.contains(theme))
                 ? theme
                 : (themes.isNotEmpty ? themes.first : 'tactics');
             final ratingVal = (r['rating'] as num?)?.toInt() ?? 1200;
@@ -196,6 +241,14 @@ class LocalChessDb {
           })
           .where((puz) => puz.movesUci.length >= 2)
           .toList(growable: false);
+      if (excludeIds.isEmpty) return allMapped;
+      final fresh = allMapped
+          .where((p) => !excludeIds.contains(p.id))
+          .take(limit)
+          .toList(growable: false);
+      return fresh.isNotEmpty
+          ? fresh
+          : allMapped.take(limit).toList(growable: false);
     } catch (_) {
       return const [];
     }
@@ -331,9 +384,14 @@ class LocalChessDb {
       maxElo: 2100,
       limit: 1,
       offset: offset % (count > 500 ? 500 : count),
+      randomize: false,
     );
     if (items.isNotEmpty) return items.first;
-    final anyItems = await queryPuzzles(limit: 1, offset: offset % count);
+    final anyItems = await queryPuzzles(
+      limit: 1,
+      offset: offset % count,
+      randomize: false,
+    );
     return anyItems.isNotEmpty ? anyItems.first : null;
   }
 

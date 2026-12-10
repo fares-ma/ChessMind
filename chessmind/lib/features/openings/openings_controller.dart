@@ -7,12 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/binary_opening_book.dart';
 import '../../data/eco_database_loader.dart';
 import '../../data/opening_stats_loader.dart';
 import '../../data/openings_data.dart';
+import '../account/guided_coach_plan.dart';
 import '../train/mistake_flashcards_service.dart';
 import 'dynamic_opening_course_service.dart';
 
@@ -357,25 +359,15 @@ class OpeningsController extends Notifier<OpeningsState> {
       m is NormalMove ? pos.normalizeMove(m) : m;
 
   /// Converts internal king-takes-rook castling moves to standard UCI (e1g1, e8c8, etc.).
-  static String _toStandardUci(Position pos, Move move) {
-    if (move is! NormalMove) return move.uci;
-    final fromRole = pos.board.roleAt(move.from);
-    final toPiece = pos.board.pieceAt(move.to);
-    if (fromRole == Role.king &&
-        move.from.rank == move.to.rank &&
-        toPiece?.role == Role.rook &&
-        toPiece?.color == pos.turn) {
-      final destFile = move.to.file.value > move.from.file.value
-          ? File.g
-          : File.c;
-      final destSq = Square.fromCoords(destFile, move.from.rank);
-      return NormalMove(from: move.from, to: destSq).uci;
-    }
-    return move.uci;
-  }
+  static String _toStandardUci(Position pos, Move move) =>
+      canonicalEngineUci(pos, move);
+
+  bool _disposed = false;
 
   @override
   OpeningsState build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
     final prefs = ref.watch(sharedPreferencesProvider);
     final initialEcoDb =
         ref.read(ecoDatabaseProvider).value ?? EcoDatabase.fallback;
@@ -486,7 +478,10 @@ class OpeningsController extends Notifier<OpeningsState> {
   void playExplorerMove(String uci) {
     final parsed = Move.parse(uci);
     if (parsed == null) return;
-    onExplorerBoardMove(parsed, explicitStandardUci: uci);
+    final pos = state.explorerPos;
+    if (!pos.isLegal(parsed)) return;
+    final norm = _norm(pos, parsed);
+    onExplorerBoardMove(norm, explicitStandardUci: _toStandardUci(pos, norm));
   }
 
   void onExplorerBoardMove(Move move, {String? explicitStandardUci}) {
@@ -722,7 +717,7 @@ class OpeningsController extends Notifier<OpeningsState> {
       preferredMovesByFen4: state.preferredMoves,
       fallbackDb: ref.read(openingStatsDatabaseProvider).value,
     );
-    if (generated.isEmpty) return 0;
+    if (_disposed || generated.isEmpty) return 0;
 
     final existingSignatures = <String>{
       for (final l in state.allLines) '${l.side.name}|${l.movesUci.join(' ')}',
@@ -879,12 +874,12 @@ class OpeningsController extends Notifier<OpeningsState> {
     if (state.flashCursor >= card.movesUci.length) return;
 
     final playedNorm = _norm(state.flashPos, move);
-    final expectedRaw = Move.parse(card.movesUci[state.flashCursor]);
+    final expectedRawStr = card.movesUci[state.flashCursor];
+    final expectedRaw = Move.parse(expectedRawStr);
     final expectedNorm =
         expectedRaw != null ? _norm(state.flashPos, expectedRaw) : null;
 
-    final isCorrect =
-        expectedNorm != null && playedNorm.uci == expectedNorm.uci;
+    final isCorrect = isSameMove(state.flashPos, playedNorm.uci, expectedRawStr);
 
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
@@ -957,7 +952,8 @@ class OpeningsController extends Notifier<OpeningsState> {
     final targetId = card.id;
     final targetIndex = state.flashIndex;
     await Future<void>.delayed(const Duration(milliseconds: 280));
-    if (state.currentFlashCard?.id != targetId ||
+    if (_disposed ||
+        state.currentFlashCard?.id != targetId ||
         state.flashIndex != targetIndex ||
         state.flashCursor != nextCursor) {
       return;
@@ -1028,6 +1024,9 @@ class OpeningsController extends Notifier<OpeningsState> {
     ref
         .read(userStatsProvider.notifier)
         .recordFlashReview(success: quality >= 3);
+    if (quality >= 3) {
+      ref.read(guidedChainProgressProvider.notifier).markDone('weak_opening');
+    }
 
     state = state.copyWith(
       flashPos: finalPos,

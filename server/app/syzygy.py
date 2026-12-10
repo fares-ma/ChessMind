@@ -53,7 +53,7 @@ class SyzygyService:
             raise ApiError(
                 502,
                 "UPSTREAM_ERROR",
-                f"Upstream Syzygy error: {exc}",
+                "Upstream Syzygy service unavailable.",
                 retry_after_ms=2000,
             ) from exc
 
@@ -69,7 +69,22 @@ class SyzygyService:
                 retry_after_ms=2000,
             )
 
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise ApiError(
+                502,
+                "UPSTREAM_ERROR",
+                "Upstream Syzygy returned invalid JSON.",
+                retry_after_ms=2000,
+            ) from exc
+        if not isinstance(payload, dict):
+            raise ApiError(
+                502,
+                "UPSTREAM_ERROR",
+                "Upstream Syzygy returned unexpected response format.",
+                retry_after_ms=2000,
+            )
         raw_moves = payload.get("moves", [])
         moves_out: list[SyzygyMove] = []
         for mv in raw_moves[:20]:

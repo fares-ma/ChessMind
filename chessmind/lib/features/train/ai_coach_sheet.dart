@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/audio/voice_coach_service.dart';
-import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/platform/platform_compat.dart';
 import '../../core/services/external_ai_coach_service.dart';
@@ -48,12 +47,20 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
   String? _providerTag;
   String? _errorText;
   bool _serviceUnavailableWarning = false;
+  String? _byokWarning;
   bool _isSpeaking = false;
   int _speakToken = 0;
+  late final VoiceCoachService _voiceCoach;
+
+  @override
+  void initState() {
+    super.initState();
+    _voiceCoach = ref.read(voiceCoachProvider);
+  }
 
   @override
   void dispose() {
-    ref.read(voiceCoachProvider).stop();
+    _voiceCoach.stop();
     _questionCtrl.dispose();
     super.dispose();
   }
@@ -68,115 +75,151 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
       _loading = true;
       _errorText = null;
       _serviceUnavailableWarning = false;
+      _byokWarning = null;
     });
 
-    if (hasPersonalByok) {
-      final reply = await ref.read(externalAiCoachProvider).askCoach(
-            provider: settings.aiProvider,
-            apiKey: settings.aiApiKey,
-            model: settings.aiModel,
-            customEndpoint: settings.aiCustomEndpoint,
+    try {
+      if (hasPersonalByok) {
+        try {
+          final reply = await ref.read(externalAiCoachProvider).askCoach(
+                provider: settings.aiProvider,
+                apiKey: settings.aiApiKey,
+                model: settings.aiModel,
+                customEndpoint: settings.aiCustomEndpoint,
+                context: widget.positionContext,
+                question: question,
+              );
+          if (!mounted) return;
+          if (reply.success) {
+            setState(() {
+              _replyText = reply.text;
+              _providerTag = settings.aiProvider.label(isAr);
+            });
+            return;
+          }
+          final fallbackMsg = (reply.errorMessage ?? '').trim();
+          setState(() {
+            _byokWarning = fallbackMsg.isNotEmpty
+                ? fallbackMsg
+                : (isAr
+                    ? 'تعذّر الاتصال بالمفتاح الخارجي — تم التبديل للمدرب المحلي.'
+                    : 'External AI key failed — fell back to local coach.');
+          });
+        } catch (_) {
+          if (!mounted) return;
+          setState(() {
+            _byokWarning = isAr
+                ? 'تعذّر الاتصال بالمفتاح الخارجي — تم التبديل للمدرب المحلي.'
+                : 'External AI key failed — fell back to local coach.';
+          });
+        }
+      }
+
+      if ((settings.useCloudServer || settings.cloudAiCoachEnabled) &&
+          !isFlutterTestEnv) {
+        try {
+          final api = ref.read(chessMindApiClientProvider);
+          await api.ensureSession();
+          final streamedBuf = StringBuffer();
+          String? streamModel;
+          var streamQuotaHit = false;
+          var streamServerError = false;
+
+          await for (final chunk in api.askAiCoachStream(
+            fen: widget.positionContext.fen,
+            question: question,
+            lastMove: widget.positionContext.playedSan,
+            bestMove: widget.positionContext.bestMoveSan,
+            evalText: widget.positionContext.evaluationText,
+            isArabic: isAr,
+          )) {
+            if (!mounted) return;
+            if (chunk.errorCode == 'AI_QUOTA_EXCEEDED') {
+              streamQuotaHit = true;
+              break;
+            }
+            if (chunk.errorCode != null && chunk.errorCode!.isNotEmpty) {
+              streamServerError = true;
+              break;
+            }
+            if (chunk.model != null && chunk.model!.isNotEmpty) {
+              streamModel = chunk.model!.split('/').last;
+            }
+            if (chunk.delta.isNotEmpty) {
+              streamedBuf.write(chunk.delta);
+              setState(() {
+                _loading = false;
+                _replyText = streamedBuf.toString();
+                _providerTag = (streamModel == null || streamModel.isEmpty)
+                    ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
+                    : streamModel;
+              });
+            }
+          }
+          if (streamedBuf.isNotEmpty) {
+            return;
+          }
+
+          if (!streamQuotaHit && !streamServerError) {
+            final res = await api.askAiCoach(
+              fen: widget.positionContext.fen,
+              question: question,
+              lastMove: widget.positionContext.playedSan,
+              bestMove: widget.positionContext.bestMoveSan,
+              evalText: widget.positionContext.evaluationText,
+              isArabic: isAr,
+            );
+            if (!mounted) return;
+            if (res.success && res.data != null) {
+              final shortModel = res.data!.model.split('/').last;
+              setState(() {
+                _replyText = res.data!.answer;
+                _providerTag = shortModel.isEmpty
+                    ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
+                    : shortModel;
+              });
+              return;
+            }
+            if (res.error?.code == 'AI_QUOTA_EXCEEDED') {
+              streamQuotaHit = true;
+            }
+          }
+          if (mounted && streamQuotaHit) {
+            setState(() {
+              _serviceUnavailableWarning = true;
+              _errorText = isAr
+                  ? 'تم استنفاد حصة المدرب السحابي لهذا اليوم — تم التبديل تلقائياً للمدرب المحلي أو يمكنك إضافة مفتاح AI في الإعدادات.'
+                  : 'Daily cloud AI quota reached — switched to the offline coach, or add your own AI key in Settings.';
+            });
+          }
+        } catch (_) {
+          // Fall through cleanly to the offline local coach.
+        }
+      }
+
+      // 100% Local Offline Coach powered by native Stockfish Multi-PV + Rust bitboard motifs
+      final localReply = await ref.read(localChessCoachProvider).askOffline(
             context: widget.positionContext,
             question: question,
+            isArabic: isAr,
           );
       if (!mounted) return;
-      if (reply.success) {
-        setState(() {
-          _loading = false;
-          _replyText = reply.text;
-          _providerTag = settings.aiProvider.label(isAr);
-        });
-        return;
-      }
-      // Fall back smoothly to 100% offline Stockfish + Rust coach if offline!
-    }
-
-    if ((settings.useCloudServer || settings.cloudAiCoachEnabled) &&
-        !isFlutterTestEnv) {
-      final api = ref.read(chessMindApiClientProvider);
-      await api.ensureSession();
-      final streamedBuf = StringBuffer();
-      String? streamModel;
-      var streamQuotaHit = false;
-      var streamServerError = false;
-
-      await for (final chunk in api.askAiCoachStream(
-        fen: widget.positionContext.fen,
-        question: question,
-        lastMove: widget.positionContext.playedSan,
-        bestMove: widget.positionContext.bestMoveSan,
-        evalText: widget.positionContext.evaluationText,
-        isArabic: isAr,
-      )) {
-        if (!mounted) return;
-        if (chunk.errorCode == 'AI_QUOTA_EXCEEDED') {
-          streamQuotaHit = true;
-          break;
-        }
-        if (chunk.errorCode != null && chunk.errorCode!.isNotEmpty) {
-          streamServerError = true;
-          break;
-        }
-        if (chunk.model != null && chunk.model!.isNotEmpty) {
-          streamModel = chunk.model!.split('/').last;
-        }
-        if (chunk.delta.isNotEmpty) {
-          streamedBuf.write(chunk.delta);
-          setState(() {
-            _loading = false;
-            _replyText = streamedBuf.toString();
-            _providerTag = (streamModel == null || streamModel.isEmpty)
-                ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
-                : streamModel;
-          });
-        }
-      }
-      if (streamedBuf.isNotEmpty) {
-        return;
-      }
-
-      if (!streamQuotaHit && !streamServerError) {
-        final res = await api.askAiCoach(
-          fen: widget.positionContext.fen,
-          question: question,
-          lastMove: widget.positionContext.playedSan,
-          bestMove: widget.positionContext.bestMoveSan,
-          evalText: widget.positionContext.evaluationText,
-          isArabic: isAr,
-        );
-        if (!mounted) return;
-        if (res.success && res.data != null) {
-          final shortModel = res.data!.model.split('/').last;
-          setState(() {
-            _loading = false;
-            _replyText = res.data!.answer;
-            _providerTag = shortModel.isEmpty
-                ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
-                : shortModel;
-          });
-          return;
-        }
-        if (res.error?.code == 'AI_QUOTA_EXCEEDED') {
-          streamQuotaHit = true;
-        }
-      }
-      if (mounted && streamQuotaHit) {
-        setState(() => _serviceUnavailableWarning = true);
+      setState(() {
+        _replyText = localReply.answer;
+        _providerTag = localReply.engineBadge;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _errorText = isAr
+            ? 'تعذّر تحليل الموقف حالياً.'
+            : 'Unable to analyze this position right now.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
       }
     }
-
-    // 100% Local Offline Coach powered by native Stockfish Multi-PV + Rust bitboard motifs
-    final localReply = await ref.read(localChessCoachProvider).askOffline(
-          context: widget.positionContext,
-          question: question,
-          isArabic: isAr,
-        );
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _replyText = localReply.answer;
-      _providerTag = localReply.engineBadge;
-    });
   }
 
   @override
@@ -322,6 +365,35 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
                 const SizedBox(height: 12),
                 const LinearProgressIndicator(),
               ],
+              if (_byokWarning != null && _byokWarning!.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.amber.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppColors.amber.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        color: AppColors.amber,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _byokWarning!,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (_serviceUnavailableWarning && _errorText != null) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -454,7 +526,7 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
               const SizedBox(height: 8),
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: Text(AppStrings.of(isAr).confirm),
+                child: Text(isAr ? 'إغلاق' : 'Close'),
               ),
             ],
           ),

@@ -50,6 +50,12 @@ class CoursesScreen extends ConsumerWidget {
             .where((l) => stats.completedLessonIds.contains(l.id))
             .length;
     final nextLesson = nextUnfinishedLesson(stats.completedLessonIds);
+    final nextLotus = hasLotus
+        ? lotusDb.chapters
+            .expand((c) => c.allLessons)
+            .where((l) => !stats.completedLessonIds.contains(l.id))
+            .firstOrNull
+        : null;
 
     final body = Align(
       alignment: Alignment.topCenter,
@@ -65,24 +71,21 @@ class CoursesScreen extends ConsumerWidget {
               totalCount: totalCount,
               xp: stats.xp,
               nextLesson: nextLesson,
+              continueTitleOverride: hasLotus ? nextLotus?.title(isAr) : null,
               subtitleOverride: hasLotus
                   ? (isAr
                       ? '14 فصلاً • ${lotusDb.totalSections} قسماً • ${lotusDb.totalLessons} درساً تفاعلياً'
                       : '14 Chapters • ${lotusDb.totalSections} Sections • ${lotusDb.totalLessons} Interactive Lessons')
                   : null,
               onContinue: hasLotus
-                  ? () {
-                      final nextLotus = lotusDb.chapters
-                          .expand((c) => c.allLessons)
-                          .where((l) => !stats.completedLessonIds.contains(l.id))
-                          .firstOrNull;
-                      if (nextLotus != null) {
-                        final ch = lotusDb.chapters.firstWhere(
-                          (c) => c.chapterId == nextLotus.chapterId,
-                        );
-                        _openLotusLesson(context, ch, nextLotus);
-                      }
-                    }
+                  ? (nextLotus == null
+                      ? null
+                      : () {
+                          final ch = lotusDb.chapters.firstWhere(
+                            (c) => c.chapterId == nextLotus.chapterId,
+                          );
+                          _openLotusLesson(context, ch, nextLotus);
+                        })
                   : (nextLesson == null
                       ? null
                       : () {
@@ -479,6 +482,7 @@ class _CourseHeroCard extends StatelessWidget {
     required this.xp,
     required this.nextLesson,
     required this.onContinue,
+    this.continueTitleOverride,
     this.subtitleOverride,
   });
 
@@ -489,6 +493,7 @@ class _CourseHeroCard extends StatelessWidget {
   final int xp;
   final CourseLesson? nextLesson;
   final VoidCallback? onContinue;
+  final String? continueTitleOverride;
   final String? subtitleOverride;
 
   @override
@@ -574,7 +579,8 @@ class _CourseHeroCard extends StatelessWidget {
                 ),
               ],
             ),
-            if (nextLesson != null && onContinue != null) ...[
+            if ((continueTitleOverride ?? nextLesson?.title(isAr)) != null &&
+                onContinue != null) ...[
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -582,7 +588,7 @@ class _CourseHeroCard extends StatelessWidget {
                   onPressed: onContinue,
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text(
-                    '${s.continueCourse}: ${nextLesson!.title(isAr)}',
+                    '${s.continueCourse}: ${continueTitleOverride ?? nextLesson!.title(isAr)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

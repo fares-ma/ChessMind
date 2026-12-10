@@ -138,10 +138,10 @@ class SessionSummaryDialog extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.local_fire_department_rounded,
                         size: 38,
-                        color: Colors.white,
+                        color: Theme.of(context).colorScheme.onPrimary,
                       ),
                     ),
                   ],
@@ -351,10 +351,10 @@ class _WeeklyStreakDotsRow extends StatelessWidget {
                         : null,
                   ),
                   child: active
-                      ? const Icon(
+                      ? Icon(
                           Icons.check_rounded,
                           size: 15,
-                          color: Colors.white,
+                          color: theme.colorScheme.onPrimary,
                         )
                       : null,
                 ),

@@ -211,6 +211,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                     puzzle: puzzle,
                     pState: pState,
                     isAr: isAr,
+                    onShowWhy: ctrl.showSolution,
                   ),
                   _buildActionControls(
                     s: s,
@@ -409,6 +410,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     required ChessPuzzle puzzle,
     required PuzzlesState pState,
     required bool isAr,
+    required VoidCallback onShowWhy,
   }) {
     if (pState.status == PuzzleStatus.solved) {
       final ds = pState.dailyStats;
@@ -452,11 +454,49 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
       );
     }
     if (pState.status == PuzzleStatus.wrong) {
-      return LotusFeedbackBanner(
-        isSuccess: false,
-        text: isAr
-            ? 'نقلة غير صحيحة — حاول مجدداً'
-            : 'Not quite — try again',
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: LotusFeedbackBanner(
+                isSuccess: false,
+                text: isAr
+                    ? 'نقلة غير صحيحة — حاول مجدداً'
+                    : 'Not quite — try again',
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: onShowWhy,
+              icon: const Icon(Icons.visibility_outlined, size: 16),
+              label: Text(isAr ? 'أظهر السبب' : 'Show Why'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (pState.status == PuzzleStatus.failed) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: LotusFeedbackBanner(
+                isSuccess: false,
+                text: isAr
+                    ? 'محاولة خاطئة — راجع الحل أو أعد المحاولة'
+                    : 'Incorrect move — view solution or retry',
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: onShowWhy,
+              icon: const Icon(Icons.visibility_outlined, size: 16),
+              label: Text(isAr ? 'أظهر السبب' : 'Show Why'),
+            ),
+          ],
+        ),
       );
     }
     final turnLabel = pState.playerSide == Side.white
@@ -578,6 +618,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
               visualDensity: VisualDensity.compact,
               onPressed: () async {
                 final bundle = await ref.read(dailyPuzzleProvider.future);
+                if (!context.mounted) return;
                 ctrl.openCustomPuzzle(bundle.puzzle, isDaily: true);
               },
             ),
@@ -798,28 +839,29 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     required PuzzlesController ctrl,
     required EdgeInsetsGeometry padding,
   }) {
+    final isAr = s.isArabic;
+    final finished = pState.status == PuzzleStatus.solved ||
+        pState.status == PuzzleStatus.failed;
     return Padding(
       padding: padding,
       child: Row(
         children: [
           IconButton.outlined(
             onPressed: ctrl.previousPuzzle,
-            icon: const Icon(Icons.chevron_left_rounded),
+            icon: Icon(
+              isAr ? Icons.chevron_right_rounded : Icons.chevron_left_rounded,
+            ),
           ),
           const SizedBox(width: 6),
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: pState.status == PuzzleStatus.solved
-                  ? ctrl.retryPuzzle
-                  : ctrl.showHint,
+              onPressed: finished ? ctrl.retryPuzzle : ctrl.showHint,
               icon: Icon(
-                pState.status == PuzzleStatus.solved
-                    ? Icons.refresh_rounded
-                    : Icons.lightbulb_outline_rounded,
+                finished ? Icons.refresh_rounded : Icons.lightbulb_outline_rounded,
                 size: 18,
               ),
               label: Text(
-                pState.status == PuzzleStatus.solved ? s.retry : s.hint,
+                finished ? s.retry : s.hint,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -827,7 +869,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
           ),
           const SizedBox(width: 6),
           Expanded(
-            child: pState.status == PuzzleStatus.solved
+            child: finished
                 ? FilledButton.icon(
                     onPressed: ctrl.nextPuzzle,
                     icon: const Icon(Icons.arrow_forward_rounded, size: 18),
@@ -850,7 +892,9 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
           const SizedBox(width: 6),
           IconButton.outlined(
             onPressed: ctrl.nextPuzzle,
-            icon: const Icon(Icons.chevron_right_rounded),
+            icon: Icon(
+              isAr ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+            ),
           ),
         ],
       ),

@@ -22,37 +22,33 @@ class CoachReportScreen extends ConsumerWidget {
     GuidedMissionStep step,
     PlayerGuidedPlan plan,
   ) async {
-    final progressCtrl = ref.read(guidedChainProgressProvider.notifier);
     switch (step.id) {
       case 'fix_mistakes':
-        await progressCtrl.markDone(step.id);
         if (context.mounted) context.push('/flashcards');
       case 'review_game':
+        if (plan.priorityGames.isEmpty) {
+          if (context.mounted) context.go('/games');
+          return;
+        }
         final game = plan.priorityGames.firstWhere(
           (g) => g.id == step.targetGameId,
           orElse: () => plan.priorityGames.first,
         );
-        await progressCtrl.markDone(step.id);
         ref.read(reviewControllerProvider.notifier).analyzePgn(game.pgn);
         if (context.mounted) context.go('/games');
       case 'play_calibration':
-        await progressCtrl.markDone(step.id);
         if (context.mounted) context.go('/play');
       case 'tactical_drills':
         final theme = step.puzzleTheme;
         if (theme != null && theme.isNotEmpty) {
           ref.read(puzzlesControllerProvider.notifier).selectTheme(theme);
         }
-        await progressCtrl.markDone(step.id);
         if (context.mounted) context.push('/puzzles');
       case 'guided_lesson':
-        await progressCtrl.markDone(step.id);
         if (context.mounted) context.go('/train');
       case 'weak_opening':
-        await progressCtrl.markDone(step.id);
         if (context.mounted) context.push('/openings');
       default:
-        await progressCtrl.markDone(step.id);
         if (context.mounted) context.go('/train');
     }
   }
@@ -297,11 +293,10 @@ class CoachReportScreen extends ConsumerWidget {
                     for (final g in plan.priorityGames)
                       LotusListRow(
                         icon: Icons.analytics_outlined,
-                        title: '${g.white} ضد ${g.black}',
+                        title: '${g.white} ${isAr ? 'ضد' : 'vs'} ${g.black}',
                         subtitle: '${g.result} • ${g.moveCount} ${isAr ? 'نقلة' : 'moves'}',
                         trailingText: isAr ? 'راجع الآن' : 'Review',
                         onTap: () {
-                          ref.read(guidedChainProgressProvider.notifier).markDone('review_game');
                           ref.read(reviewControllerProvider.notifier).analyzePgn(g.pgn);
                           context.go('/games');
                         },

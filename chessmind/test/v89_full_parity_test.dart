@@ -5,11 +5,14 @@ import 'package:chessmind/core/engine/chess960.dart';
 import 'package:chessmind/core/engine/chess_engine_service.dart';
 import 'package:chessmind/core/network/chessmind_api_client.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
+import 'package:chessmind/core/widgets/live_preview_frame.dart';
 import 'package:chessmind/features/auth/onboarding_and_auth_screen.dart';
+import 'package:chessmind/features/openings/dynamic_opening_course_service.dart';
 import 'package:chessmind/features/play/play_controller.dart';
 import 'package:chessmind/features/play/play_screen.dart';
 import 'package:chessmind/features/social/social_controller.dart';
 import 'package:chessmind/features/social/social_screen.dart';
+import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -220,7 +223,7 @@ void main() {
     expect(find.textContaining('960 #'), findsOneWidget);
   });
 
-  testWidgets('Onboarding Account step shows OAuth & Forgot Password actions', (
+  testWidgets('Onboarding Account step hides unfinished OAuth stubs & shows Forgot Password', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({'settings_locale': 'ar'});
@@ -243,11 +246,76 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Google'), findsOneWidget);
-    expect(find.text('Apple'), findsOneWidget);
+    expect(find.text('Google'), findsNothing);
+    expect(find.text('Apple'), findsNothing);
     expect(
       find.text('استعادة كلمة المرور بكود البريد الإلكتروني'),
       findsOneWidget,
     );
+  });
+
+  test('canonicalEngineUci translates standard king-rook castling and preserves Chess960', () {
+    final pos = Chess.fromSetup(
+      Setup.parseFen('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1'),
+    );
+    const kCastle = NormalMove(from: Square.e1, to: Square.h1);
+    const qCastle = NormalMove(from: Square.e1, to: Square.a1);
+    expect(canonicalEngineUci(pos, kCastle), 'e1g1');
+    expect(canonicalEngineUci(pos, qCastle), 'e1c1');
+    expect(canonicalEngineUci(pos, kCastle, isChess960: true), 'e1h1');
+  });
+
+  test('LivePreviewFrame.isActive stays false unless enabled via define/desktop debug', () {
+    expect(LivePreviewFrame.isActive, isFalse);
+  });
+
+  test('DynamicOpeningCourseGenerator.buildFromUserGames extracts recurring branches & W/L stats', () async {
+    const samplePgn = '''
+[Event "Rated Blitz"]
+[Site "https://lichess.org/abc"]
+[White "FaresPlayer"]
+[Black "OpponentA"]
+[Result "1-0"]
+[ECO "C50"]
+[Opening "Italian Game: Giuoco Piano"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 1-0
+''';
+    final lines = await DynamicOpeningCourseGenerator.buildFromUserGames(
+      games: const [
+        SavedGame(
+          id: 'g1',
+          title: 'Game 1',
+          white: 'FaresPlayer',
+          black: 'OpponentA',
+          result: '1-0',
+          pgn: samplePgn,
+          playedAtIso: '2026-12-08T10:00:00Z',
+          mode: 'lichess',
+          moveCount: 8,
+        ),
+        SavedGame(
+          id: 'g2',
+          title: 'Game 2',
+          white: 'FaresPlayer',
+          black: 'OpponentB',
+          result: '0-1',
+          pgn: samplePgn,
+          playedAtIso: '2026-12-09T10:00:00Z',
+          mode: 'lichess',
+          moveCount: 8,
+        ),
+      ],
+      playerHandles: const {'FaresPlayer'},
+      filterSide: Side.white,
+    );
+    expect(lines, isNotEmpty);
+    final first = lines.first;
+    expect(first.id, startsWith('personal_white_'));
+    expect(first.category, 'personal');
+    expect(first.isCustom, isTrue);
+    expect(first.eco, 'C50');
+    expect(first.movesUci.length, greaterThanOrEqualTo(6));
+    expect(first.ideaEn, contains('2 played'));
   });
 }

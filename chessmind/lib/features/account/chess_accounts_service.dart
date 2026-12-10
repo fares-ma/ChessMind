@@ -7,12 +7,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/platform/platform_compat.dart';
 import '../../core/services/daily_reminder_service.dart';
 import '../../core/storage/app_storage.dart';
+import '../../core/storage/secure_secrets_store.dart';
 import '../review/online_import_service.dart';
 import 'auto_blunder_service.dart';
 import 'player_calibration_service.dart';
@@ -59,6 +61,7 @@ class LichessPkceSession {
     required this.state,
     required this.redirectUri,
     required this.authorizeUri,
+    this.createdAtMs = 0,
   });
 
   final String codeVerifier;
@@ -66,6 +69,45 @@ class LichessPkceSession {
   final String state;
   final String redirectUri;
   final Uri authorizeUri;
+  final int createdAtMs;
+
+  bool get isExpired {
+    if (createdAtMs <= 0) return false;
+    return DateTime.now().millisecondsSinceEpoch - createdAtMs >
+        const Duration(minutes: 15).inMilliseconds;
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'code_verifier': codeVerifier,
+        'code_challenge': codeChallenge,
+        'state': state,
+        'redirect_uri': redirectUri,
+        'authorize_uri': authorizeUri.toString(),
+        'created_at_ms': createdAtMs,
+      };
+
+  static LichessPkceSession? fromJson(Map<String, dynamic> json) {
+    final verifier = (json['code_verifier'] as String? ?? '').trim();
+    final challenge = (json['code_challenge'] as String? ?? '').trim();
+    final state = (json['state'] as String? ?? '').trim();
+    final redirect = (json['redirect_uri'] as String? ?? '').trim();
+    final authUri = Uri.tryParse((json['authorize_uri'] as String? ?? '').trim());
+    if (verifier.isEmpty ||
+        challenge.isEmpty ||
+        state.isEmpty ||
+        redirect.isEmpty ||
+        authUri == null) {
+      return null;
+    }
+    return LichessPkceSession(
+      codeVerifier: verifier,
+      codeChallenge: challenge,
+      state: state,
+      redirectUri: redirect,
+      authorizeUri: authUri,
+      createdAtMs: (json['created_at_ms'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
 
 class VerifiedChessProfile {
@@ -168,9 +210,8 @@ class ChessAccountsService {
     final stateBytes = List<int>.generate(16, (_) => rng.nextInt(256));
     final state = base64UrlEncode(stateBytes).replaceAll('=', '');
 
-    final effectiveRedirect =
-        redirectUri ??
-        (kIsWeb ? 'https://chess.digitbox.tech/auth/lichess' : mobileRedirectUri);
+    final effectiveRedirect = redirectUri ??
+        (kIsWeb ? '${Uri.base.origin}/auth/lichess' : mobileRedirectUri);
 
     final authorizeUri = Uri.https('lichess.org', '/oauth', {
       'response_type': 'code',
@@ -188,7 +229,40 @@ class ChessAccountsService {
       state: state,
       redirectUri: effectiveRedirect,
       authorizeUri: authorizeUri,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
     );
+  }
+
+  static void persistPkceSession(
+    SecureSecretsStore store,
+    LichessPkceSession session,
+  ) {
+    store.set(
+      SecureSecretsStore.kLichessPkceSession,
+      jsonEncode(session.toJson()),
+    );
+  }
+
+  static LichessPkceSession? loadPkceSession(SecureSecretsStore store) {
+    final raw = store.get(SecureSecretsStore.kLichessPkceSession);
+    if (raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final session = LichessPkceSession.fromJson(decoded);
+      if (session == null || session.isExpired) {
+        store.remove(SecureSecretsStore.kLichessPkceSession);
+        return null;
+      }
+      return session;
+    } catch (_) {
+      store.remove(SecureSecretsStore.kLichessPkceSession);
+      return null;
+    }
+  }
+
+  static void clearPkceSession(SecureSecretsStore store) {
+    store.remove(SecureSecretsStore.kLichessPkceSession);
   }
 
   /// Launches the Lichess OAuth 2.0 consent page in an in-app browser / Custom Tab.
@@ -235,8 +309,16 @@ class ChessAccountsService {
     required LichessPkceSession session,
     required String codeOrUrl,
   }) async {
-    final parsed = extractAuthParamsFromInput(codeOrUrl);
+    if (session.isExpired) return null;
+    final trimmed = codeOrUrl.trim();
+    final isCallbackUri =
+        trimmed.startsWith('chessmind://') || trimmed.startsWith('http');
+    final parsed = extractAuthParamsFromInput(trimmed);
     if (parsed == null || parsed.code.isEmpty) return null;
+    if (isCallbackUri &&
+        (parsed.state == null || parsed.state != session.state)) {
+      return null;
+    }
     if (parsed.state != null &&
         parsed.state!.isNotEmpty &&
         parsed.state != session.state) {
@@ -273,6 +355,21 @@ class ChessAccountsService {
     final profile = await fetchLichessAccountByToken(token);
     if (profile == null) return null;
     return (token: token, profile: profile);
+  }
+
+  /// Best-effort revocation of a Lichess OAuth token on disconnect.
+  Future<void> revokeLichessToken(String token) async {
+    final clean = token.trim();
+    if (clean.isEmpty) return;
+    try {
+      await http.delete(
+        Uri.https('lichess.org', '/api/token'),
+        headers: {
+          'Authorization': 'Bearer $clean',
+          if (!kIsWeb) 'User-Agent': _ua,
+        },
+      ).timeout(_timeout);
+    } catch (_) {}
   }
 
   /// Fetches the authenticated Lichess user via OAuth Bearer token (`GET /api/account`).
@@ -400,6 +497,16 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
 
   DateTime? _lastAttemptAt;
   bool _deepScanRunning = false;
+  bool _disposed = false;
+
+  Future<void> _persistNotifiedIds(
+    SharedPreferences prefs,
+    Iterable<String> ids,
+  ) async {
+    final list = ids.toList();
+    final trimmed = list.length > 250 ? list.sublist(list.length - 250) : list;
+    await prefs.setString(_kNotifiedIdsCsv, trimmed.join(','));
+  }
 
   /// Silently runs a background Stockfish 19 deep blunder scan on the player's
   /// latest 3 games whenever Auto-Pilot Guided Coach mode is enabled (zero taps!).
@@ -423,6 +530,7 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
           maxGames: 3,
           maxCards: 6,
         );
+        if (_disposed) return;
         if (deepCards.isNotEmpty) {
           final statsCtrl = ref.read(userStatsProvider.notifier);
           for (final c in deepCards) {
@@ -437,7 +545,9 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
                 _kLatestDigestJson,
                 jsonEncode(updatedDigest.toJson()),
               );
-          state = state.copyWith(latestDigest: updatedDigest);
+          if (!_disposed) {
+            state = state.copyWith(latestDigest: updatedDigest);
+          }
         }
       } catch (_) {
         // Silent best-effort background enrichment
@@ -449,6 +559,8 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
 
   @override
   AccountSyncState build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
     final prefs = ref.watch(sharedPreferencesProvider);
     final pendingIds = prefs.getStringList(_kPendingDigestIds) ?? const <String>[];
     final savedDigest = CoachStudyDigest.fromJsonString(
@@ -506,7 +618,9 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
     final existingSaved = ref.read(userStatsProvider).savedGames;
     final existingIds = existingSaved.map((g) => g.id).toSet();
     final hasPriorLichess = existingSaved.any((g) => g.mode == 'lichess');
-    final hasPriorChessCom = existingSaved.any((g) => g.mode == 'chess.com');
+    final hasPriorChessCom = existingSaved.any(
+      (g) => g.mode == 'chesscom' || g.mode == 'chess.com',
+    );
 
     final lichessLimit = maxGames ??
         (hasPriorLichess ? incrementalSyncGameLimit : initialSyncGameLimit);
@@ -524,192 +638,198 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
     String? errMsg;
 
     final importedBatch = <SavedGame>[];
-
-    if (hasLichess) {
-      try {
-        final games = await importSvc.fetchLichessGames(
-          settings.lichessUsername,
-          maxGames: lichessLimit,
-          oauthToken: settings.lichessApiToken.isNotEmpty
-              ? settings.lichessApiToken
-              : null,
-        );
-        importedBatch.addAll(games.map((g) => g.toSavedGame()));
-        syncedTotal += games.length;
-        lastPlatform = 'lichess';
-      } catch (e) {
-        errMsg = e.toString();
+    try {
+      if (hasLichess) {
+        try {
+          final games = await importSvc.fetchLichessGames(
+            settings.lichessUsername,
+            maxGames: lichessLimit,
+            oauthToken: settings.lichessApiToken.isNotEmpty
+                ? settings.lichessApiToken
+                : null,
+          );
+          importedBatch.addAll(games.map((g) => g.toSavedGame()));
+          syncedTotal += games.length;
+          lastPlatform = 'lichess';
+        } catch (e) {
+          errMsg = e.toString();
+        }
       }
-    }
 
-    if (hasChessCom) {
-      try {
-        final games = await importSvc.fetchChessComGames(
-          settings.chessComUsername,
-          maxGames: chessComLimit,
-        );
-        importedBatch.addAll(games.map((g) => g.toSavedGame()));
-        syncedTotal += games.length;
-        lastPlatform = lastPlatform == null ? 'chesscom' : 'both';
-      } catch (e) {
-        errMsg ??= e.toString();
+      if (hasChessCom) {
+        try {
+          final games = await importSvc.fetchChessComGames(
+            settings.chessComUsername,
+            maxGames: chessComLimit,
+          );
+          importedBatch.addAll(games.map((g) => g.toSavedGame()));
+          syncedTotal += games.length;
+          lastPlatform = lastPlatform == null ? 'chesscom' : 'both';
+        } catch (e) {
+          errMsg ??= e.toString();
+        }
       }
-    }
 
-    var newlyAdded = 0;
-    var pendingIds = List<String>.from(
-      prefs.getStringList(_kPendingDigestIds) ?? const <String>[],
-    );
-    CoachStudyDigest? updatedDigest = state.latestDigest;
+      if (_disposed) return 0;
 
-    if (importedBatch.isNotEmpty) {
-      final newGames = importedBatch
-          .where((g) => !existingIds.contains(g.id))
-          .toList(growable: false);
-      newlyAdded = newGames.length;
-      statsCtrl.saveImportedGamesBatch(importedBatch);
-
-      // Keep calibrated Elo fresh from the player's latest rated games.
-      final curStats = ref.read(userStatsProvider);
-      final userHandles = {
-        settings.lichessUsername,
-        settings.chessComUsername,
-      };
-      final summary = PlayerCalibrationService.analyzeSavedGames(
-        curStats.savedGames,
-        usernames: userHandles,
+      var newlyAdded = 0;
+      var pendingIds = List<String>.from(
+        prefs.getStringList(_kPendingDigestIds) ?? const <String>[],
       );
-      if (summary?.estimatedElo != null &&
-          summary!.estimatedElo != curStats.placementEstimatedElo) {
-        statsCtrl.saveOnlineCalibrationElo(summary.estimatedElo!);
-      }
+      CoachStudyDigest? updatedDigest = state.latestDigest;
 
-      // Record all known game IDs into coach_notified_game_ids_csv on initial baseline
-      final notifiedSet = (prefs.getString(_kNotifiedIdsCsv) ?? '')
-          .split(',')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toSet();
+      if (importedBatch.isNotEmpty) {
+        final newGames = importedBatch
+            .where((g) => !existingIds.contains(g.id))
+            .toList(growable: false);
+        newlyAdded = newGames.length;
+        statsCtrl.saveImportedGamesBatch(importedBatch);
 
-      if (isInitialBaselineSync) {
-        notifiedSet.addAll(importedBatch.map((g) => g.id));
-        await prefs.setString(
-          _kNotifiedIdsCsv,
-          notifiedSet.toList().reversed.take(250).join(','),
-        );
-      } else if (newGames.isNotEmpty) {
-        for (final g in newGames) {
-          if (!pendingIds.contains(g.id)) {
-            pendingIds.add(g.id);
-          }
-        }
-      }
-
-      // Extract real missed tactics & blunders from new games (or initial batch)
-      final scanTarget = newGames.isNotEmpty ? newGames : importedBatch;
-      List<dynamic> extractedCards = const [];
-      try {
-        final cards = await AutoBlunderExtractor.extractAsync(
-          scanTarget,
+        // Keep calibrated Elo fresh from the player's latest rated games.
+        final curStats = ref.read(userStatsProvider);
+        final userHandles = {
+          settings.lichessUsername,
+          settings.chessComUsername,
+        };
+        final summary = PlayerCalibrationService.analyzeSavedGames(
+          curStats.savedGames,
           usernames: userHandles,
-          maxCards: 6,
-          maxGamesToScan: math.min(scanTarget.length, 10),
         );
-        extractedCards = cards;
-        for (final card in cards) {
-          statsCtrl.upsertMistakeCard(card);
+        if (summary?.estimatedElo != null &&
+            summary!.estimatedElo != curStats.placementEstimatedElo) {
+          statsCtrl.saveOnlineCalibrationElo(summary.estimatedElo!);
         }
+
+        // Record all known game IDs into coach_notified_game_ids_csv on initial baseline
+        final notifiedSet = (prefs.getString(_kNotifiedIdsCsv) ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toSet();
 
         if (isInitialBaselineSync) {
+          notifiedSet.addAll(importedBatch.map((g) => g.id));
+          await _persistNotifiedIds(prefs, notifiedSet);
+        } else if (newGames.isNotEmpty) {
+          for (final g in newGames) {
+            if (!pendingIds.contains(g.id)) {
+              pendingIds.add(g.id);
+            }
+          }
+        }
+
+        // Extract real missed tactics & blunders from new games (or initial batch)
+        final scanTarget = newGames.isNotEmpty ? newGames : importedBatch;
+        List<dynamic> extractedCards = const [];
+        try {
+          final cards = await AutoBlunderExtractor.extractAsync(
+            scanTarget,
+            usernames: userHandles,
+            maxCards: 6,
+            maxGamesToScan: math.min(scanTarget.length, 10),
+          );
+          if (_disposed) return 0;
+          extractedCards = cards;
+          for (final card in cards) {
+            statsCtrl.upsertMistakeCard(card);
+          }
+
+          if (isInitialBaselineSync) {
+            updatedDigest = AutoBlunderExtractor.buildStudyDigest(
+              analyzedGames: importedBatch,
+              extractedCards: cards,
+              usernames: userHandles,
+            );
+            await prefs.setString(
+              _kLatestDigestJson,
+              jsonEncode(updatedDigest.toJson()),
+            );
+            _scheduleAutoDeepStockfishScan(
+              games: importedBatch,
+              usernames: userHandles,
+            );
+          }
+        } catch (_) {}
+
+        if (_disposed) return 0;
+
+        // When >= 3 new games have accumulated (whether played back-to-back or over days),
+        // run full batch diagnosis across those accumulated games & fire local notification!
+        if (!isInitialBaselineSync && pendingIds.length >= digestGameThreshold) {
+          final pendingSet = pendingIds.toSet();
+          final accumulatedGames = ref
+              .read(userStatsProvider)
+              .savedGames
+              .where((g) => pendingSet.contains(g.id))
+              .toList(growable: false);
+          final targetForDigest =
+              accumulatedGames.isNotEmpty ? accumulatedGames : newGames;
+          final cardsForDigest = await AutoBlunderExtractor.extractAsync(
+            targetForDigest,
+            usernames: userHandles,
+            maxCards: 8,
+            maxGamesToScan: targetForDigest.length,
+          );
+          if (_disposed) return 0;
+          for (final c in cardsForDigest) {
+            statsCtrl.upsertMistakeCard(c);
+          }
           updatedDigest = AutoBlunderExtractor.buildStudyDigest(
-            analyzedGames: importedBatch,
-            extractedCards: cards,
+            analyzedGames: targetForDigest,
+            extractedCards: cardsForDigest,
             usernames: userHandles,
           );
           await prefs.setString(
             _kLatestDigestJson,
             jsonEncode(updatedDigest.toJson()),
           );
+
+          notifiedSet.addAll(pendingIds);
+          await _persistNotifiedIds(prefs, notifiedSet);
+          pendingIds = <String>[];
+
+          final isAr = settings.isArabic;
+          ref
+              .read(dailyReminderServiceProvider)
+              .sendCoachAnalysisNotification(
+                title: updatedDigest.notificationTitle(isAr),
+                body: updatedDigest.notificationBody(isAr),
+                route: '/coach-report',
+              )
+              .ignore();
           _scheduleAutoDeepStockfishScan(
-            games: importedBatch,
+            games: targetForDigest,
+            usernames: userHandles,
+          );
+        } else if (extractedCards.isEmpty && updatedDigest == null) {
+          updatedDigest = AutoBlunderExtractor.buildStudyDigest(
+            analyzedGames: importedBatch,
+            extractedCards: const [],
             usernames: userHandles,
           );
         }
-      } catch (_) {}
 
-      // When >= 3 new games have accumulated (whether played back-to-back or over days),
-      // run full batch diagnosis across those accumulated games & fire local notification!
-      if (!isInitialBaselineSync && pendingIds.length >= digestGameThreshold) {
-        final pendingSet = pendingIds.toSet();
-        final accumulatedGames = ref
-            .read(userStatsProvider)
-            .savedGames
-            .where((g) => pendingSet.contains(g.id))
-            .toList(growable: false);
-        final targetForDigest =
-            accumulatedGames.isNotEmpty ? accumulatedGames : newGames;
-        final cardsForDigest = await AutoBlunderExtractor.extractAsync(
-          targetForDigest,
-          usernames: userHandles,
-          maxCards: 8,
-          maxGamesToScan: targetForDigest.length,
-        );
-        for (final c in cardsForDigest) {
-          statsCtrl.upsertMistakeCard(c);
-        }
-        updatedDigest = AutoBlunderExtractor.buildStudyDigest(
-          analyzedGames: targetForDigest,
-          extractedCards: cardsForDigest,
-          usernames: userHandles,
-        );
-        await prefs.setString(
-          _kLatestDigestJson,
-          jsonEncode(updatedDigest.toJson()),
-        );
-
-        notifiedSet.addAll(pendingIds);
-        await prefs.setString(
-          _kNotifiedIdsCsv,
-          notifiedSet.toList().reversed.take(250).join(','),
-        );
-        pendingIds = <String>[];
-
-        final isAr = settings.isArabic;
-        ref
-            .read(dailyReminderServiceProvider)
-            .sendCoachAnalysisNotification(
-              title: updatedDigest.notificationTitle(isAr),
-              body: updatedDigest.notificationBody(isAr),
-              route: '/coach-report',
-            )
-            .ignore();
-        _scheduleAutoDeepStockfishScan(
-          games: targetForDigest,
-          usernames: userHandles,
-        );
-      } else if (extractedCards.isEmpty && updatedDigest == null) {
-        updatedDigest = AutoBlunderExtractor.buildStudyDigest(
-          analyzedGames: importedBatch,
-          extractedCards: const [],
-          usernames: userHandles,
-        );
+        await prefs.setStringList(_kPendingDigestIds, pendingIds);
       }
 
-      await prefs.setStringList(_kPendingDigestIds, pendingIds);
+      if (_disposed) return syncedTotal;
+      state = state.copyWith(
+        isSyncing: false,
+        lastSyncedCount: syncedTotal,
+        newlyAddedCount: newlyAdded,
+        accumulatedNewGamesCount: pendingIds.length,
+        lastSyncedPlatform: lastPlatform,
+        lastSyncedAt: DateTime.now(),
+        latestDigest: updatedDigest,
+        errorMessage: syncedTotal == 0 ? errMsg : null,
+        clearError: syncedTotal > 0,
+      );
+      return syncedTotal;
+    } finally {
+      if (!_disposed && state.isSyncing) {
+        state = state.copyWith(isSyncing: false);
+      }
     }
-
-    state = state.copyWith(
-      isSyncing: false,
-      lastSyncedCount: syncedTotal,
-      newlyAddedCount: newlyAdded,
-      accumulatedNewGamesCount: pendingIds.length,
-      lastSyncedPlatform: lastPlatform,
-      lastSyncedAt: DateTime.now(),
-      latestDigest: updatedDigest,
-      errorMessage: syncedTotal == 0 ? errMsg : null,
-      clearError: syncedTotal > 0,
-    );
-    return syncedTotal;
   }
 }
 

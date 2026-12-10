@@ -57,76 +57,92 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
         _ => isAr ? 'غير متصل' : 'Offline',
       };
 
-  void _challengePlayer(ApiSocialPlayer p) {
+  Future<void> _challengePlayer(ApiSocialPlayer p) async {
     HapticFeedback.lightImpact();
     final mpCtrl = ref.read(multiplayerControllerProvider.notifier);
-    mpCtrl.connectLobby();
-    mpCtrl.sendChallenge(p.userId);
+    await mpCtrl.sendChallenge(p.userId);
+    if (!mounted) return;
     context.push('/multiplayer');
   }
+
+  static String _clubColorLabel(String key, bool isAr) => switch (key) {
+        'blue' => isAr ? 'أزرق' : 'Blue',
+        'emerald' => isAr ? 'زمردي' : 'Emerald',
+        'gold' => isAr ? 'ذهبي' : 'Gold',
+        'purple' => isAr ? 'بنفسجي' : 'Purple',
+        'crimson' => isAr ? 'قرمزي' : 'Crimson',
+        _ => key,
+      };
 
   Future<void> _openCreateClubDialog(bool isAr) async {
     final nameCtrl = TextEditingController();
     final descCtrl = TextEditingController();
     var color = 'blue';
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: Text(isAr ? 'إنشاء نادي شطرنج جديد' : 'Create New Club'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(
-                  labelText: isAr ? 'اسم النادي' : 'Club Name',
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) => AlertDialog(
+            title: Text(isAr ? 'إنشاء نادي شطرنج جديد' : 'Create New Club'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: InputDecoration(
+                    labelText: isAr ? 'اسم النادي' : 'Club Name',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: descCtrl,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: isAr ? 'وصف قصير' : 'Description',
+                const SizedBox(height: 10),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: isAr ? 'وصف قصير' : 'Description',
+                  ),
                 ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: ['blue', 'emerald', 'gold', 'purple', 'crimson']
+                      .map(
+                        (c) => ChoiceChip(
+                          label: Text(_clubColorLabel(c, isAr)),
+                          selected: color == c,
+                          onSelected: (_) => setD(() => color = c),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(isAr ? 'إلغاء' : 'Cancel'),
               ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: ['blue', 'emerald', 'gold', 'purple', 'crimson']
-                    .map(
-                      (c) => ChoiceChip(
-                        label: Text(c),
-                        selected: color == c,
-                        onSelected: (_) => setD(() => color = c),
-                      ),
-                    )
-                    .toList(),
+              FilledButton(
+                onPressed: () async {
+                  if (nameCtrl.text.trim().length < 2) return;
+                  final name = nameCtrl.text;
+                  final desc = descCtrl.text;
+                  Navigator.of(ctx).pop();
+                  await ref.read(socialControllerProvider.notifier).createClub(
+                        name: name,
+                        description: desc,
+                        badgeColor: color,
+                      );
+                },
+                child: Text(isAr ? 'إنشاء' : 'Create'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(isAr ? 'إلغاء' : 'Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().length < 2) return;
-                Navigator.of(ctx).pop();
-                await ref.read(socialControllerProvider.notifier).createClub(
-                      name: nameCtrl.text,
-                      description: descCtrl.text,
-                      badgeColor: color,
-                    );
-              },
-              child: Text(isAr ? 'إنشاء' : 'Create'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
+    } finally {
+      nameCtrl.dispose();
+      descCtrl.dispose();
+    }
   }
 
   @override
@@ -270,7 +286,9 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
                     ),
                     if (u.relation == 'friend')
                       FilledButton.tonal(
-                        onPressed: () => _challengePlayer(u),
+                        onPressed: u.presence == 'online'
+                            ? () => _challengePlayer(u)
+                            : null,
                         child: Text(isAr ? 'تحدي' : 'Challenge'),
                       )
                     else if (u.relation == 'outgoing_pending')
@@ -594,6 +612,7 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
                       final txt = _clubMsgCtrl.text.trim();
                       if (txt.isEmpty) return;
                       final ok = await ctrl.postClubMessage(active.summary.clubId, txt);
+                      if (!mounted) return;
                       if (ok) _clubMsgCtrl.clear();
                     },
                     child: Text(isAr ? 'إرسال' : 'Send'),

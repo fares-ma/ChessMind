@@ -8,6 +8,10 @@ import '../../features/account/account_hub_screen.dart';
 import '../../features/account/chess_accounts_service.dart';
 import '../../features/account/coach_report_screen.dart';
 import '../../features/auth/onboarding_and_auth_screen.dart';
+import '../../features/boss_battles/boss_catalog.dart';
+import '../../features/boss_battles/engine/boss_models.dart';
+import '../../features/boss_battles/screens/boss_battle_screen.dart';
+import '../../features/boss_battles/screens/boss_map_screen.dart';
 import '../../features/courses/courses_screen.dart';
 import '../../features/endgames/endgames_screen.dart';
 import '../../features/learn/learn_hub_screen.dart';
@@ -39,6 +43,32 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
   return GoRouter(
     initialLocation: startAtOnboarding ? '/onboarding' : '/train',
+    errorBuilder: (context, state) {
+      final isAr = ref.read(settingsProvider).isArabic;
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.explore_off_rounded, size: 42),
+                const SizedBox(height: 12),
+                Text(
+                  isAr ? 'الصفحة غير موجودة' : 'Page not found',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: () => context.go('/train'),
+                  child: Text(isAr ? 'العودة للتدريب' : 'Back to Training'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
     routes: [
       GoRoute(
         path: '/home',
@@ -171,11 +201,48 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const MultiplayerScreen(),
       ),
       GoRoute(
+        path: '/boss-battles',
+        builder: (_, _) => const BossMapScreen(),
+      ),
+      GoRoute(
+        path: '/boss-battles/play/:stageId',
+        redirect: (_, state) {
+          final stageId = BossStageId.fromWire(
+            state.pathParameters['stageId'] ?? 'hex_king',
+          );
+          final meta = BossCatalog.byId(stageId);
+          final unlocked =
+              (ref.read(sharedPreferencesProvider).getBool(kBossFreePlayKey) ??
+                      false) ||
+                  ref.read(userStatsProvider).isBossStageUnlocked(stageId.wire);
+          if (!meta.isPlayableInCurrentBuild || !unlocked) {
+            return '/boss-battles';
+          }
+          return null;
+        },
+        builder: (_, state) {
+          final stageId = BossStageId.fromWire(
+            state.pathParameters['stageId'] ?? 'hex_king',
+          );
+          final diff = BossDifficulty.fromWire(
+            state.uri.queryParameters['difficulty'] ?? 'easy',
+          );
+          return BossBattleScreen(stageId: stageId, difficulty: diff);
+        },
+      ),
+      GoRoute(
         path: '/social',
         builder: (_, _) => const SocialScreen(),
       ),
       GoRoute(
         path: '/auth/lichess',
+        redirect: (_, state) {
+          final done = ref.read(settingsProvider).hasCompletedOnboarding;
+          return done ? '/account-auth' : '/onboarding';
+        },
+      ),
+      GoRoute(
+        path: '/lichess',
         redirect: (_, state) {
           final done = ref.read(settingsProvider).hasCompletedOnboarding;
           return done ? '/account-auth' : '/onboarding';
@@ -236,12 +303,59 @@ class _MainShell extends ConsumerWidget {
       (Icons.history_rounded, Icons.history_rounded),
     ];
 
-    if (useSlimRail) {
-      return Scaffold(
-        body: SafeArea(
-          child: Row(
-            children: [
-              NavigationRail(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final glassAlpha = settings.reduceVisualEffects
+        ? 0.96
+        : (isDark ? 0.78 : 0.84);
+    Widget? bottomBar;
+    if (!useSlimRail) {
+      final barContent = DecoratedBox(
+        decoration: BoxDecoration(
+          color: (isDark ? AppColors.darkBg : AppColors.lightSurface)
+              .withValues(alpha: glassAlpha),
+          border: Border(
+            top: BorderSide(
+              color: (isDark ? AppColors.darkBorder : AppColors.lightBorder)
+                  .withValues(alpha: 0.75),
+              width: 0.6,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: NavigationBar(
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            selectedIndex: navigationShell.currentIndex,
+            onDestinationSelected: _onSelectBranch,
+            destinations: List.generate(3, (i) {
+              return NavigationDestination(
+                icon: Icon(tabIcons[i].$1),
+                selectedIcon: Icon(tabIcons[i].$2),
+                label: tabLabels[i],
+              );
+            }),
+          ),
+        ),
+      );
+      bottomBar = settings.reduceVisualEffects
+          ? barContent
+          : ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: barContent,
+              ),
+            );
+    }
+
+    return Scaffold(
+      body: Row(
+        children: [
+          if (useSlimRail) ...[
+            SafeArea(
+              right: false,
+              child: NavigationRail(
                 minWidth: 76,
                 selectedIndex: navigationShell.currentIndex,
                 extended: false,
@@ -273,7 +387,8 @@ class _MainShell extends ConsumerWidget {
                           ),
                           const SizedBox(height: 6),
                           IconButton(
-                            tooltip: isAr ? 'الحساب والإعدادات' : 'Account & Settings',
+                            tooltip:
+                                isAr ? 'الحساب والإعدادات' : 'Account & Settings',
                             onPressed: () => context.push('/account'),
                             icon: const Icon(Icons.person_outline_rounded),
                           ),
@@ -290,44 +405,13 @@ class _MainShell extends ConsumerWidget {
                   );
                 }),
               ),
-              const VerticalDivider(width: 0.7, thickness: 0.7),
-              Expanded(child: navigationShell),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Scaffold(
-      body: navigationShell,
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          color: (isDark ? AppColors.darkBg : AppColors.lightSurface)
-              .withValues(alpha: 0.96),
-          border: Border(
-            top: BorderSide(
-              color: (isDark ? AppColors.darkBorder : AppColors.lightBorder)
-                  .withValues(alpha: 0.8),
-              width: 0.6,
             ),
-          ),
-        ),
-        child: SafeArea(
-          top: false,
-          child: NavigationBar(
-            selectedIndex: navigationShell.currentIndex,
-            onDestinationSelected: _onSelectBranch,
-            destinations: List.generate(3, (i) {
-              return NavigationDestination(
-                icon: Icon(tabIcons[i].$1),
-                selectedIcon: Icon(tabIcons[i].$2),
-                label: tabLabels[i],
-              );
-            }),
-          ),
-        ),
+            const VerticalDivider(width: 0.7, thickness: 0.7),
+          ],
+          Expanded(child: navigationShell),
+        ],
       ),
+      bottomNavigationBar: bottomBar,
     );
   }
 }

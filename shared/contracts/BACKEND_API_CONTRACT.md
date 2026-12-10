@@ -412,6 +412,7 @@ All non-2xx responses return `Content-Type: application/json` with this exact st
 | `player_card_rarity` | `PlayerCardRarity` | `{ tier_key ("base" \| "bronze" \| "silver" \| "gold" \| "blooming" \| "prismatic"), tier_index (0..5), updated_at }` |
 | `training_plan` | `TrainingPlan` | `{ preferred_focus ("openings" \| "endgames" \| "foundations"), effective_elo (400..2800), skill_tier ("beginner" \| "improver" \| "intermediate" \| "club" \| "advanced" \| "master"), focus_domain ("opening" \| "tactics" \| "endgame" \| "conversion" \| "balanced"), daily_puzzle_goal (1..100), target_daily_minutes (5..240), target_daily_lessons (1..20), projected_elo_90d (400..3000), updated_at }` |
 | `placement_result` | `PlacementResult` | `{ completed, score (0..5\|null), max_score (5), estimated_elo (400..2800\|null), starting_section, completed_at }` |
+| `boss_progress` | `object<string, BossStageProgress>` | Monotonic per-stage map (`hex_king`, `alien_pawn`, `arcane_boss`, `alien_ufo`, `the_wall`): `{ unlocked, easy_won, medium_won, hard_won, best_turns }` |
 
 ### 4.2 Deterministic Per-Field Merge Rules (`POST /v1/sync`)
 
@@ -473,6 +474,7 @@ All non-2xx responses return `Content-Type: application/json` with this exact st
    - **`player_card_rarity`**: `tier_index = max(server.tier_index, client.tier_index)` (`0..5`), keeping `tier_key` aligned to the canonical `PlayerRarityTier` for that max index (`0:base, 1:bronze, 2:silver, 3:gold, 4:blooming, 5:prismatic`); `updated_at = max(server.updated_at, client.updated_at)`. Emits `monotonic_max` if overridden.
    - **`training_plan`**: sub-object LWW by `updated_at` (tie-break `server_wins`).
    - **`placement_result`**: `completed: true` beats `completed: false` (emitting `reason: "rule_precedence"`); if both `completed: true`, non-null `completed_at` beats `null`, else LWW by `completed_at` (tie-break `server_wins`).
+   - **`boss_progress[stage_id]`**: boolean OR on `unlocked`, `easy_won`, `medium_won`, `hard_won`, monotonic minimum positive `best_turns`, and sequential stage-unlock enforcement (`easy_won` on stage $N$ unlocks stage $N+1$).
 8. **Conflict Audit Trail (`conflict_resolutions[]`):**
    - Every overridden scalar/sub-object or non-trivial merge emits `{ field, winner: "server"|"client"|"merged", reason, server_value, client_value }`.
    - Closed `reason` enum (10 values): `"monotonic_max"`, `"set_union"`, `"per_date_max"`, `"lww_newer_timestamp"`, `"lww_tie_breaker"`, `"streak_newer_date"`, `"clock_skew_clamped"`, `"tombstone_applied"`, `"cap_evicted"`, `"rule_precedence"`.
@@ -550,4 +552,18 @@ All non-2xx responses return `Content-Type: application/json` with this exact st
 | `"king_safety"` | `"king_safety_castle"` | Timely castling / king safety |
 | `"endgame_technique"` | `"endgame_opposition"` | Endgame king activity & opposition |
 | `"positional_control"` | `"positional_control"` | Solid coordination & key squares |
-| *(server playout-only)* | `"checkmate"`, `"best_central_control"`, `"passed_pawn_push"`, `"solid_capture"` | Direct playout classifications without prior MAUI tag |
+| `POST /v1/auth/guest`, `/register`, `/login`, `/oauth/*` | `401` / `403` / `409` / `422` | Guest provision returns & verifies per-device `device_secret` (`403` on spoofed collision); passwords require `min_length=8`; OAuth email collision with unverified account returns `409 EMAIL_REQUIRES_LOGIN`; `/sync` malformed containers return `422 INVALID_SYNC_STATE`. |
+
+---
+
+## 6. Post-Audit Security & Parity Updates (`2026-12`)
+
+- **Authentication & Secrets:**
+  - `POST /v1/auth/guest` issues `device_secret` on first device registration and verifies `device_secret` on repeat idempotent lookups.
+  - WebSocket `/v1/mp/ws/{game_id}` and `/v1/mp/lobby/ws` authenticate via **`Authorization: Bearer`** or first-frame `{"type":"auth","token":"<session_token>"}` (never `?token=` in query parameters), enforcing Origin checks, 5s handshake timeout, 16 KB max frame size, and 30 msg / 10s rate limits.
+  - Recovery codes (`CM-XXXX-XXXX-XXXX`) use salted SHA-256 hashes (`s256$...`) with 5-attempt / 15-minute lockout; password reset emails dispatch non-blocking in `BackgroundTasks` with 60s cooldown.
+- **Multiplayer & Engine:**
+  - `EngineGameResponse` normalizes `mate_in == 0` checkmate evaluations cleanly, and `POST /v1/engine/game` exposes `initial_eval`, 6 phase accuracies, and `first_theory_deviation`.
+  - Multiplayer enforces 45s move-1 abort timeout, 15m waiting-room expiry, symmetric Black increment (`pre_plies >= 2`), insufficient-material draw on flag, `len(moves_uci) >= 2` gating before recording rated Elo / weekly wins, max 3 outgoing challenges, `server_time_ms` clock sync, and `offer_rematch` / `accept_rematch` -> `rematch_started`.
+- **OpenAPI Schema Export:** Run `python server/scripts/export_openapi.py` to regenerate [`openapi.json`](./openapi.json) from FastAPI.
+

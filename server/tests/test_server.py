@@ -439,6 +439,53 @@ def test_settings_additional_properties_rejected_and_defaults_aligned():
         Path(db_file).unlink(missing_ok=True)
 
 
+def test_boss_progress_monotonic_sync_merge():
+    from app.sync_merge import merge_sync_state
+
+    t1 = "2026-12-10T10:00:00Z"
+    t2 = "2026-12-10T10:05:00Z"
+    s0_payload = {
+        "boss_progress": {
+            "hex_king": {
+                "unlocked": True,
+                "easy_won": True,
+                "medium_won": True,
+                "hard_won": False,
+                "best_turns": 18,
+            },
+            "alien_pawn": {
+                "unlocked": True,
+                "easy_won": False,
+                "medium_won": False,
+                "hard_won": False,
+                "best_turns": 0,
+            },
+        }
+    }
+    _, s1, _ = merge_sync_state(None, None, t1, s0_payload)
+    assert s1["boss_progress"]["hex_king"]["medium_won"] is True
+
+    # Older/partial client has hard_won on hex_king in 14 turns and omits medium_won -> monotonic union keeps both
+    c_payload = {
+        "boss_progress": {
+            "hex_king": {
+                "unlocked": True,
+                "easy_won": True,
+                "medium_won": False,
+                "hard_won": True,
+                "best_turns": 14,
+            }
+        }
+    }
+    _, s2, _ = merge_sync_state(t1, s1, t2, c_payload)
+    hk = s2["boss_progress"]["hex_king"]
+    assert hk["easy_won"] is True
+    assert hk["medium_won"] is True
+    assert hk["hard_won"] is True
+    assert hk["best_turns"] == 14
+    assert s2["boss_progress"]["alien_pawn"]["unlocked"] is True
+
+
 def test_sync_merge_8_rules_cross_app_preservation():
     from app.sync_merge import merge_sync_state
 
@@ -646,10 +693,15 @@ def test_guest_provisioning_account_register_login_merge_recover_and_logout():
             guest_token = g1_data["session_token"]
             assert guest_token.startswith("cm_gst_")
 
-            # Idempotent same device_id keeps same guest user_id
+            # Idempotent same device_id keeps same guest user_id (requires matching device_secret)
             g1_again = client.post(
                 "/v1/auth/guest",
-                json={"device_id": "phone_dev_001", "client_app": "flutter", "platform": "android"},
+                json={
+                    "device_id": "phone_dev_001",
+                    "device_secret": g1_data["device_secret"],
+                    "client_app": "flutter",
+                    "platform": "android",
+                },
             )
             assert g1_again.status_code == 200
             assert g1_again.json()["user_id"] == g1_data["user_id"]
@@ -820,7 +872,12 @@ def test_guest_and_email_account_lifecycle_and_lossless_merge():
 
             g1_again = client.post(
                 "/v1/auth/guest",
-                json={"device_id": "tablet-001", "client_app": "flutter", "platform": "android"},
+                json={
+                    "device_id": "tablet-001",
+                    "device_secret": g1_data["device_secret"],
+                    "client_app": "flutter",
+                    "platform": "android",
+                },
             )
             assert g1_again.status_code == 200
             assert g1_again.json()["user_id"] == g1_data["user_id"]
@@ -1089,7 +1146,7 @@ def test_wave1_persistent_caches_ai_quota_nnue_and_sync_fields() -> None:
         assert dl.content == b"NNUE-FAKE-BINARY-PAYLOAD"
 
         # AI Coach SQLite cache hit serves even without ai_api_key and does not charge quota
-        exact_key = f"{cfg.ai_model}|ar|{fen}|||why"
+        exact_key = f"{cfg.ai_model}|ar|{fen}||||why"
         db.put_cached_ai_coach(exact_key, "إجابة مخبأة.", "SovereignEG/Qwen3.8-27B-FP8")
         coach_exact = client.post(
             "/v1/ai/coach",
@@ -1169,8 +1226,8 @@ def test_wave2_multiplayer_daily_percentiles_and_web_share() -> None:
         assert joined.status_code == 200
         assert joined.json()["status"] == "playing"
 
-        with client.websocket_connect(f"/v1/mp/ws/{gid}?token=test-u1") as ws1, client.websocket_connect(
-            f"/v1/mp/ws/{gid}?token=test-u2"
+        with client.websocket_connect(f"/v1/mp/ws/{gid}", headers=h1) as ws1, client.websocket_connect(
+            f"/v1/mp/ws/{gid}", headers=h2
         ) as ws2:
             init1 = ws1.receive_json()
             init2 = ws2.receive_json()
@@ -1297,7 +1354,15 @@ def test_v89_cors_web_platform_live_lobby_and_partial_sync_settings() -> None:
             },
         )
         assert preflight.status_code == 200
-        assert preflight.headers.get("access-control-allow-origin") == "*"
+        assert preflight.headers.get("access-control-allow-origin") == "http://127.0.0.1:8787"
+        disallowed_preflight = client.options(
+            "/v1/auth/guest",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert disallowed_preflight.headers.get("access-control-allow-origin") is None
 
         guest = client.post(
             "/v1/auth/guest",
@@ -1306,10 +1371,10 @@ def test_v89_cors_web_platform_live_lobby_and_partial_sync_settings() -> None:
         assert guest.status_code == 200
 
         # 2) Live Lobby presence & direct challenge -> match_found
-        with client.websocket_connect("/v1/mp/lobby/ws?token=test-u1&name=Fares") as l1:
+        with client.websocket_connect("/v1/mp/lobby/ws?name=Fares", headers=h1) as l1:
             msg1 = l1.receive_json()
             assert msg1["type"] == "online_list"
-            with client.websocket_connect("/v1/mp/lobby/ws?token=test-u2&name=Omar") as l2:
+            with client.websocket_connect("/v1/mp/lobby/ws?name=Omar", headers={"X-ChessMind-Key": "test-u2"}) as l2:
                 _ = l2.receive_json()  # initial online_list for Omar
                 updated_l1 = l1.receive_json()
                 assert updated_l1["type"] == "online_list"
@@ -1542,12 +1607,21 @@ def test_v89_social_chess960_and_auth_reset_endpoints() -> None:
         assert rg["initial_fen"] == expected_fen0
         assert '[Variant "Chess960"]' in rg["pgn"]
 
-        # 5) Leaderboards (after Fares vs Omar Chess960 game resign)
+        # 5) Leaderboards (after >= 2 plies so rated result + weekly_wins count cleanly)
         client.post(f"/v1/mp/rooms/{rg['room_code']}/join", headers=h2, json={})
-        with client.websocket_connect(f"/v1/mp/ws/{rg['game_id']}?token={reset.json()['session_token']}") as ws1:
+        with client.websocket_connect(f"/v1/mp/ws/{rg['game_id']}", headers=h1) as ws1, \
+             client.websocket_connect(f"/v1/mp/ws/{rg['game_id']}", headers=h2) as ws2:
             _ = ws1.receive_json()
+            _ = ws2.receive_json()
+            ws1.send_json({"type": "move", "uci": "e2e4"})
+            _ = ws1.receive_json()
+            _ = ws2.receive_json()
+            ws2.send_json({"type": "move", "uci": "e7e5"})
+            _ = ws1.receive_json()
+            _ = ws2.receive_json()
             ws1.send_json({"type": "resign"})
             end_msg = ws1.receive_json()
+            _ = ws2.receive_json()
             assert end_msg["game"]["status"] == "finished"
 
         lb = client.get("/v1/social/leaderboard?board=online_elo", headers=h2)
@@ -1561,6 +1635,344 @@ def test_v89_social_chess960_and_auth_reset_endpoints() -> None:
 
         rm = client.delete(f"/v1/social/friends/{u2_id}", headers=h1)
         assert rm.status_code == 200
+
+        # 6) Stage 2 Regression Checks:
+        # 6a) Standard chess king-onto-rook castling (e1h1 from dartchess normalizeMove)
+        std_room = client.post(
+            "/v1/mp/rooms",
+            headers=h1,
+            json={"time_control_ms": 300000, "increment_ms": 0, "preferred_side": "white", "variant": "standard"},
+        ).json()
+        client.post(f"/v1/mp/rooms/{std_room['room_code']}/join", headers=h2, json={})
+        with client.websocket_connect(f"/v1/mp/ws/{std_room['game_id']}", headers=h1) as ws_w, \
+             client.websocket_connect(f"/v1/mp/ws/{std_room['game_id']}", headers=h2) as ws_b:
+            _ = ws_w.receive_json()
+            _ = ws_b.receive_json()
+            for uci in ("e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "e1h1"):
+                sender = ws_w if uci in ("e2e4", "g1f3", "f1c4", "e1h1") else ws_b
+                sender.send_json({"type": "move", "uci": uci})
+                m_w = ws_w.receive_json()
+                m_b = ws_b.receive_json()
+                assert m_w["type"] == "state" and m_b["type"] == "state"
+            assert m_w["game"]["moves_uci"][-1] == "e1g1"
+            ws_w.send_json({"type": "resign"})
+            _ = ws_w.receive_json()
+            _ = ws_b.receive_json()
+
+        # 6b) Private club IDOR prevention (403 on detail and join for non-member)
+        priv_club = client.post(
+            "/v1/social/clubs",
+            headers=h1,
+            json={"name": "Secret GM Lab", "description": "Private", "badge_color": "gold", "is_public": False},
+        )
+        assert priv_club.status_code == 201
+        priv_cid = priv_club.json()["club_id"]
+        assert client.get(f"/v1/social/clubs/{priv_cid}", headers=h2).status_code == 403
+        assert client.post(f"/v1/social/clubs/{priv_cid}/join", headers=h2).status_code == 403
+
+        # 6c) puzzle_elo and xp leaderboards read actual /v1/sync state (not legacy stats)
+        sync_push = client.post(
+            "/v1/sync",
+            headers=h1,
+            json={
+                "schema_version": 1,
+                "client_app": "flutter",
+                "device_id": "test_dev_1",
+                "platform": "web",
+                "client_updated_at": "2026-12-09T12:00:00Z",
+                "state": {
+                    "xp": 1450,
+                    "solved_puzzles": ["p1", "p2", "p3"],
+                    "profile_stats": {"puzzle_elo": 1680, "updated_at": "2026-12-09T12:00:00Z"},
+                },
+            },
+        )
+        assert sync_push.status_code == 200
+        lb_puz = client.get("/v1/social/leaderboard?board=puzzle_elo", headers=h1)
+        assert lb_puz.status_code == 200
+        assert any(e["user_id"] == u1_id and e["score"] == 1680 for e in lb_puz.json()["entries"])
+        lb_xp = client.get("/v1/social/leaderboard?board=xp", headers=h1)
+        assert lb_xp.status_code == 200
+        assert any(e["user_id"] == u1_id and e["score"] == 1450 for e in lb_xp.json()["entries"])
+
+        # 6d) Password reset 5-attempt lockout
+        fg2 = client.post("/v1/auth/password/forgot", json={"email": "omar_social@example.com"}).json()
+        real_code = fg2["dev_code"]
+        for _ in range(5):
+            bad = client.post(
+                "/v1/auth/password/reset",
+                json={"email": "omar_social@example.com", "code": "000000", "new_password": "password999"},
+            )
+            assert bad.status_code == 401
+        locked = client.post(
+            "/v1/auth/password/reset",
+            json={"email": "omar_social@example.com", "code": real_code, "new_password": "password999"},
+        )
+        assert locked.status_code == 401
+
+        # 6e) /auth/lichess callback route exists (not 404) & /v1/games/share rejects illegal PGN
+        cb = client.get("/auth/lichess?code=abc123&state=xyz")
+        assert cb.status_code == 200 and "abc123" in cb.text
+        bad_share = client.post(
+            "/v1/games/share",
+            headers=h1,
+            json={"title": "Bad", "white": "A", "black": "B", "result": "*", "pgn": "1. e4 e5 2. Qh5 Ke7 3. Qxe5# 4. Nc3"},
+        )
+        assert bad_share.status_code == 422
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
+def test_phase1_security_and_sync_regressions() -> None:
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        _seed_test_db(db_file)
+        cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="test-u2",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+        )
+        with TestClient(create_app(cfg)) as client:
+            # 1) Guest takeover blocked when device_secret is missing or wrong
+            g1 = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "sec_dev_01", "client_app": "flutter", "platform": "android"},
+            )
+            assert g1.status_code == 200
+            assert g1.json().get("device_secret")
+            missing_takeover = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "sec_dev_01", "client_app": "flutter", "platform": "android"},
+            )
+            assert missing_takeover.status_code == 403
+            bad_takeover = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "sec_dev_01", "device_secret": "wrong_secret_value_012345"},
+            )
+            assert bad_takeover.status_code == 403
+
+            # 2) Short password rejected (< 8 chars)
+            weak_reg = client.post(
+                "/v1/auth/register",
+                json={"email": "short@example.com", "password": "123"},
+            )
+            assert weak_reg.status_code == 422
+
+            # 3) Malformed sync container rejected cleanly with 422 INVALID_SYNC_STATE
+            h1 = {"X-ChessMind-Key": "test-u1"}
+            bad_sync = client.post(
+                "/v1/sync",
+                headers=h1,
+                json={
+                    "schema_version": 1,
+                    "client_app": "flutter",
+                    "device_id": "sec_dev_01",
+                    "platform": "android",
+                    "client_updated_at": "2026-12-10T00:00:00Z",
+                    "state": {"learned_lines": ["not-a-dict"]},
+                },
+            )
+            assert bad_sync.status_code == 422
+            assert bad_sync.json()["error"]["code"] == "INVALID_SYNC_STATE"
+
+            # 4) WS ?token= query param is rejected, duplicate auth frame is ignored cleanly,
+            #    move-0 resign does NOT award rated wins, and rematch works
+            h2 = {"X-ChessMind-Key": "test-u2"}
+            room = client.post(
+                "/v1/mp/rooms",
+                headers=h1,
+                json={"time_control_ms": 180000, "increment_ms": 0, "preferred_side": "white"},
+            ).json()
+            client.post(f"/v1/mp/rooms/{room['room_code']}/join", headers=h2, json={})
+
+            import pytest
+            from starlette.websockets import WebSocketDisconnect
+
+            with client.websocket_connect(f"/v1/mp/ws/{room['game_id']}?token=test-u1") as bad_ws:
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    bad_ws.receive_json()
+                assert exc_info.value.code == 4401
+
+            with client.websocket_connect(f"/v1/mp/ws/{room['game_id']}") as ws1, \
+                 client.websocket_connect(f"/v1/mp/ws/{room['game_id']}", headers=h2) as ws2:
+                ws1.send_json({"type": "auth", "token": "test-u1"})
+                _ = ws1.receive_json()
+                _ = ws2.receive_json()
+                # Extra auth frame after header auth must be ignored without an error frame
+                ws2.send_json({"type": "auth", "token": "test-u2"})
+                ws2.send_json({"type": "ping"})
+                pong = ws2.receive_json()
+                assert pong["type"] == "pong"
+
+                # Resign at 0 moves -> finished, no Elo/win awarded
+                ws1.send_json({"type": "resign"})
+                _ = ws1.receive_json()
+                _ = ws2.receive_json()
+
+                lb_week = client.get("/v1/social/leaderboard?board=weekly_wins", headers=h2)
+                assert lb_week.status_code == 200
+                assert not any(e["user_id"] == "u2" and e["wins"] > 0 for e in lb_week.json()["entries"])
+
+                # Rematch flow
+                ws1.send_json({"type": "offer_rematch"})
+                _ = ws1.receive_json()
+                _ = ws2.receive_json()
+                ws2.send_json({"type": "accept_rematch"})
+                r1_msg = ws1.receive_json()
+                if r1_msg.get("type") == "state":
+                    r1_msg = ws1.receive_json()
+                r2_msg = ws2.receive_json()
+                if r2_msg.get("type") == "state":
+                    r2_msg = ws2.receive_json()
+                assert r1_msg["type"] == "rematch_started"
+                assert r2_msg["type"] == "rematch_started"
+                assert r1_msg["game"]["game_id"] != room["game_id"]
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
+def test_wave1_deep_audit_security_and_edge_regressions() -> None:
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    import chess
+    from app.auth import AuthManager
+    from app.db import Database
+    from app.multiplayer import _resolve_move
+    from app.sync_merge import merge_sync_state
+
+    # 1) Legacy DB migration without has_puzzle_elo / has_xp columns succeeds
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        conn = sqlite3.connect(db_file)
+        conn.executescript(
+            """
+            CREATE TABLE user_leaderboard_stats (
+                user_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL DEFAULT '',
+                puzzle_elo INTEGER NOT NULL DEFAULT 1200,
+                xp INTEGER NOT NULL DEFAULT 0,
+                puzzles_solved INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            """
+        )
+        conn.commit()
+        conn.close()
+        _seed_test_db(db_file)
+        db = Database(db_file, "http://127.0.0.1:9")
+
+        # 2) AuthManager CIDR trusted proxy + CF-Connecting-IP gating
+        cfg_no_cf = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="test-u2",
+            key_u3="",
+            stockfish_path="nonexistent",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+            trusted_proxies=("172.28.0.0/24",),
+            trust_cloudflare_headers=False,
+        )
+        am = AuthManager(cfg_no_cf, db)
+        assert am._is_trusted_proxy("172.28.0.1") is True
+        assert am._is_trusted_proxy("172.29.0.1") is False
+
+        class _Req:
+            def __init__(self, host: str, headers: dict[str, str]):
+                self.client = type("C", (), {"host": host})()
+                self.headers = headers
+
+        ip_extracted = am.extract_client_ip(
+            _Req("172.28.0.1", {"CF-Connecting-IP": "1.2.3.4", "X-Forwarded-For": "5.6.7.8"})
+        )
+        assert ip_extracted == "5.6.7.8"
+
+        # 3) Chess960 off-rank king move is NOT converted into castling
+        b960 = chess.Board.from_chess960_pos(518)
+        assert _resolve_move(b960, "e1c5") is None
+        assert _resolve_move(b960, "e1h5") is None
+
+        # 4) Partial sync omitting accent_theme/app_icon preserves existing server values
+        t0 = datetime.now(timezone.utc) - timedelta(minutes=10)
+        t1 = datetime.now(timezone.utc) - timedelta(minutes=5)
+        _, merged_app, _ = merge_sync_state(
+            t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            {"accent_theme": "emerald", "app_icon": "emerald"},
+            t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            {"xp": 50},
+        )
+        assert merged_app["accent_theme"] == "emerald"
+        assert merged_app["app_icon"] == "emerald"
+
+        # 5) Recovery code does NOT mark email_verified=1, private room GET returns 403,
+        #    invalid day_utc / seed / malformed sync return 422 (never 500)
+        with TestClient(create_app(cfg_no_cf)) as client:
+            reg = client.post(
+                "/v1/auth/register",
+                json={"email": "victim@example.com", "password": "Password123"},
+            )
+            assert reg.status_code == 201
+            rec = client.post(
+                "/v1/auth/recover",
+                json={
+                    "email": "victim@example.com",
+                    "recovery_code": reg.json()["recovery_code"],
+                    "new_password": "Password456",
+                },
+            )
+            assert rec.status_code == 200
+            c2 = db.connect()
+            try:
+                ev = c2.execute("SELECT email_verified FROM users WHERE email = 'victim@example.com'").fetchone()[0]
+                assert int(ev) == 0
+            finally:
+                c2.close()
+
+            h1 = {"X-ChessMind-Key": "test-u1"}
+            h2 = {"X-ChessMind-Key": "test-u2"}
+            room = client.post("/v1/mp/rooms", headers=h1, json={"time_control_ms": 180000, "increment_ms": 0}).json()
+            assert client.get(f"/v1/mp/games/{room['game_id']}", headers=h2).status_code == 403
+            assert client.get(f"/v1/mp/games/{room['game_id']}", headers=h1).status_code == 200
+
+            assert client.get("/v1/daily/stats?day_utc=not-a-date", headers=h1).status_code == 422
+            assert client.get("/v1/puzzles/query?seed=99999999999999999999", headers=h1).status_code == 422
+
+            for bad_state in (
+                {"xp": "not-an-int"},
+                {"endgame_progress": {"k1": "bad"}},
+                {"custom_repertoire_moves": {"k1": "bad"}},
+            ):
+                resp = client.post(
+                    "/v1/sync",
+                    headers=h1,
+                    json={
+                        "schema_version": 1,
+                        "client_app": "flutter",
+                        "device_id": "d1",
+                        "platform": "web",
+                        "client_updated_at": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "state": bad_state,
+                    },
+                )
+                assert resp.status_code == 422
     finally:
         if os.path.exists(db_file):
             os.remove(db_file)

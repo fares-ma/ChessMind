@@ -65,8 +65,21 @@ Copy-Item -Path (Join-Path $WasmDir "main.dart.mjs") -Destination (Join-Path $Ou
 if (Test-Path (Join-Path $WasmDir "main.dart.support.js")) {
     Copy-Item -Path (Join-Path $WasmDir "main.dart.support.js") -Destination (Join-Path $OutDir "main.dart.support.js") -Force
 }
-Remove-Item -Path (Join-Path $OutDir "main.dart.wasm.map") -ErrorAction SilentlyContinue
 Remove-Item -Path (Join-Path $OutDir "main.dart.js") -ErrorAction SilentlyContinue
+
+# Strip ALL debug sourcemaps (*.map) and native-only compressed bulk assets from build/web
+$strippedCount = 0
+Get-ChildItem -Path $OutDir -Recurse -Filter "*.map" -File -ErrorAction SilentlyContinue | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Force
+    $strippedCount++
+}
+foreach ($bulkAssetName in @("chessmind_local.db.gz", "chessmind_opening_book.bin.gz")) {
+    Get-ChildItem -Path $AssetsOut -Recurse -Filter $bulkAssetName -File -ErrorAction SilentlyContinue | ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Force
+        $strippedCount++
+    }
+}
+Write-Host "  Stripped $strippedCount sourcemap/native-only bulk files."
 
 Write-Host "[4/4] Generating flutter_bootstrap.js with live SHA-256 Wasm hashes..."
 $PubspecText = Get-Content (Join-Path $Root "pubspec.yaml") -Raw

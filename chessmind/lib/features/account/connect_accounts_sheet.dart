@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/app_storage.dart';
+import '../../core/storage/secure_secrets_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/lotus_components.dart';
 import 'chess_accounts_service.dart';
@@ -52,7 +53,25 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
   void initState() {
     super.initState();
     _tab = widget.initialPlatform == 'chesscom' ? 1 : 0;
-    _oauthSub = OAuthDeepLinkBridge.instance.callbacks.listen(_handleIncomingOAuthUri);
+    final restored =
+        ChessAccountsService.loadPkceSession(ref.read(secureSecretsProvider));
+    if (restored != null) {
+      _pkceSession = restored;
+      _awaitingLichessCallback = true;
+    }
+    _oauthSub =
+        OAuthDeepLinkBridge.instance.callbacks.listen(_handleIncomingOAuthUri);
+    unawaited(_consumeInitialPendingCallback());
+  }
+
+  Future<void> _consumeInitialPendingCallback() async {
+    final pending = await OAuthDeepLinkBridge.instance.consumePendingCallback();
+    if (!mounted || pending == null || pending.isEmpty) return;
+    _pkceSession ??=
+        ChessAccountsService.loadPkceSession(ref.read(secureSecretsProvider));
+    if (_pkceSession == null) return;
+    _awaitingLichessCallback = true;
+    _handleIncomingOAuthUri(pending);
   }
 
   void _handleIncomingOAuthUri(String callbackUri) {
@@ -83,6 +102,10 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
     final svc = ref.read(chessAccountsServiceProvider);
     final session = ChessAccountsService.createLichessPkceSession();
     _pkceSession = session;
+    ChessAccountsService.persistPkceSession(
+      ref.read(secureSecretsProvider),
+      session,
+    );
     final launched = await svc.launchLichessOAuth(session);
     if (!mounted) return;
     setState(() {
@@ -129,6 +152,8 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
       }
 
       final settingsCtrl = ref.read(settingsProvider.notifier);
+      ChessAccountsService.clearPkceSession(ref.read(secureSecretsProvider));
+      _pkceSession = null;
       settingsCtrl.setLichessApiToken(result.token);
       settingsCtrl.setLichessUsername(result.profile.username);
       final elo = PlayerCalibrationService.representativeEloFromProfile(
@@ -197,7 +222,16 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
 
   Future<void> _verifyAndPreviewHandle(bool isAr) async {
     final handle = _handleCtrl.text.trim();
-    if (handle.isEmpty) return;
+    if (handle.isEmpty) {
+      setState(() {
+        _isError = true;
+        _verifiedProfile = null;
+        _statusText = isAr
+            ? 'يرجى إدخال اسم المستخدم أولاً.'
+            : 'Please enter a username first.';
+      });
+      return;
+    }
     setState(() {
       _busy = true;
       _isError = false;
@@ -259,7 +293,16 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
           ? 'تم ربط ${profile.username} — جارٍ جلب آخر 50 مباراة وضبط مستواك...'
           : 'Linked ${profile.username} — fetching 50 games & calibrating your level...';
     });
-    final count = await ref.read(accountSyncProvider.notifier).syncNow(maxGames: 50);
+    var count = 0;
+    try {
+      count = await ref.read(accountSyncProvider.notifier).syncNow(maxGames: 50);
+    } catch (_) {
+      count = 0;
+    } finally {
+      if (mounted && _busy) {
+        setState(() => _busy = false);
+      }
+    }
     if (!mounted) return;
     final syncErr = ref.read(accountSyncProvider).errorMessage;
     final placedElo = ref.read(userStatsProvider).effectiveElo;
@@ -287,8 +330,18 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
   }
 
   void _disconnectCurrent(bool isAr) {
+    final settings = ref.read(settingsProvider);
     final settingsCtrl = ref.read(settingsProvider.notifier);
     if (_tab == 0) {
+      final token = settings.lichessApiToken;
+      if (token.isNotEmpty) {
+        unawaited(
+          ref.read(chessAccountsServiceProvider).revokeLichessToken(token),
+        );
+      }
+      ChessAccountsService.clearPkceSession(ref.read(secureSecretsProvider));
+      _pkceSession = null;
+      _awaitingLichessCallback = false;
       settingsCtrl.setLichessUsername('');
       settingsCtrl.setLichessApiToken('');
     } else {

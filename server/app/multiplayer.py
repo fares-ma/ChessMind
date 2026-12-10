@@ -22,6 +22,11 @@ ROOM_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 CHALLENGE_TTL_SEC = 60.0
 DISCONNECT_GRACE_SEC = 45.0
 FINISHED_GAME_TTL_SEC = 600.0
+MOVE1_ABORT_SEC = 45.0
+WAITING_ROOM_TTL_SEC = 900.0
+QUEUE_TTL_SEC = 120.0
+MAX_OUTGOING_CHALLENGES = 3
+MAX_WAITING_ROOMS_PER_USER = 3
 
 
 @dataclass
@@ -89,16 +94,28 @@ def _resolve_move(board: chess.Board, uci: str) -> chess.Move | None:
         return None
     if mv in board.legal_moves:
         return mv
-    if board.chess960 and len(uci) == 4:
+    if len(uci) == 4:
         piece = board.piece_at(mv.from_square)
         if piece is not None and piece.piece_type == chess.KING:
-            df = chess.square_file(mv.to_square) - chess.square_file(mv.from_square)
-            if abs(df) == 2:
-                want_kingside = df > 0
-                for legal in board.legal_moves:
-                    if board.is_castling(legal):
-                        if board.is_kingside_castling(legal) == want_kingside:
+            from_rank = chess.square_rank(mv.from_square)
+            to_rank = chess.square_rank(mv.to_square)
+            expected_rank = 0 if piece.color == chess.WHITE else 7
+            if from_rank == expected_rank and to_rank == expected_rank:
+                target = board.piece_at(mv.to_square)
+                # Flutter dartchess normalizeMove() emits king-onto-rook UCI (e.g. e1h1)
+                # even in standard chess; map same-rank own-rook targets to legal castling.
+                if target is not None and target.color == piece.color and target.piece_type == chess.ROOK:
+                    want_kingside = chess.square_file(mv.to_square) > chess.square_file(mv.from_square)
+                    for legal in board.legal_moves:
+                        if board.is_castling(legal) and board.is_kingside_castling(legal) == want_kingside:
                             return legal
+                if board.chess960:
+                    to_file = chess.square_file(mv.to_square)
+                    if to_file in (2, 6):
+                        want_kingside = to_file == 6
+                        for legal in board.legal_moves:
+                            if board.is_castling(legal) and board.is_kingside_castling(legal) == want_kingside:
+                                return legal
     return None
 
 
@@ -129,6 +146,9 @@ class LiveGame:
     result: str = "*"
     termination: str | None = None
     draw_offer_by: str | None = None
+    rematch_offer_by: str | None = None
+    rematch_game_id: str | None = None
+    created_at_mono: float = field(default_factory=time.monotonic)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     elo_delta_white: int | None = None
     elo_delta_black: int | None = None
@@ -205,6 +225,7 @@ class LiveGame:
             "result": self.result,
             "termination": self.termination,
             "draw_offer_by": self.draw_offer_by,
+            "rematch_offer_by": self.rematch_offer_by,
             "my_side": self.side_for_user(viewer_user_id),
             "server_time_ms": int(time.time() * 1000),
         }
@@ -216,7 +237,7 @@ class MultiplayerHub:
         self._lock = asyncio.Lock()
         self._games: dict[str, LiveGame] = {}
         self._room_codes: dict[str, str] = {}
-        self._queue: dict[tuple[int, int, str], list[dict[str, str]]] = {}
+        self._queue: dict[tuple[int, int, str], list[dict[str, object]]] = {}
         self._matched_by_user: dict[str, str] = {}
         self._sockets: dict[str, dict[WebSocket, str | None]] = {}
         self._lobby_sockets: dict[str, set[WebSocket]] = {}
@@ -256,20 +277,66 @@ class MultiplayerHub:
     async def run_watchdog_tick(self, now_mono: float | None = None) -> None:
         now = time.monotonic() if now_mono is None else now_mono
         games_to_broadcast: list[LiveGame] = []
+        finalized_jobs: list[tuple[LiveGame, dict[str, object]]] = []
         expired_challenges: list[LiveChallenge] = []
         status_changed = False
 
         async with self._lock:
+            for q_key in list(self._queue.keys()):
+                fresh = [
+                    entry
+                    for entry in self._queue[q_key]
+                    if (now - float(entry.get("queued_at_mono", now))) < QUEUE_TTL_SEC
+                ]
+                if len(fresh) != len(self._queue[q_key]):
+                    status_changed = True
+                if fresh:
+                    self._queue[q_key] = fresh
+                else:
+                    self._queue.pop(q_key, None)
+
             for gid, game in list(self._games.items()):
+                if game.status == "waiting":
+                    if (now - game.created_at_mono) >= WAITING_ROOM_TTL_SEC:
+                        self._games.pop(gid, None)
+                        self._sockets.pop(gid, None)
+                        if game.room_code:
+                            self._room_codes.pop(game.room_code, None)
+                    continue
                 if game.status == "playing":
+                    if (
+                        len(game.moves_uci) < 2
+                        and game.turn_started_mono is not None
+                        and (now - game.turn_started_mono) >= MOVE1_ABORT_SEC
+                    ):
+                        w_ms, b_ms = game.current_clocks_ms(now)
+                        game.white_ms, game.black_ms = w_ms, b_ms
+                        game.status = "aborted"
+                        game.result = "*"
+                        game.termination = "aborted"
+                        game.draw_offer_by = None
+                        job = self._prepare_finalize_locked(game)
+                        if job is not None:
+                            finalized_jobs.append((game, job))
+                        games_to_broadcast.append(game)
+                        status_changed = True
+                        continue
+
                     w_ms, b_ms = game.current_clocks_ms(now)
                     if len(game.moves_uci) >= 2 and (w_ms <= 0 or b_ms <= 0):
                         game.white_ms, game.black_ms = w_ms, b_ms
                         game.status = "finished"
-                        game.result = "0-1" if w_ms <= 0 else "1-0"
-                        game.termination = "timeout"
+                        winner_color = chess.BLACK if w_ms <= 0 else chess.WHITE
+                        if game.board.has_insufficient_material(winner_color):
+                            game.result = "1/2-1/2"
+                            game.termination = "insufficient_material"
+                        else:
+                            game.result = "0-1" if w_ms <= 0 else "1-0"
+                            game.termination = "timeout"
                         game.draw_offer_by = None
-                        self._finalize_locked(game)
+                        job = self._prepare_finalize_locked(game)
+                        if job is not None:
+                            finalized_jobs.append((game, job))
                         games_to_broadcast.append(game)
                         status_changed = True
                         continue
@@ -286,7 +353,9 @@ class MultiplayerHub:
                             game.result = "0-1" if loser_is_white else "1-0"
                             game.termination = "abandoned"
                             game.draw_offer_by = None
-                            self._finalize_locked(game)
+                            job = self._prepare_finalize_locked(game)
+                            if job is not None:
+                                finalized_jobs.append((game, job))
                             games_to_broadcast.append(game)
                             status_changed = True
                             break
@@ -309,6 +378,8 @@ class MultiplayerHub:
             if status_changed:
                 self._refresh_online_statuses_locked()
 
+        for g_fin, job in finalized_jobs:
+            await self._persist_finalized_game(g_fin, job)
         for g in games_to_broadcast:
             await self.broadcast_state(g)
         for ch in expired_challenges:
@@ -359,7 +430,7 @@ class MultiplayerHub:
         display_name: str | None,
         ws: WebSocket,
     ) -> None:
-        rat = int(self._db.get_mp_rating(user_id)["rating"])
+        rat = int((await asyncio.to_thread(self._db.get_mp_rating, user_id))["rating"])
         name = self._safe_name(user_id, display_name)
         async with self._lock:
             self._lobby_sockets.setdefault(user_id, set()).add(ws)
@@ -371,7 +442,13 @@ class MultiplayerHub:
             )
         await self.broadcast_online_list()
 
-    async def unregister_lobby_socket(self, user_id: str, ws: WebSocket) -> None:
+    async def unregister_lobby_socket(
+        self,
+        user_id: str,
+        ws: WebSocket,
+        *,
+        _broadcast: bool = True,
+    ) -> bool:
         removed_user = False
         cancelled: list[LiveChallenge] = []
         async with self._lock:
@@ -381,6 +458,7 @@ class MultiplayerHub:
                 if not sockets:
                     self._lobby_sockets.pop(user_id, None)
                     self._online_users.pop(user_id, None)
+                    self._remove_user_from_queues(user_id)
                     removed_user = True
                     for cid, ch in list(self._challenges.items()):
                         if ch.from_user_id == user_id or ch.to_user_id == user_id:
@@ -392,8 +470,9 @@ class MultiplayerHub:
                 other,
                 {"type": "challenge_cancelled", "challenge_id": ch.challenge_id, "reason": "disconnected"},
             )
-        if removed_user:
+        if removed_user and _broadcast:
             await self.broadcast_online_list()
+        return removed_user
 
     async def list_online_players(self, exclude_user_id: str | None = None) -> list[dict[str, object]]:
         async with self._lock:
@@ -449,8 +528,12 @@ class MultiplayerHub:
                     await ws.send_text(raw)
                 except Exception:
                     dead.append((uid, ws))
+        any_removed = False
         for uid, ws in dead:
-            await self.unregister_lobby_socket(uid, ws)
+            if await self.unregister_lobby_socket(uid, ws, _broadcast=False):
+                any_removed = True
+        if any_removed and self._lobby_sockets:
+            await self.broadcast_online_list()
 
     async def handle_lobby_action(
         self,
@@ -459,6 +542,8 @@ class MultiplayerHub:
         payload: dict[str, object],
     ) -> dict[str, object] | None:
         action = str(payload.get("type") or "").strip().lower()
+        if action == "auth":
+            return None
         if action == "ping":
             return {"type": "pong", "server_time_ms": int(time.time() * 1000)}
         if action == "list_online":
@@ -469,25 +554,38 @@ class MultiplayerHub:
             to_uid = str(payload.get("to_user_id") or "").strip()
             if not to_uid or to_uid == user_id:
                 return {"type": "error", "code": "INVALID_TARGET", "message": "Select another online player."}
-            tc_ms = int(payload.get("time_control_ms") or 300000)
-            inc_ms = int(payload.get("increment_ms") or 0)
+            try:
+                tc_ms = int(payload.get("time_control_ms") or 300000)
+                inc_ms = int(payload.get("increment_ms") or 0)
+            except (ValueError, TypeError):
+                return {"type": "error", "code": "VALIDATION_ERROR", "message": "Invalid time control parameters."}
             pref = str(payload.get("preferred_side") or "random").strip().lower()
             if pref not in ("random", "white", "black"):
                 pref = "random"
             variant = "chess960" if str(payload.get("variant") or "standard").strip().lower() == "chess960" else "standard"
             raw_sp = payload.get("chess960_pos")
             sp: int | None = None
-            if variant == "chess960" and isinstance(raw_sp, int):
-                sp = raw_sp % 960
+            if variant == "chess960" and raw_sp is not None:
+                try:
+                    sp = int(raw_sp) % 960
+                except (ValueError, TypeError):
+                    return {"type": "error", "code": "VALIDATION_ERROR", "message": "Invalid chess960_pos."}
 
+            fallback_rat = int((await asyncio.to_thread(self._db.get_mp_rating, user_id))["rating"])
             async with self._lock:
                 sender = self._online_users.get(user_id)
                 target = self._online_users.get(to_uid)
                 if target is None:
                     return {"type": "error", "code": "PLAYER_OFFLINE", "message": "Player is no longer online."}
+                outgoing_count = sum(1 for c in self._challenges.values() if c.from_user_id == user_id)
+                if outgoing_count >= MAX_OUTGOING_CHALLENGES:
+                    return {
+                        "type": "error",
+                        "code": "TOO_MANY_CHALLENGES",
+                        "message": "Maximum outgoing challenges reached.",
+                    }
                 if sender is None:
-                    rat = int(self._db.get_mp_rating(user_id)["rating"])
-                    sender = OnlinePlayer(user_id=user_id, display_name=self._safe_name(user_id, None), elo=rat)
+                    sender = OnlinePlayer(user_id=user_id, display_name=self._safe_name(user_id, None), elo=fallback_rat)
                 ch = LiveChallenge(
                     challenge_id=f"ch_{uuid.uuid4().hex[:10]}",
                     from_user_id=user_id,
@@ -509,15 +607,32 @@ class MultiplayerHub:
 
         if action == "accept_challenge":
             cid = str(payload.get("challenge_id") or "").strip()
-            game: LiveGame | None = None
-            ch: LiveChallenge | None = None
             async with self._lock:
                 ch = self._challenges.get(cid)
                 if ch is None or ch.to_user_id != user_id:
                     return {"type": "error", "code": "CHALLENGE_NOT_FOUND", "message": "Challenge expired or unavailable."}
+                if self._compute_user_status_locked(ch.from_user_id) == "playing" or self._compute_user_status_locked(ch.to_user_id) == "playing":
+                    return {"type": "error", "code": "PLAYER_BUSY", "message": "One of the players is already in an active game."}
+                from_id, to_id = ch.from_user_id, ch.to_user_id
+
+            from_rat = int((await asyncio.to_thread(self._db.get_mp_rating, from_id))["rating"])
+            to_rat = int((await asyncio.to_thread(self._db.get_mp_rating, to_id))["rating"])
+
+            cancelled_other: list[LiveChallenge] = []
+            async with self._lock:
+                ch = self._challenges.get(cid)
+                if ch is None or ch.to_user_id != user_id:
+                    return {"type": "error", "code": "CHALLENGE_NOT_FOUND", "message": "Challenge expired or unavailable."}
+                if self._compute_user_status_locked(ch.from_user_id) == "playing" or self._compute_user_status_locked(ch.to_user_id) == "playing":
+                    return {"type": "error", "code": "PLAYER_BUSY", "message": "One of the players is already in an active game."}
                 self._challenges.pop(cid, None)
-                from_rat = int(self._db.get_mp_rating(ch.from_user_id)["rating"])
-                to_rat = int(self._db.get_mp_rating(ch.to_user_id)["rating"])
+                for other_cid, other_ch in list(self._challenges.items()):
+                    if (
+                        other_ch.from_user_id in (ch.from_user_id, ch.to_user_id)
+                        or other_ch.to_user_id in (ch.from_user_id, ch.to_user_id)
+                    ):
+                        self._challenges.pop(other_cid, None)
+                        cancelled_other.append(other_ch)
                 side = ch.preferred_side
                 if side == "random":
                     side = "white" if secrets.randbelow(2) == 0 else "black"
@@ -552,6 +667,10 @@ class MultiplayerHub:
                 from_payload = {"type": "match_found", "challenge_id": cid, "game": game.to_dict(ch.from_user_id)}
                 to_payload = {"type": "match_found", "challenge_id": cid, "game": game.to_dict(ch.to_user_id)}
 
+            for oc in cancelled_other:
+                msg = {"type": "challenge_cancelled", "challenge_id": oc.challenge_id, "reason": "busy"}
+                await self._send_to_user_lobby(oc.from_user_id, msg)
+                await self._send_to_user_lobby(oc.to_user_id, msg)
             await self._send_to_user_lobby(ch.from_user_id, from_payload)
             await self._send_to_user_lobby(ch.to_user_id, to_payload)
             await self.broadcast_online_list()
@@ -593,10 +712,17 @@ class MultiplayerHub:
         variant: str = "standard",
         chess960_pos: int | None = None,
     ) -> dict[str, object]:
-        rat = int(self._db.get_mp_rating(user_id)["rating"])
+        rat = int((await asyncio.to_thread(self._db.get_mp_rating, user_id))["rating"])
         name = self._safe_name(user_id, display_name)
         board, norm_var, sp_num, init_fen = _create_initial_board(variant, chess960_pos)
         async with self._lock:
+            waiting_owned = sum(
+                1
+                for g in self._games.values()
+                if g.status == "waiting" and g.side_for_user(user_id) is not None
+            )
+            if waiting_owned >= MAX_WAITING_ROOMS_PER_USER:
+                raise ApiError(429, "TOO_MANY_ROOMS", "Too many open waiting rooms; close or use an existing room.")
             game_id = f"mp_{uuid.uuid4().hex[:12]}"
             room_code = self._new_room_code()
             side = preferred_side
@@ -634,7 +760,7 @@ class MultiplayerHub:
         display_name: str | None,
     ) -> dict[str, object]:
         norm_code = room_code.strip().upper()
-        rat = int(self._db.get_mp_rating(user_id)["rating"])
+        rat = int((await asyncio.to_thread(self._db.get_mp_rating, user_id))["rating"])
         name = self._safe_name(user_id, display_name)
         game_to_broadcast: LiveGame | None = None
         async with self._lock:
@@ -677,21 +803,25 @@ class MultiplayerHub:
         increment_ms: int,
         variant: str = "standard",
     ) -> dict[str, object]:
-        rat = int(self._db.get_mp_rating(user_id)["rating"])
+        rat = int((await asyncio.to_thread(self._db.get_mp_rating, user_id))["rating"])
         name = self._safe_name(user_id, display_name)
         norm_var = "chess960" if str(variant).strip().lower() == "chess960" else "standard"
         key = (time_control_ms, increment_ms, norm_var)
         matched = False
+        now_mono = time.monotonic()
         async with self._lock:
             self._remove_user_from_queues(user_id)
             self._matched_by_user.pop(user_id, None)
             bucket = self._queue.setdefault(key, [])
+            while bucket and (now_mono - float(bucket[0].get("queued_at_mono", now_mono))) >= QUEUE_TTL_SEC:
+                bucket.pop(0)
             if bucket:
                 opp = bucket.pop(0)
                 if not bucket:
                     self._queue.pop(key, None)
-                opp_uid = opp["user_id"]
-                opp_rat = int(self._db.get_mp_rating(opp_uid)["rating"])
+                opp_uid = str(opp["user_id"])
+                opp_name = str(opp["name"])
+                opp_rat = int(opp.get("elo") or 1200)
                 opp_is_white = secrets.randbelow(2) == 0
                 board, g_var, sp_num, init_fen = _create_initial_board(norm_var, None)
                 game_id = f"mp_{uuid.uuid4().hex[:12]}"
@@ -701,8 +831,8 @@ class MultiplayerHub:
                     status="playing",
                     white_user_id=opp_uid if opp_is_white else user_id,
                     black_user_id=user_id if opp_is_white else opp_uid,
-                    white_name=opp["name"] if opp_is_white else name,
-                    black_name=name if opp_is_white else opp["name"],
+                    white_name=opp_name if opp_is_white else name,
+                    black_name=name if opp_is_white else opp_name,
                     white_elo=opp_rat if opp_is_white else rat,
                     black_elo=rat if opp_is_white else opp_rat,
                     time_control_ms=time_control_ms,
@@ -713,7 +843,7 @@ class MultiplayerHub:
                     chess960_pos=sp_num,
                     initial_fen=init_fen,
                     board=board,
-                    turn_started_mono=time.monotonic(),
+                    turn_started_mono=now_mono,
                 )
                 self._games[game_id] = game
                 self._matched_by_user[opp_uid] = game_id
@@ -728,7 +858,7 @@ class MultiplayerHub:
                     "game": game.to_dict(user_id),
                 }
             else:
-                bucket.append({"user_id": user_id, "name": name})
+                bucket.append({"user_id": user_id, "name": name, "queued_at_mono": now_mono, "elo": rat})
                 self._refresh_online_statuses_locked()
                 res = {
                     "status": "queued",
@@ -756,14 +886,16 @@ class MultiplayerHub:
                     }
                 self._matched_by_user.pop(user_id, None)
             for key, bucket in self._queue.items():
-                if any(entry["user_id"] == user_id for entry in bucket):
-                    return {
-                        "status": "queued",
-                        "game_id": None,
-                        "my_side": None,
-                        "queue_size": len(bucket),
-                        "game": None,
-                    }
+                for entry in bucket:
+                    if entry["user_id"] == user_id:
+                        entry["queued_at_mono"] = time.monotonic()
+                        return {
+                            "status": "queued",
+                            "game_id": None,
+                            "my_side": None,
+                            "queue_size": len(bucket),
+                            "game": None,
+                        }
             return {
                 "status": "idle",
                 "game_id": None,
@@ -786,7 +918,7 @@ class MultiplayerHub:
             game = self._games.get(game_id)
             if game is not None:
                 return game.to_dict(viewer_user_id)
-        db_row = self._db.get_mp_game(game_id)
+        db_row = await asyncio.to_thread(self._db.get_mp_game, game_id)
         if db_row is not None and viewer_user_id:
             if db_row.get("white_user_id") == viewer_user_id:
                 db_row["my_side"] = "white"
@@ -796,13 +928,14 @@ class MultiplayerHub:
                 db_row["my_side"] = None
         return db_row
 
-    def register_socket(self, game_id: str, ws: WebSocket, user_id: str | None = None) -> bool:
-        self._sockets.setdefault(game_id, {})[ws] = user_id
-        if user_id:
-            return self._disconnect_grace_until.pop((game_id, user_id), None) is not None
-        return False
+    async def register_socket(self, game_id: str, ws: WebSocket, user_id: str | None = None) -> bool:
+        async with self._lock:
+            self._sockets.setdefault(game_id, {})[ws] = user_id
+            if user_id:
+                return self._disconnect_grace_until.pop((game_id, user_id), None) is not None
+            return False
 
-    def unregister_socket(self, game_id: str, ws: WebSocket) -> str | None:
+    def _unregister_socket_locked(self, game_id: str, ws: WebSocket) -> str | None:
         s = self._sockets.get(game_id)
         removed_uid: str | None = None
         if s is not None:
@@ -817,6 +950,10 @@ class MultiplayerHub:
                 return removed_uid
         return None
 
+    async def unregister_socket(self, game_id: str, ws: WebSocket) -> str | None:
+        async with self._lock:
+            return self._unregister_socket_locked(game_id, ws)
+
     async def broadcast_opponent_status(
         self,
         game_id: str,
@@ -825,7 +962,8 @@ class MultiplayerHub:
         connected: bool,
         grace_seconds: int = int(DISCONNECT_GRACE_SEC),
     ) -> None:
-        sockets = list(self._sockets.get(game_id, {}).items())
+        async with self._lock:
+            sockets = list(self._sockets.get(game_id, {}).items())
         if not sockets:
             return
         raw = json.dumps(
@@ -845,20 +983,28 @@ class MultiplayerHub:
                     pass
 
     async def broadcast_state(self, game: LiveGame) -> None:
-        sockets = list(self._sockets.get(game.game_id, {}).items())
-        if not sockets:
-            return
+        async with self._lock:
+            sockets = list(self._sockets.get(game.game_id, {}).items())
+            if not sockets:
+                return
+            base = game.to_dict(None)
+            payloads: list[tuple[WebSocket, str]] = []
+            for ws, uid in sockets:
+                snap = dict(base)
+                snap["my_side"] = game.side_for_user(uid)
+                payloads.append((ws, json.dumps({"type": "state", "game": snap}, ensure_ascii=False)))
         dead: list[WebSocket] = []
-        for ws, uid in sockets:
-            payload = json.dumps({"type": "state", "game": game.to_dict(uid)}, ensure_ascii=False)
+        for ws, payload in payloads:
             try:
                 await ws.send_text(payload)
             except Exception:
                 dead.append(ws)
-        for ws in dead:
-            self.unregister_socket(game.game_id, ws)
+        if dead:
+            async with self._lock:
+                for ws in dead:
+                    self._unregister_socket_locked(game.game_id, ws)
 
-    def _finalize_locked(self, game: LiveGame) -> None:
+    def _prepare_finalize_locked(self, game: LiveGame) -> dict[str, object] | None:
         game.finished_at_mono = time.monotonic()
         if game.room_code:
             self._room_codes.pop(game.room_code, None)
@@ -869,32 +1015,55 @@ class MultiplayerHub:
         if game.black_user_id and self._matched_by_user.get(game.black_user_id) == game.game_id:
             self._matched_by_user.pop(game.black_user_id, None)
 
-        pgn_text = game.build_pgn()
-        w_after, b_after = self._db.record_mp_game_result(
-            game_id=game.game_id,
-            room_code=game.room_code,
-            status=game.status,
-            white_user_id=game.white_user_id,
-            black_user_id=game.black_user_id,
-            white_name=game.white_name,
-            black_name=game.black_name,
-            time_control_ms=game.time_control_ms,
-            increment_ms=game.increment_ms,
-            fen=game.board.fen(),
-            moves_uci=game.moves_uci,
-            result=game.result,
-            termination=game.termination,
-            pgn=pgn_text,
-            created_at=game.created_at,
-            variant=game.variant,
-            chess960_pos=game.chess960_pos,
-            initial_fen=game.initial_fen,
+        # Do not pollute mp_games history with aborted solo waiting rooms
+        if game.status == "aborted" and not (game.white_user_id and game.black_user_id):
+            return None
+
+        return {
+            "game_id": game.game_id,
+            "room_code": game.room_code,
+            "status": game.status,
+            "white_user_id": game.white_user_id,
+            "black_user_id": game.black_user_id,
+            "white_name": game.white_name,
+            "black_name": game.black_name,
+            "time_control_ms": game.time_control_ms,
+            "increment_ms": game.increment_ms,
+            "fen": game.board.fen(),
+            "moves_uci": list(game.moves_uci),
+            "result": game.result,
+            "termination": game.termination,
+            "pgn": game.build_pgn(),
+            "created_at": game.created_at,
+            "variant": game.variant,
+            "chess960_pos": game.chess960_pos,
+            "initial_fen": game.initial_fen,
+        }
+
+    async def _persist_finalized_game(self, game: LiveGame, job: dict[str, object]) -> None:
+        w_before, b_before, w_after, b_after = await asyncio.to_thread(
+            self._db.record_mp_game_result_full,
+            **job,
         )
-        if game.result in ("1-0", "0-1", "1/2-1/2") and game.white_user_id != game.black_user_id:
-            game.elo_delta_white = w_after - game.white_elo
-            game.elo_delta_black = b_after - game.black_elo
-            game.white_elo = w_after
-            game.black_elo = b_after
+        async with self._lock:
+            if (
+                len(game.moves_uci) >= 2
+                and game.result in ("1-0", "0-1", "1/2-1/2")
+                and game.white_user_id
+                and game.black_user_id
+                and game.white_user_id != game.black_user_id
+            ):
+                game.elo_delta_white = w_after - w_before
+                game.elo_delta_black = b_after - b_before
+                game.white_elo = w_after
+                game.black_elo = b_after
+                if game.white_user_id in self._online_users:
+                    self._online_users[game.white_user_id].elo = w_after
+                if game.black_user_id in self._online_users:
+                    self._online_users[game.black_user_id].elo = b_after
+            elif game.result in ("1-0", "0-1", "1/2-1/2"):
+                game.elo_delta_white = 0
+                game.elo_delta_black = 0
 
     async def handle_ws_action(
         self,
@@ -904,10 +1073,16 @@ class MultiplayerHub:
         payload: dict[str, object],
     ) -> dict[str, object] | None:
         action = str(payload.get("type") or "").strip().lower()
+        if action == "auth":
+            return None
         if action == "ping":
             return {"type": "pong", "server_time_ms": int(time.time() * 1000)}
 
         broadcast_target: LiveGame | None = None
+        finalize_job: dict[str, object] | None = None
+        rematch_pair: tuple[str, str, str, str, str, int, int, str] | None = None
+        rematch_payloads: list[tuple[WebSocket, str]] = []
+        rematch_lobby_msgs: list[tuple[str, dict[str, object]]] = []
         direct_error: dict[str, object] | None = None
         status_changed = False
 
@@ -930,10 +1105,15 @@ class MultiplayerHub:
                 if len(game.moves_uci) >= 2 and turn_ms <= 0:
                     game.white_ms, game.black_ms = w_ms, b_ms
                     game.status = "finished"
-                    game.result = "0-1" if turn_side == "white" else "1-0"
-                    game.termination = "timeout"
+                    winner_color = chess.BLACK if turn_side == "white" else chess.WHITE
+                    if game.board.has_insufficient_material(winner_color):
+                        game.result = "1/2-1/2"
+                        game.termination = "insufficient_material"
+                    else:
+                        game.result = "0-1" if turn_side == "white" else "1-0"
+                        game.termination = "timeout"
                     game.draw_offer_by = None
-                    self._finalize_locked(game)
+                    finalize_job = self._prepare_finalize_locked(game)
                     self._refresh_online_statuses_locked()
                     broadcast_target = game
                     status_changed = True
@@ -951,10 +1131,15 @@ class MultiplayerHub:
                 if mover_ms <= 0:
                     game.white_ms, game.black_ms = w_ms, b_ms
                     game.status = "finished"
-                    game.result = "0-1" if turn_side == "white" else "1-0"
-                    game.termination = "timeout"
+                    winner_color = chess.BLACK if turn_side == "white" else chess.WHITE
+                    if game.board.has_insufficient_material(winner_color):
+                        game.result = "1/2-1/2"
+                        game.termination = "insufficient_material"
+                    else:
+                        game.result = "0-1" if turn_side == "white" else "1-0"
+                        game.termination = "timeout"
                     game.draw_offer_by = None
-                    self._finalize_locked(game)
+                    finalize_job = self._prepare_finalize_locked(game)
                     self._refresh_online_statuses_locked()
                     broadcast_target = game
                     status_changed = True
@@ -964,16 +1149,17 @@ class MultiplayerHub:
                     if mv is None:
                         return {"type": "error", "code": "ILLEGAL_MOVE", "message": f"Illegal move: {uci}"}
 
-                    canonical_uci = mv.uci()
+                    pre_plies = len(game.moves_uci)
+                    canonical_uci = game.board.uci(mv)
                     san = game.board.san(mv)
                     game.board.push(mv)
                     game.moves_uci.append(canonical_uci)
                     game.moves_san.append(san)
                     if turn_side == "white":
-                        game.white_ms = w_ms + (game.increment_ms if len(game.moves_uci) >= 2 else 0)
+                        game.white_ms = w_ms + (game.increment_ms if pre_plies >= 2 else 0)
                         game.black_ms = b_ms
                     else:
-                        game.black_ms = b_ms + (game.increment_ms if len(game.moves_uci) >= 2 else 0)
+                        game.black_ms = b_ms + (game.increment_ms if pre_plies >= 2 else 0)
                         game.white_ms = w_ms
                     game.turn_started_mono = now_mono
                     game.draw_offer_by = None
@@ -982,19 +1168,19 @@ class MultiplayerHub:
                         game.status = "finished"
                         game.result = "1-0" if turn_side == "white" else "0-1"
                         game.termination = "checkmate"
-                        self._finalize_locked(game)
+                        finalize_job = self._prepare_finalize_locked(game)
                         self._refresh_online_statuses_locked()
                         status_changed = True
                     elif (
                         game.board.is_stalemate()
                         or game.board.is_insufficient_material()
-                        or game.board.can_claim_fifty_moves()
+                        or game.board.is_fifty_moves()
                         or game.board.is_repetition(3)
                     ):
                         game.status = "finished"
                         game.result = "1/2-1/2"
                         game.termination = "stalemate" if game.board.is_stalemate() else "draw_rule"
-                        self._finalize_locked(game)
+                        finalize_job = self._prepare_finalize_locked(game)
                         self._refresh_online_statuses_locked()
                         status_changed = True
 
@@ -1009,7 +1195,7 @@ class MultiplayerHub:
                 game.result = "0-1" if my_side == "white" else "1-0"
                 game.termination = "resignation"
                 game.draw_offer_by = None
-                self._finalize_locked(game)
+                finalize_job = self._prepare_finalize_locked(game)
                 self._refresh_online_statuses_locked()
                 broadcast_target = game
                 status_changed = True
@@ -1023,7 +1209,7 @@ class MultiplayerHub:
                 game.result = "*"
                 game.termination = "aborted"
                 game.draw_offer_by = None
-                self._finalize_locked(game)
+                finalize_job = self._prepare_finalize_locked(game)
                 self._refresh_online_statuses_locked()
                 broadcast_target = game
                 status_changed = True
@@ -1044,7 +1230,7 @@ class MultiplayerHub:
                     game.result = "1/2-1/2"
                     game.termination = "agreement"
                     game.draw_offer_by = None
-                    self._finalize_locked(game)
+                    finalize_job = self._prepare_finalize_locked(game)
                     self._refresh_online_statuses_locked()
                     broadcast_target = game
                     status_changed = True
@@ -1056,11 +1242,107 @@ class MultiplayerHub:
                     game.draw_offer_by = None
                     broadcast_target = game
 
+            elif action == "offer_rematch":
+                if game.status not in ("finished", "aborted"):
+                    return {"type": "error", "code": "GAME_ACTIVE", "message": "Rematch is only available after the game ends."}
+                if game.rematch_game_id is not None:
+                    return {"type": "error", "code": "REMATCH_ALREADY_STARTED", "message": "A rematch was already started."}
+                if not game.white_user_id or not game.black_user_id:
+                    return {"type": "error", "code": "PLAYER_MISSING", "message": "Both players are required for rematch."}
+                game.rematch_offer_by = my_side
+                broadcast_target = game
+
+            elif action == "accept_rematch":
+                if game.status not in ("finished", "aborted"):
+                    return {"type": "error", "code": "GAME_ACTIVE", "message": "Game is still in progress."}
+                if game.rematch_game_id is not None:
+                    return {"type": "error", "code": "REMATCH_ALREADY_STARTED", "message": "A rematch was already started."}
+                if not game.rematch_offer_by or game.rematch_offer_by == my_side:
+                    return {"type": "error", "code": "NO_REMATCH_OFFER", "message": "No pending rematch offer."}
+                if not game.white_user_id or not game.black_user_id:
+                    return {"type": "error", "code": "PLAYER_MISSING", "message": "Opponent unavailable."}
+                if (
+                    self._compute_user_status_locked(game.white_user_id) == "playing"
+                    or self._compute_user_status_locked(game.black_user_id) == "playing"
+                ):
+                    return {"type": "error", "code": "PLAYER_BUSY", "message": "One of the players is already in another game."}
+                new_gid = f"mp_{uuid.uuid4().hex[:12]}"
+                game.rematch_offer_by = None
+                game.rematch_game_id = new_gid
+                rematch_pair = (
+                    new_gid,
+                    game.black_user_id,
+                    game.white_user_id,
+                    game.black_name,
+                    game.white_name,
+                    game.time_control_ms,
+                    game.increment_ms,
+                    game.variant,
+                )
+                broadcast_target = game
+                status_changed = True
+
             else:
                 direct_error = {"type": "error", "code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}
 
+        if finalize_job is not None and broadcast_target is not None:
+            await self._persist_finalized_game(broadcast_target, finalize_job)
+
+        if rematch_pair is not None:
+            new_gid, new_w_uid, new_b_uid, new_w_name, new_b_name, tc_ms, inc_ms, g_var = rematch_pair
+            new_w_rat = int((await asyncio.to_thread(self._db.get_mp_rating, new_w_uid))["rating"])
+            new_b_rat = int((await asyncio.to_thread(self._db.get_mp_rating, new_b_uid))["rating"])
+            board, norm_var, sp_num, init_fen = _create_initial_board(g_var, None)
+            async with self._lock:
+                rematch_game = LiveGame(
+                    game_id=new_gid,
+                    room_code=None,
+                    status="playing",
+                    white_user_id=new_w_uid,
+                    black_user_id=new_b_uid,
+                    white_name=new_w_name,
+                    black_name=new_b_name,
+                    white_elo=new_w_rat,
+                    black_elo=new_b_rat,
+                    time_control_ms=tc_ms,
+                    increment_ms=inc_ms,
+                    white_ms=tc_ms,
+                    black_ms=tc_ms,
+                    preferred_side="random",
+                    variant=norm_var,
+                    chess960_pos=sp_num,
+                    initial_fen=init_fen,
+                    board=board,
+                    turn_started_mono=time.monotonic(),
+                )
+                self._games[new_gid] = rematch_game
+                self._refresh_online_statuses_locked()
+                old_socks = list(self._sockets.get(game_id, {}).items())
+                base_rematch = rematch_game.to_dict(None)
+                for ws, uid in old_socks:
+                    snap = dict(base_rematch)
+                    snap["my_side"] = rematch_game.side_for_user(uid)
+                    rematch_payloads.append(
+                        (ws, json.dumps({"type": "rematch_started", "game": snap}, ensure_ascii=False))
+                    )
+                if new_w_uid:
+                    snap_w = dict(base_rematch)
+                    snap_w["my_side"] = rematch_game.side_for_user(new_w_uid)
+                    rematch_lobby_msgs.append((new_w_uid, {"type": "rematch_started", "game": snap_w}))
+                if new_b_uid and new_b_uid != new_w_uid:
+                    snap_b = dict(base_rematch)
+                    snap_b["my_side"] = rematch_game.side_for_user(new_b_uid)
+                    rematch_lobby_msgs.append((new_b_uid, {"type": "rematch_started", "game": snap_b}))
+
         if broadcast_target is not None:
             await self.broadcast_state(broadcast_target)
+        for ws, raw in rematch_payloads:
+            try:
+                await ws.send_text(raw)
+            except Exception:
+                pass
+        for uid, msg in rematch_lobby_msgs:
+            await self._send_to_user_lobby(uid, msg)
         if status_changed and self._lobby_sockets:
             await self.broadcast_online_list()
         return direct_error

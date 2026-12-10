@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+import re
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+_SAFE_SHORT_TOKEN_RE = re.compile(r"^[A-Za-z0-9_+#=\-./\s]+$")
 
 
 class ApiError(Exception):
@@ -267,13 +270,14 @@ ALLOWED_SETTINGS_KEYS: frozenset[str] = frozenset(
 
 class GuestAuthRequest(StrictModel):
     device_id: str = Field(..., min_length=4, max_length=128)
+    device_secret: str | None = Field(default=None, min_length=16, max_length=256)
     client_app: Literal["maui", "flutter"] = "flutter"
     platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
 
 
 class RegisterRequest(StrictModel):
     email: str = Field(..., min_length=5, max_length=254)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
     display_name: str | None = Field(default=None, max_length=64)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
@@ -296,13 +300,13 @@ class LoginRequest(StrictModel):
 
 class ChangePasswordRequest(StrictModel):
     current_password: str = Field(..., min_length=1, max_length=128)
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 class RecoverPasswordRequest(StrictModel):
     email: str = Field(..., min_length=5, max_length=254)
     recovery_code: str = Field(..., min_length=6, max_length=64)
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
     platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
@@ -314,6 +318,7 @@ class AuthResponse(StrictModel):
     email: str | None = None
     display_name: str | None = None
     session_token: str
+    device_secret: str | None = None
     recovery_code: str | None = None
     server_updated_at: str | None = None
     merged_state: dict[str, Any] | None = None
@@ -334,6 +339,30 @@ class AiCoachRequest(StrictModel):
     best_move: str | None = Field(default=None, max_length=32)
     eval_text: str | None = Field(default=None, max_length=32)
     locale: Literal["ar", "en"] = "ar"
+
+    @field_validator("last_move", "best_move", "eval_text", mode="before")
+    @classmethod
+    def sanitize_chess_meta(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Expected string value.")
+        cleaned = " ".join(value.strip().split())
+        if not cleaned:
+            return None
+        if not _SAFE_SHORT_TOKEN_RE.match(cleaned):
+            raise ValueError("Invalid characters in chess move/eval field.")
+        return cleaned
+
+    @field_validator("question", mode="before")
+    @classmethod
+    def sanitize_question(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Question must be a string.")
+        cleaned = " ".join(value.replace("\x00", "").strip().split())
+        if not cleaned:
+            raise ValueError("Question cannot be empty.")
+        return cleaned
 
 
 class AiCoachResponse(StrictModel):
@@ -407,17 +436,25 @@ class ClubMessageRequest(StrictModel):
 
 class OAuthGoogleRequest(StrictModel):
     id_token: str = Field(..., min_length=10, max_length=4096)
+    nonce: str | None = Field(default=None, max_length=256)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
     platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"
+    guest_token: str | None = Field(default=None, max_length=256)
+    client_updated_at: str | None = Field(default=None, max_length=64)
+    client_state: dict[str, Any] | None = None
 
 
 class OAuthAppleRequest(StrictModel):
     identity_token: str = Field(..., min_length=10, max_length=4096)
+    nonce: str | None = Field(default=None, max_length=256)
     display_name: str | None = Field(default=None, max_length=64)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
     platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "ios"
+    guest_token: str | None = Field(default=None, max_length=256)
+    client_updated_at: str | None = Field(default=None, max_length=64)
+    client_state: dict[str, Any] | None = None
 
 
 class ForgotPasswordRequest(StrictModel):
@@ -427,7 +464,7 @@ class ForgotPasswordRequest(StrictModel):
 class ResetPasswordRequest(StrictModel):
     email: str = Field(..., min_length=5, max_length=254)
     code: str = Field(..., min_length=4, max_length=16)
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
     device_id: str | None = Field(default=None, max_length=128)
     client_app: Literal["maui", "flutter"] = "flutter"
     platform: Literal["android", "ios", "windows", "macos", "linux", "web"] = "android"

@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/app_edition.dart';
@@ -218,12 +221,12 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                     ),
                     onPressed: _checkingUpdate ? null : _checkForUpdates,
                     icon: _checkingUpdate
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 16,
                             height: 16,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Colors.white,
+                              color: theme.colorScheme.onPrimary,
                             ),
                           )
                         : const Icon(Icons.cloud_download_outlined, size: 19),
@@ -368,17 +371,39 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                                 final base = AppUpdateService.resolveBaseUrl(
                                   settings.serverBaseUrl,
                                 );
+                                String? expectedSha;
+                                try {
+                                  final mResp = await http
+                                      .get(Uri.parse('$base/v1/nnue/manifest'))
+                                      .timeout(const Duration(seconds: 5));
+                                  if (mResp.statusCode == 200) {
+                                    final mJson = jsonDecode(mResp.body);
+                                    if (mJson is Map) {
+                                      final files = mJson['files'] ?? mJson['networks'];
+                                      if (files is Map && files[_bigNnueFileName] is Map) {
+                                        expectedSha = (files[_bigNnueFileName] as Map)['sha256']?.toString();
+                                      } else if (mJson['sha256'] is String &&
+                                          mJson['filename']?.toString() == _bigNnueFileName) {
+                                        expectedSha = mJson['sha256'] as String;
+                                      }
+                                    }
+                                  }
+                                } catch (_) {}
                                 final ok = await NnueAssetLoader
                                     .downloadBigNnueFromServer(
                                   downloadUrl:
                                       '$base/download/nnue/$_bigNnueFileName',
                                   fileName: _bigNnueFileName,
+                                  expectedSha256: expectedSha,
                                   onProgress: (v) {
                                     if (mounted) {
                                       setState(() => _nnueProgress = v);
                                     }
                                   },
                                 );
+                                if (ok) {
+                                  await ref.read(chessEngineProvider).reload();
+                                }
                                 if (!mounted) return;
                                 setState(() => _downloadingNnue = false);
                                 await _loadHealth();

@@ -24,7 +24,8 @@ class AppIconService {
   }
 
   static Future<bool> applyIcon(AppIconOption option) async {
-    if (kIsWeb || isFlutterTestEnv) return true;
+    if (isFlutterTestEnv) return true;
+    if (kIsWeb) return false;
     try {
       if (isAndroidPlatform) {
         final ok = await _channel.invokeMethod<bool>('setIcon', {
@@ -32,12 +33,12 @@ class AppIconService {
         });
         return ok ?? false;
       } else if (isIosPlatform) {
-        await _channel.invokeMethod<void>('setAlternateIcon', {
+        final ok = await _channel.invokeMethod<bool>('setAlternateIcon', {
           'iconName': iosAlternateName(option) ?? '',
         });
-        return true;
+        return ok ?? false;
       }
-      return true;
+      return false;
     } catch (_) {
       // Safe no-op on desktop / simulators without alternate icon support.
       return false;

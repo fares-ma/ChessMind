@@ -178,15 +178,66 @@ class ApiAnalyzedPly {
   final bool sampled;
 }
 
+class ApiInitialEval {
+  const ApiInitialEval({
+    this.evalCp,
+    this.mateIn,
+    this.bestMoveUci,
+    this.depth = 0,
+  });
+
+  final int? evalCp;
+  final int? mateIn;
+  final String? bestMoveUci;
+  final int depth;
+
+  factory ApiInitialEval.fromJson(Map<String, dynamic> j) => ApiInitialEval(
+        evalCp: (j['eval_cp'] as num?)?.toInt(),
+        mateIn: (j['mate_in'] as num?)?.toInt(),
+        bestMoveUci: j['best_move_uci'] as String?,
+        depth: (j['depth'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class ApiTheoryDeviation {
+  const ApiTheoryDeviation({
+    required this.ply,
+    required this.expectedUci,
+    required this.playedUci,
+    required this.lineName,
+  });
+
+  final int ply;
+  final String expectedUci;
+  final String playedUci;
+  final String lineName;
+
+  factory ApiTheoryDeviation.fromJson(Map<String, dynamic> j) =>
+      ApiTheoryDeviation(
+        ply: (j['ply'] as num?)?.toInt() ?? 0,
+        expectedUci: j['expected_uci'] as String? ?? '',
+        playedUci: j['played_uci'] as String? ?? '',
+        lineName: j['line_name'] as String? ?? '',
+      );
+}
+
 class ApiGameAnalysisResponse {
   const ApiGameAnalysisResponse({
     required this.whiteName,
     required this.blackName,
     required this.result,
     required this.initialFen,
+    this.initialEval,
     required this.plies,
     required this.accuracyWhite,
     required this.accuracyBlack,
+    this.whiteOpeningAccuracy,
+    this.whiteMiddlegameAccuracy,
+    this.whiteEndgameAccuracy,
+    this.blackOpeningAccuracy,
+    this.blackMiddlegameAccuracy,
+    this.blackEndgameAccuracy,
+    this.firstTheoryDeviation,
     required this.elapsedMs,
   });
 
@@ -194,9 +245,17 @@ class ApiGameAnalysisResponse {
   final String blackName;
   final String result;
   final String initialFen;
+  final ApiInitialEval? initialEval;
   final List<ApiAnalyzedPly> plies;
   final double accuracyWhite;
   final double accuracyBlack;
+  final double? whiteOpeningAccuracy;
+  final double? whiteMiddlegameAccuracy;
+  final double? whiteEndgameAccuracy;
+  final double? blackOpeningAccuracy;
+  final double? blackMiddlegameAccuracy;
+  final double? blackEndgameAccuracy;
+  final ApiTheoryDeviation? firstTheoryDeviation;
   final int elapsedMs;
 }
 
@@ -356,7 +415,9 @@ class ApiMpGameState {
     required this.result,
     this.termination,
     this.drawOfferBy,
+    this.rematchOfferBy,
     this.mySide,
+    this.serverTimeMs,
   });
 
   final String gameId;
@@ -385,7 +446,9 @@ class ApiMpGameState {
   final String result;
   final String? termination;
   final String? drawOfferBy;
+  final String? rematchOfferBy;
   final String? mySide;
+  final int? serverTimeMs;
 
   bool get isChess960 => variant == 'chess960';
 
@@ -422,7 +485,9 @@ class ApiMpGameState {
         result: j['result'] as String? ?? '*',
         termination: j['termination'] as String?,
         drawOfferBy: j['draw_offer_by'] as String?,
+        rematchOfferBy: j['rematch_offer_by'] as String?,
         mySide: j['my_side'] as String?,
+        serverTimeMs: (j['server_time_ms'] as num?)?.toInt(),
       );
 }
 
@@ -889,6 +954,7 @@ class ApiAuthResponse {
     this.displayName,
     required this.sessionToken,
     this.recoveryCode,
+    this.deviceSecret,
     this.serverUpdatedAt,
     this.mergedState,
   });
@@ -899,6 +965,7 @@ class ApiAuthResponse {
   final String? displayName;
   final String sessionToken;
   final String? recoveryCode;
+  final String? deviceSecret;
   final String? serverUpdatedAt;
   final Map<String, dynamic>? mergedState;
 
@@ -967,10 +1034,12 @@ class ChessMindApiClient {
   String _baseUrl;
   String _apiKey;
   String _deviceId = '';
+  String _deviceSecret = '';
   bool lastServerReachable = false;
   DateTime? _offlineUntil;
   Future<bool>? _guestProvisionFuture;
   void Function(ApiAuthResponse auth)? onSessionAutoProvisioned;
+  void Function()? onUnauthorized;
 
   static const Duration offlineCooldownDuration = Duration(seconds: 30);
 
@@ -1016,11 +1085,15 @@ class ChessMindApiClient {
     required String baseUrl,
     required String apiKey,
     String? deviceId,
+    String? deviceSecret,
   }) {
     _baseUrl = _sanitizeUrl(baseUrl);
     _apiKey = apiKey.trim();
     if (deviceId != null && deviceId.trim().isNotEmpty) {
       _deviceId = deviceId.trim();
+    }
+    if (deviceSecret != null && deviceSecret.trim().isNotEmpty) {
+      _deviceSecret = deviceSecret.trim();
     }
     _offlineUntil = null;
   }
@@ -1047,7 +1120,7 @@ class ChessMindApiClient {
         'locale': isArabic ? 'ar' : 'en',
       },
       requireAuth: true,
-      timeout: const Duration(seconds: 18),
+      timeout: const Duration(seconds: 35),
       maxRetries: 0,
       bypassOfflineCooldown: true,
     );
@@ -1094,8 +1167,7 @@ class ChessMindApiClient {
       final req = http.Request('POST', uri)
         ..headers['Accept'] = 'text/event-stream'
         ..headers['Content-Type'] = 'application/json; charset=utf-8'
-        ..headers['Authorization'] = 'Bearer $_apiKey'
-        ..headers[authHeaderName] = _apiKey;
+        ..headers['Authorization'] = 'Bearer $_apiKey';
       if (!kIsWeb) {
         req.headers['User-Agent'] = 'ChessMind-Flutter/8.9';
       }
@@ -1108,7 +1180,21 @@ class ChessMindApiClient {
           'locale': isArabic ? 'ar' : 'en',
         });
 
-      final streamed = await client.send(req).timeout(const Duration(seconds: 25));
+      final streamed = await client.send(req).timeout(const Duration(seconds: 35));
+      if (streamed.statusCode == 401 || streamed.statusCode == 403) {
+        if (streamed.statusCode == 401) {
+          _apiKey = '';
+          onUnauthorized?.call();
+        } else {
+          final bodyStr = await streamed.stream.bytesToString().catchError((_) => '');
+          final err = _parseErrorEnvelope(streamed.statusCode, bodyStr);
+          if (err.code == 'AUTH_INVALID' || err.code == 'AUTH_MISSING') {
+            _apiKey = '';
+            onUnauthorized?.call();
+          }
+        }
+        return;
+      }
       if (streamed.statusCode == 429) {
         yield (
           delta: '',
@@ -1218,6 +1304,9 @@ class ChessMindApiClient {
     final res = await provisionGuest(deviceId: _deviceId);
     if (res.success && res.data != null) {
       _apiKey = res.data!.sessionToken;
+      if (res.data!.deviceSecret != null && res.data!.deviceSecret!.isNotEmpty) {
+        _deviceSecret = res.data!.deviceSecret!;
+      }
       onSessionAutoProvisioned?.call(res.data!);
       return true;
     }
@@ -1232,6 +1321,7 @@ class ChessMindApiClient {
       pathAndQuery: '/v1/auth/guest',
       body: {
         'device_id': deviceId,
+        if (_deviceSecret.isNotEmpty) 'device_secret': _deviceSecret,
         'client_app': 'flutter',
         'platform': _currentPlatformName(),
       },
@@ -1365,6 +1455,7 @@ class ChessMindApiClient {
   }
 
   Future<ChessMindApiResult<bool>> logout() async {
+    if (!hasApiKey) return const ChessMindApiResult.ok(true);
     final res = await _send(
       method: 'POST',
       pathAndQuery: '/v1/auth/logout',
@@ -1404,6 +1495,8 @@ class ChessMindApiClient {
   Future<ChessMindApiResult<ApiAuthResponse>> loginWithGoogleIdToken({
     required String idToken,
     String? deviceId,
+    String? guestToken,
+    Map<String, dynamic>? clientState,
   }) async {
     final res = await _send(
       method: 'POST',
@@ -1413,6 +1506,12 @@ class ChessMindApiClient {
         if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
         'client_app': 'flutter',
         'platform': _currentPlatformName(),
+        if (guestToken != null && guestToken.isNotEmpty)
+          'guest_token': guestToken,
+        if (clientState != null) ...{
+          'client_updated_at': DateTime.now().toUtc().toIso8601String(),
+          'client_state': clientState,
+        },
       },
       requireAuth: false,
       timeout: const Duration(seconds: 12),
@@ -1431,6 +1530,8 @@ class ChessMindApiClient {
     required String identityToken,
     String? displayName,
     String? deviceId,
+    String? guestToken,
+    Map<String, dynamic>? clientState,
   }) async {
     final res = await _send(
       method: 'POST',
@@ -1442,6 +1543,12 @@ class ChessMindApiClient {
         if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
         'client_app': 'flutter',
         'platform': _currentPlatformName(),
+        if (guestToken != null && guestToken.isNotEmpty)
+          'guest_token': guestToken,
+        if (clientState != null) ...{
+          'client_updated_at': DateTime.now().toUtc().toIso8601String(),
+          'client_state': clientState,
+        },
       },
       requireAuth: false,
       timeout: const Duration(seconds: 12),
@@ -1558,6 +1665,7 @@ class ChessMindApiClient {
         displayName: r['display_name'] as String?,
         sessionToken: r['session_token'] as String,
         recoveryCode: r['recovery_code'] as String?,
+        deviceSecret: r['device_secret'] as String?,
         serverUpdatedAt: r['server_updated_at'] as String?,
         mergedState: r['merged_state'] is Map<String, dynamic>
             ? r['merged_state'] as Map<String, dynamic>
@@ -1810,9 +1918,29 @@ class ChessMindApiClient {
         result: r['result'] as String? ?? '*',
         initialFen: r['initial_fen'] as String? ??
             'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        initialEval: r['initial_eval'] is Map<String, dynamic>
+            ? ApiInitialEval.fromJson(r['initial_eval'] as Map<String, dynamic>)
+            : null,
         plies: plies,
         accuracyWhite: (r['accuracy_white'] as num?)?.toDouble() ?? 0.0,
         accuracyBlack: (r['accuracy_black'] as num?)?.toDouble() ?? 0.0,
+        whiteOpeningAccuracy:
+            (r['white_opening_accuracy'] as num?)?.toDouble(),
+        whiteMiddlegameAccuracy:
+            (r['white_middlegame_accuracy'] as num?)?.toDouble(),
+        whiteEndgameAccuracy:
+            (r['white_endgame_accuracy'] as num?)?.toDouble(),
+        blackOpeningAccuracy:
+            (r['black_opening_accuracy'] as num?)?.toDouble(),
+        blackMiddlegameAccuracy:
+            (r['black_middlegame_accuracy'] as num?)?.toDouble(),
+        blackEndgameAccuracy:
+            (r['black_endgame_accuracy'] as num?)?.toDouble(),
+        firstTheoryDeviation: r['first_theory_deviation'] is Map<String, dynamic>
+            ? ApiTheoryDeviation.fromJson(
+                r['first_theory_deviation'] as Map<String, dynamic>,
+              )
+            : null,
         elapsedMs: (r['elapsed_ms'] as num?)?.toInt() ?? 0,
       ),
     );
@@ -2153,7 +2281,7 @@ class ChessMindApiClient {
     return parsed.replace(
       scheme: scheme,
       path: '${parsed.path}/v1/mp/ws/$gameId',
-      queryParameters: _apiKey.isNotEmpty ? {'token': _apiKey} : null,
+      queryParameters: null,
     );
   }
 
@@ -2161,7 +2289,6 @@ class ChessMindApiClient {
     final parsed = Uri.parse(_baseUrl);
     final scheme = parsed.scheme == 'https' ? 'wss' : 'ws';
     final qp = <String, String>{};
-    if (_apiKey.isNotEmpty) qp['token'] = _apiKey;
     if (displayName != null && displayName.trim().isNotEmpty) {
       qp['name'] = displayName.trim();
     }
@@ -2338,9 +2465,10 @@ class ChessMindApiClient {
   }
 
   Future<ChessMindApiResult<ApiMpHistoryResponse>> getMpHistory({int limit = 20}) async {
+    final safeLimit = limit.clamp(1, 50);
     final res = await _send(
       method: 'GET',
-      pathAndQuery: '/v1/mp/history?limit=$limit',
+      pathAndQuery: '/v1/mp/history?limit=$safeLimit',
       requireAuth: true,
       timeout: const Duration(seconds: 10),
       maxRetries: 0,
@@ -2559,7 +2687,6 @@ class ChessMindApiClient {
         };
         if (requireAuth && _apiKey.isNotEmpty) {
           headers['Authorization'] = 'Bearer $_apiKey';
-          headers[authHeaderName] = _apiKey;
         }
         if (body != null) {
           headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -2588,7 +2715,19 @@ class ChessMindApiClient {
           return ChessMindApiResult.ok(text);
         }
 
-        final parsedErr = _parseErrorEnvelope(status, text);
+        final headerRetrySec = int.tryParse(resp.headers['retry-after'] ?? '');
+        final parsedErr = _parseErrorEnvelope(
+          status,
+          text,
+          headerRetryAfterMs: headerRetrySec != null ? headerRetrySec * 1000 : null,
+        );
+        final isAuthFailure = status == 401 ||
+            (status == 403 &&
+                (parsedErr.code == 'AUTH_INVALID' || parsedErr.code == 'AUTH_MISSING'));
+        if (isAuthFailure && requireAuth) {
+          _apiKey = '';
+          onUnauthorized?.call();
+        }
         final retryable = status == 429 || status == 503 || status == 504;
         if (retryable && attempt <= maxRetries) {
           final delayMs = (parsedErr.retryAfterMs ?? 500).clamp(150, 2000);
@@ -2638,7 +2777,11 @@ class ChessMindApiClient {
     }
   }
 
-  static ChessMindApiError _parseErrorEnvelope(int status, String text) {
+  static ChessMindApiError _parseErrorEnvelope(
+    int status,
+    String text, {
+    int? headerRetryAfterMs,
+  }) {
     try {
       final decoded = jsonDecode(text);
       if (decoded is Map<String, dynamic> &&
@@ -2648,7 +2791,8 @@ class ChessMindApiClient {
           httpStatus: status,
           code: err['code'] as String? ?? 'HTTP_$status',
           message: err['message'] as String? ?? 'HTTP $status',
-          retryAfterMs: (err['retry_after_ms'] as num?)?.toInt(),
+          retryAfterMs:
+              (err['retry_after_ms'] as num?)?.toInt() ?? headerRetryAfterMs,
         );
       }
     } catch (_) {}
@@ -2658,6 +2802,7 @@ class ChessMindApiClient {
           ? 'AUTH_MISSING'
           : (status == 403 ? 'AUTH_INVALID' : 'HTTP_$status'),
       message: 'HTTP $status',
+      retryAfterMs: headerRetryAfterMs,
     );
   }
 
@@ -2774,9 +2919,10 @@ class ChessMindApiClient {
     String board, {
     int limit = 50,
   }) async {
+    final safeLimit = limit.clamp(1, 100);
     final res = await _send(
       method: 'GET',
-      pathAndQuery: '/v1/social/leaderboard?board=${Uri.encodeQueryComponent(board)}&limit=$limit',
+      pathAndQuery: '/v1/social/leaderboard?board=${Uri.encodeQueryComponent(board)}&limit=$safeLimit',
       requireAuth: true,
       timeout: const Duration(seconds: 8),
       maxRetries: 0,

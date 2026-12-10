@@ -53,7 +53,7 @@ class ShareCardService {
       return ShareCardOutcome.failed;
     }
 
-    if (!kIsWeb && isAndroidPlatform && !isFlutterTestEnv) {
+    if (!kIsWeb && (isAndroidPlatform || isIosPlatform) && !isFlutterTestEnv) {
       try {
         final ok = await _channel.invokeMethod<bool>('sharePng', {
           'bytes': pngBytes,

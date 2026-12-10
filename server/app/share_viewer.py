@@ -28,15 +28,26 @@ def render_shared_game_html(game_row: dict[str, object]) -> str:
     fens.append(board.fen())
     if parsed is not None:
         for mv in parsed.mainline_moves():
-            sans.append(board.san(mv))
+            try:
+                san = board.san(mv)
+                board.push(mv)
+            except ValueError:
+                break
+            sans.append(san)
             last_moves.append([chess.square_name(mv.from_square), chess.square_name(mv.to_square)])
-            board.push(mv)
             fens.append(board.fen())
 
-    payload_json = json.dumps(
-        {"fens": fens, "sans": sans, "lastMoves": last_moves, "pgn": pgn_raw},
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
+    payload_json = (
+        json.dumps(
+            {"fens": fens, "sans": sans, "lastMoves": last_moves, "pgn": pgn_raw},
+            ensure_ascii=False,
+        )
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
     acc_badges = ""
     if w_acc is not None or b_acc is not None:

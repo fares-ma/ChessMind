@@ -5,9 +5,11 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/network/chessmind_ws.dart';
 import '../../core/storage/app_storage.dart';
+import '../play/play_controller.dart';
 
 enum MultiplayerPhase { lobby, queueing, waitingRoom, playing, finished }
 
@@ -66,6 +68,8 @@ class MultiplayerState {
     if (s == 'black') return Side.black;
     return null;
   }
+
+  bool get isChess960 => (game?.variant ?? variant) == 'chess960';
 
   bool get isMyTurn =>
       phase == MultiplayerPhase.playing &&
@@ -140,7 +144,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
   Timer? _clockTimer;
   Timer? _queuePollTimer;
   Timer? _reconnectTimer;
-  DateTime _lastClockSync = DateTime.now();
+  final Stopwatch _clockSyncStopwatch = Stopwatch();
   String? _savedGameId;
   bool _manualWsClose = false;
   int _reconnectAttempt = 0;
@@ -231,10 +235,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       final ws = await connectChessMindWebSocket(
         uri,
         headers: api.hasApiKey
-            ? {
-                'Authorization': 'Bearer ${api.apiKey}',
-                ChessMindApiClient.authHeaderName: api.apiKey,
-              }
+            ? {'Authorization': 'Bearer ${api.apiKey}'}
             : null,
       );
       if (_disposed) {
@@ -338,10 +339,13 @@ class MultiplayerController extends Notifier<MultiplayerState> {
         final g = ApiMpGameState.fromJson(
           decoded['game'] as Map<String, dynamic>,
         );
+        _inQueue = false;
         _queuePollTimer?.cancel();
         state = state.copyWith(
           incomingChallenges: const [],
           clearOutgoingChallenge: true,
+          opponentConnected: true,
+          reconnecting: false,
         );
         _applyServerGame(g, setOrientationFromSide: true);
         _connectSocket(g.gameId);
@@ -354,11 +358,11 @@ class MultiplayerController extends Notifier<MultiplayerState> {
     } catch (_) {}
   }
 
-  void sendChallenge(String toUserId) {
+  Future<void> sendChallenge(String toUserId) async {
     if (_lobbyWs == null || !_lobbyWs!.isOpen) {
-      connectLobby();
-      return;
+      await connectLobby();
     }
+    if (_lobbyWs == null || !_lobbyWs!.isOpen) return;
     _lobbyWs!.send(
       jsonEncode({
         'type': 'challenge',
@@ -528,6 +532,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
     _queuePollTimer?.cancel();
     _clockTimer?.cancel();
     await _closeSocket(manual: true);
+    if (_disposed) return;
     state = state.copyWith(
       phase: MultiplayerPhase.lobby,
       isBusy: false,
@@ -540,6 +545,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       clearError: true,
     );
     await loadHistory();
+    if (_disposed) return;
     await connectLobby();
   }
 
@@ -553,10 +559,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       final ws = await connectChessMindWebSocket(
         uri,
         headers: api.hasApiKey
-            ? {
-                'Authorization': 'Bearer ${api.apiKey}',
-                ChessMindApiClient.authHeaderName: api.apiKey,
-              }
+            ? {'Authorization': 'Bearer ${api.apiKey}'}
             : null,
       );
       if (_disposed) {
@@ -583,12 +586,20 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       );
     } catch (e) {
       if (!_disposed) {
-        state = state.copyWith(
-          connected: false,
-          reconnecting: false,
-          isBusy: false,
-          errorMessage: 'WebSocket connection failed: $e',
-        );
+        final canRetry = !_manualWsClose &&
+            (state.phase == MultiplayerPhase.playing ||
+                state.phase == MultiplayerPhase.waitingRoom) &&
+            _reconnectAttempt < 5;
+        if (canRetry) {
+          _scheduleReconnect(gameId);
+        } else {
+          state = state.copyWith(
+            connected: false,
+            reconnecting: false,
+            isBusy: false,
+            errorMessage: 'WebSocket connection failed: $e',
+          );
+        }
       }
     }
   }
@@ -640,6 +651,18 @@ class MultiplayerController extends Notifier<MultiplayerState> {
           decoded['game'] as Map<String, dynamic>,
         );
         _applyServerGame(g, setOrientationFromSide: false);
+      } else if (type == 'rematch_started' &&
+          decoded['game'] is Map<String, dynamic>) {
+        final g = ApiMpGameState.fromJson(
+          decoded['game'] as Map<String, dynamic>,
+        );
+        _inQueue = false;
+        state = state.copyWith(
+          opponentConnected: true,
+          reconnecting: false,
+        );
+        _applyServerGame(g, setOrientationFromSide: true);
+        _connectSocket(g.gameId);
       } else if (type == 'opponent_status') {
         final connected = decoded['connected'] as bool? ?? true;
         state = state.copyWith(opponentConnected: connected);
@@ -674,7 +697,9 @@ class MultiplayerController extends Notifier<MultiplayerState> {
     };
 
     _timeoutClaimed = false;
-    _lastClockSync = DateTime.now();
+    _clockSyncStopwatch
+      ..reset()
+      ..start();
     state = state.copyWith(
       phase: nextPhase,
       isBusy: false,
@@ -687,6 +712,10 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       displayBlackMs: serverGame.blackMs,
       clearError: true,
     );
+    ref.read(mpClockProvider.notifier).setTimes(
+          whiteMs: serverGame.whiteMs,
+          blackMs: serverGame.blackMs,
+        );
 
     _ensureClockTimer(nextPhase);
 
@@ -783,17 +812,17 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       if (_disposed || state.phase != MultiplayerPhase.playing) return;
       final g = state.game;
       if (g == null || g.movesUci.length < 2) return;
-      final elapsed = DateTime.now().difference(_lastClockSync).inMilliseconds;
+      final elapsed = _clockSyncStopwatch.elapsedMilliseconds;
       final nextW = state.position.turn == Side.white
           ? (g.whiteMs - elapsed).clamp(0, g.timeControlMs * 2)
           : g.whiteMs;
       final nextB = state.position.turn == Side.black
           ? (g.blackMs - elapsed).clamp(0, g.timeControlMs * 2)
           : g.blackMs;
-      state = state.copyWith(
-        displayWhiteMs: nextW,
-        displayBlackMs: nextB,
-      );
+      ref.read(mpClockProvider.notifier).setTimes(
+            whiteMs: nextW,
+            blackMs: nextB,
+          );
       if (!_timeoutClaimed && (nextW <= 0 || nextB <= 0)) {
         _timeoutClaimed = true;
         _ws?.send(jsonEncode({'type': 'claim_timeout'}));
@@ -822,7 +851,12 @@ class MultiplayerController extends Notifier<MultiplayerState> {
     if (!state.isMyTurn) return;
     final norm = move is NormalMove ? state.position.normalizeMove(move) : move;
     if (!state.position.isLegal(norm)) return;
-    _ws?.send(jsonEncode({'type': 'move', 'uci': norm.uci}));
+    final uci = canonicalEngineUci(
+      state.position,
+      norm,
+      isChess960: state.isChess960,
+    );
+    _ws?.send(jsonEncode({'type': 'move', 'uci': uci}));
   }
 
   void resign() {
@@ -844,7 +878,19 @@ class MultiplayerController extends Notifier<MultiplayerState> {
   void declineDraw() {
     _ws?.send(jsonEncode({'type': 'decline_draw'}));
   }
+
+  void offerRematch() {
+    _ws?.send(jsonEncode({'type': 'offer_rematch'}));
+  }
+
+  void acceptRematch() {
+    _ws?.send(jsonEncode({'type': 'accept_rematch'}));
+  }
 }
+
+final mpClockProvider = NotifierProvider<PlayClockNotifier, PlayClockState>(
+  PlayClockNotifier.new,
+);
 
 final multiplayerControllerProvider =
     NotifierProvider<MultiplayerController, MultiplayerState>(

@@ -38,9 +38,20 @@ class Settings:
     smtp_password: str = ""
     smtp_from_email: str = "noreply@chess.digitbox.tech"
     expose_dev_reset_code: bool = False
+    public_base_url: str = "https://chess.digitbox.tech"
+    trusted_proxies: tuple[str, ...] = ("127.0.0.1", "::1", "testclient")
+    trust_cloudflare_headers: bool = False
+    ai_guest_daily_quota: int = 5
+    ai_ip_daily_quota: int = 60
+    session_ttl_days: int = 30
+    cors_allow_origins: tuple[str, ...] = ("https://chess.digitbox.tech",)
 
     @classmethod
     def from_env(cls) -> Settings:
+        raw_proxies = os.environ.get("CHESSMIND_TRUSTED_PROXIES", "127.0.0.1,::1,testclient")
+        proxies = tuple(p.strip() for p in raw_proxies.split(",") if p.strip()) or ("127.0.0.1", "::1", "testclient")
+        raw_cors = os.environ.get("CHESSMIND_CORS_ORIGINS", "https://chess.digitbox.tech")
+        cors_origins = tuple(o.strip().rstrip("/") for o in raw_cors.split(",") if o.strip())
         return cls(
             db_path=os.environ.get("CHESSMIND_DB_PATH", "/data/chessmind.db"),
             key_u1=os.environ.get("CHESSMIND_KEY_U1", "").strip(),
@@ -73,4 +84,12 @@ class Settings:
             smtp_from_email=os.environ.get("SMTP_FROM_EMAIL", "noreply@chess.digitbox.tech").strip(),
             expose_dev_reset_code=os.environ.get("CHESSMIND_EXPOSE_DEV_RESET_CODE", "").strip().lower()
             in ("1", "true", "yes"),
+            public_base_url=os.environ.get("CHESSMIND_PUBLIC_ORIGIN", "https://chess.digitbox.tech").strip().rstrip("/"),
+            trusted_proxies=proxies,
+            trust_cloudflare_headers=os.environ.get("CHESSMIND_TRUST_CLOUDFLARE_HEADERS", "").strip().lower()
+            in ("1", "true", "yes"),
+            ai_guest_daily_quota=max(1, int(os.environ.get("CHESSMIND_AI_GUEST_DAILY_QUOTA", "5"))),
+            ai_ip_daily_quota=max(1, int(os.environ.get("CHESSMIND_AI_IP_DAILY_QUOTA", "60"))),
+            session_ttl_days=max(1, int(os.environ.get("CHESSMIND_SESSION_TTL_DAYS", "30"))),
+            cors_allow_origins=cors_origins,
         )

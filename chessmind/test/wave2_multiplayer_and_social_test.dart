@@ -19,7 +19,7 @@ void main() {
       expect(wsUri.scheme, 'wss');
       expect(wsUri.host, 'chess.digitbox.tech');
       expect(wsUri.path, '/v1/mp/ws/mp_123');
-      expect(wsUri.queryParameters['token'], 'tok_abc');
+      expect(wsUri.queryParameters.containsKey('token'), isFalse);
 
       api.configure(baseUrl: 'http://127.0.0.1:8000', apiKey: 'k1');
       expect(api.buildMpWebSocketUri('mp_1').scheme, 'ws');
@@ -70,7 +70,7 @@ void main() {
       final lobbyWs = api.buildMpLobbyWebSocketUri(displayName: 'Fares');
       expect(lobbyWs.scheme, 'ws');
       expect(lobbyWs.path, '/v1/mp/lobby/ws');
-      expect(lobbyWs.queryParameters['token'], 'k1');
+      expect(lobbyWs.queryParameters.containsKey('token'), isFalse);
       expect(lobbyWs.queryParameters['name'], 'Fares');
 
       final online = ApiOnlinePlayer.fromJson({

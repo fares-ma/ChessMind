@@ -23,10 +23,20 @@ enum ChessSoundType {
   gameLoss,
   gameDraw,
   gameEnd,
+  bossLeap,
+  bossSummon,
+  bossClone,
+  bossEvolve,
+  bossFrost,
+  bossBlast,
+  bossShield,
+  bossBeam,
+  bossWallPush,
+  bossWallHit,
 }
 
 /// Zero-latency unified PCM `.wav` audio mixer (`Q3 -> A`, `Q5 -> A`):
-/// - All 17 SFX assets are uncompressed 16-bit PCM `.wav` (zero MP3 encoder padding).
+/// - All 27 SFX assets are uncompressed 16-bit PCM `.wav` (zero MP3 encoder padding).
 /// - On Android: Native C++ `SoundPool` via MethodChannel (<1ms polyphonic RAM playback).
 /// - On Windows/iOS/macOS: Round-robin 4-player polyphonic pool so rapid moves never clip.
 class ChessSoundService {
@@ -54,6 +64,16 @@ class ChessSoundService {
     ChessSoundType.gameLoss: 'assets/audio/sfx/game_loss.wav',
     ChessSoundType.gameDraw: 'assets/audio/sfx/game_draw.wav',
     ChessSoundType.gameEnd: 'assets/audio/sfx/game_win.wav',
+    ChessSoundType.bossLeap: 'assets/audio/sfx/boss_leap.wav',
+    ChessSoundType.bossSummon: 'assets/audio/sfx/boss_summon.wav',
+    ChessSoundType.bossClone: 'assets/audio/sfx/boss_clone.wav',
+    ChessSoundType.bossEvolve: 'assets/audio/sfx/boss_evolve.wav',
+    ChessSoundType.bossFrost: 'assets/audio/sfx/boss_frost.wav',
+    ChessSoundType.bossBlast: 'assets/audio/sfx/boss_blast.wav',
+    ChessSoundType.bossShield: 'assets/audio/sfx/boss_shield.wav',
+    ChessSoundType.bossBeam: 'assets/audio/sfx/boss_beam.wav',
+    ChessSoundType.bossWallPush: 'assets/audio/sfx/boss_wall_push.wav',
+    ChessSoundType.bossWallHit: 'assets/audio/sfx/boss_wall_hit.wav',
   };
 
   static const int _poolSize = 4;
@@ -204,7 +224,7 @@ class ChessSoundService {
     'king_safety',
   };
 
-  /// Plays one of the 120 bundled bilingual (AR-EG / EN-US) neural Voice Coach clips offline.
+  /// Plays one of the 120 bundled bilingual (Studio MSA AR / EN-US) neural Voice Coach clips offline.
   Future<void> playVoiceClip(
     String clipKey, {
     required bool isArabic,
@@ -235,6 +255,16 @@ class ChessSoundService {
         case ChessSoundType.capture:
         case ChessSoundType.check:
         case ChessSoundType.hint:
+        case ChessSoundType.bossLeap:
+        case ChessSoundType.bossSummon:
+        case ChessSoundType.bossClone:
+        case ChessSoundType.bossEvolve:
+        case ChessSoundType.bossFrost:
+        case ChessSoundType.bossBlast:
+        case ChessSoundType.bossShield:
+        case ChessSoundType.bossBeam:
+        case ChessSoundType.bossWallPush:
+        case ChessSoundType.bossWallHit:
           HapticFeedback.mediumImpact();
         case ChessSoundType.correct:
         case ChessSoundType.streak:
@@ -256,6 +286,9 @@ class ChessSoundService {
 
   void dispose() {
     _disposed = true;
+    if (identical(_activeVoiceOwner, this)) {
+      _activeVoiceOwner = null;
+    }
     for (final p in _sfxPool) {
       p.dispose();
     }

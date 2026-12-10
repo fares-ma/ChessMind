@@ -1,0 +1,20 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.mp3 binary
+*.wav binary
+*.ogg binary
+*.gz binary
+*.bin binary
+*.db binary
+*.so binary
+*.a binary
+*.dylib binary
+*.jks binary
+*.keystore binary

@@ -13,6 +13,7 @@ class NnueAssetLoader {
   static Future<bool> downloadBigNnueFromServer({
     required String downloadUrl,
     required String fileName,
+    String? expectedSha256,
     void Function(double progress)? onProgress,
     http.Client? client,
   }) async =>

@@ -79,8 +79,16 @@ An AI opponent powered by Stockfish MultiPV combined with ChessMind's Elo-banded
 _Avoid_: Maia-2 runtime, ONNX bot
 
 **Dynamic Opening Course**:
-An offline interactive repertoire course synthesized directly from `BinaryOpeningBook` human move frequencies (`Top 30–100` practical positions per opening), supporting White/Black filtering and user-preferred move overrides.
+An offline interactive repertoire course synthesized either from the player's own recent games (**Built From Your Games**) or from `BinaryOpeningBook` human move frequencies (`Top 30–100` practical positions per opening), supporting White/Black filtering and user-preferred move overrides.
 _Avoid_: Static JSON chapter, cloud-only tree
+
+**Today's Workout**:
+The compact daily habit card pinned at the top of `Learn` surfacing the next unfinished mission step and triggering real completion upon finishing the underlying drill, review, or lesson, paired with **Streak Score** recovery.
+_Avoid_: Passive checklist
+
+**Syzygy Tablebase**:
+Seven-piece theoretical endgame oracle (`WDL`/`DTZ`) probed during canonical endgames and post-game review to surface exact winning/drawing status and flag theoretical result drops.
+_Avoid_: Heuristic-only endgame guess
 
 **Game Highlight**:
 An automatically extracted pivotal tactical turn, brilliant sacrifice, or decisive blunder moment from a reviewed game, renderable as a shareable summary card or PNG snapshot.
@@ -93,3 +101,37 @@ _Avoid_: Punishing reset counter
 **Mistake Bucket**:
 The spaced-repetition flashcard queue fed by player errors from game review and opening drills, categorized across confidence states (`New`, `Unsure`, `Mistake`, `Mastered`).
 _Avoid_: Static quiz list
+
+## Boss Battles
+
+**Boss Battle**:
+A single-player asymmetric match where the player controls one custom **Boss Piece** (alone or paired with the white king) against a full standard 16-piece black army until legal checkmate.
+_Avoid_: Boss Mode, Arcade Match, Custom Bot Game
+
+**Boss Piece**:
+The custom-movement, ability-bearing white piece controlled by the player in a Boss Battle stage.
+_Avoid_: Hero Piece, Super Piece, Fairy Piece
+
+**Boss Board**:
+The dedicated custom-rule board interface that renders non-standard pieces, multi-square entities, status overlays, and area-of-effect previews while inheriting ChessMind board themes.
+_Avoid_: Modified chessground, Custom board overlay
+
+**Boss Engine**:
+The dedicated asymmetric rules validator and Alpha-Beta opponent AI for Boss Battles, running natively in Rust (`chessmind_rs`) with a Dart fallback on Web.
+_Avoid_: Hacked Stockfish, Fairy engine, Proxy FEN bot
+
+**Boss Difficulty Tier**:
+One of three opponent intelligence levels in Boss Battles: **Blind Bot** (Easy — ignores custom abilities), **Tactical Bot** (Medium — avoids obvious ability hazards), and **Ability-Aware Bot** (Hard — plans around cooldowns, clones, shields, and king pressure).
+_Avoid_: Stockfish ELO level, Skill slider
+
+**Turn Economy**:
+The Boss Battle rule that activating an active ability consumes the player's entire turn, whereas passive abilities trigger automatically without spending an extra turn.
+_Avoid_: Free cast, Action points
+
+**Status Effect**:
+A standardized temporary or persistent modifier attached to a piece on the Boss Board, including **Frozen**, **Cow**, and **Shield / HP**.
+_Avoid_: Buff, Debuff, Special flag
+
+**Boss Battle Summary**:
+The dedicated post-match overview card displaying turns survived, captures, abilities used, and earned stars, replacing standard Stockfish game review for asymmetric Boss Battles.
+_Avoid_: Engine review, Centipawn report

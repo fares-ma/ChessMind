@@ -47,7 +47,7 @@ class LearnHubScreen extends ConsumerWidget {
           children: [
             CoursesScreen(embedded: true),
             OpeningsScreen(embedded: true),
-            EndgamesScreen(),
+            EndgamesScreen(embedded: true),
           ],
         ),
       ),

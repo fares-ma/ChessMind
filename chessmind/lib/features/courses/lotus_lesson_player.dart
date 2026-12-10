@@ -7,15 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/audio/voice_coach_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/services/external_ai_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
-import '../../core/widgets/session_summary_dialog.dart';
 import '../../data/lotus_courses_loader.dart';
-import '../profile/ranks_and_badges.dart';
+import '../account/guided_coach_plan.dart';
 import '../train/ai_coach_sheet.dart';
 import '../train/playout_and_position_lab_screen.dart';
 
@@ -41,10 +41,13 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   int _stepIndex = 0;
   int _moveCursor = 0;
   int _fourTimesCount = 0;
+  late List<LotusCourseSnippet> _snippets;
+  bool _loadingSnippets = false;
   late TutorialBoardState _boardState;
   Side _orientation = Side.white;
   Move? _lastMove;
   bool _stepCompleted = false;
+  bool _waitingForOpponent = false;
   bool _wrongAttempt = false;
   bool _showHint = false;
   int? _selectedQuizIdx;
@@ -58,7 +61,13 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   void initState() {
     super.initState();
     _voiceCoach = ref.read(voiceCoachProvider);
-    _initStep(0);
+    _snippets = widget.lesson.snippets;
+    if (_snippets.isEmpty) {
+      _loadingSnippets = true;
+      _loadLazySnippets();
+    } else {
+      _initStep(0);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final s = ref.read(settingsProvider);
@@ -70,6 +79,18 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
             voiceEnabled: s.voiceCoachEnabled,
           )
           .ignore();
+    });
+  }
+
+  Future<void> _loadLazySnippets() async {
+    final loaded = await LotusCoursesDatabase.resolveLessonSnippets(widget.lesson);
+    if (!mounted) return;
+    setState(() {
+      _snippets = loaded;
+      _loadingSnippets = false;
+      if (_snippets.isNotEmpty) {
+        _initStep(0);
+      }
     });
   }
 
@@ -105,18 +126,19 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     });
   }
 
-  LotusCourseSnippet get _currentSnippet => widget.lesson.snippets[_stepIndex];
+  LotusCourseSnippet get _currentSnippet => _snippets[_stepIndex];
 
   void _initStep(int idx) {
     _sessionToken++;
     _stepIndex = idx;
     _moveCursor = 0;
     _fourTimesCount = 0;
+    _waitingForOpponent = false;
     _lastMove = null;
     _wrongAttempt = false;
     _showHint = false;
     _selectedQuizIdx = null;
-    final sn = widget.lesson.snippets[idx];
+    final sn = _snippets[idx];
     _boardState = TutorialBoardState.fromFen(sn.fen);
     _orientation = _boardState.sideToMove;
     _stepCompleted = !sn.isInteractive;
@@ -162,7 +184,7 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   }
 
   Future<void> _onUserMove(Move move) async {
-    if (_stepCompleted) return;
+    if (_stepCompleted || _waitingForOpponent) return;
     final sn = _currentSnippet;
     if (sn.type == LotusSnippetType.lesson && sn.quiz != null) return;
     if (!_boardState.isLegalMove(move)) return;
@@ -243,7 +265,11 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     }
 
     final expectedUci = expectedList[_moveCursor.clamp(0, expectedList.length - 1)];
-    if (move.uci != expectedUci) {
+    final sp = _boardState.standardPosition;
+    final matchesExpected = sp != null
+        ? isSameMove(sp, move.uci, expectedUci)
+        : move.uci == expectedUci;
+    if (!matchesExpected) {
       sound.play(
         ChessSoundType.wrong,
         soundEnabled: settings.soundEnabled,
@@ -284,32 +310,50 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
       _lastMove = lastMv;
       _moveCursor = nextCursor;
       _wrongAttempt = false;
+      _waitingForOpponent = true;
     });
 
     final token = _sessionToken;
-    await Future<void>.delayed(const Duration(milliseconds: 280));
-    if (!mounted || token != _sessionToken) return;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 280));
+      if (!mounted || token != _sessionToken) return;
 
-    final oppMove = Move.parse(expectedList[nextCursor]);
-    if (oppMove != null && nextBoard.isLegalMove(oppMove)) {
-      nextBoard = nextBoard.playMove(oppMove);
-      nextCursor++;
-      lastMv = oppMove;
-      final done = nextCursor >= expectedList.length;
-      sound.play(
-        done ? ChessSoundType.correct : ChessSoundType.move,
-        soundEnabled: settings.soundEnabled,
-        hapticsEnabled: settings.hapticsEnabled,
-      );
-      setState(() {
-        _boardState = nextBoard;
-        _lastMove = lastMv;
-        _moveCursor = nextCursor;
-        if (done) {
+      final oppMove = Move.parse(expectedList[nextCursor]);
+      if (oppMove != null && nextBoard.isLegalMove(oppMove)) {
+        nextBoard = nextBoard.playMove(oppMove);
+        nextCursor++;
+        lastMv = oppMove;
+        final done = nextCursor >= expectedList.length;
+        sound.play(
+          done ? ChessSoundType.correct : ChessSoundType.move,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
+        setState(() {
+          _boardState = nextBoard;
+          _lastMove = lastMv;
+          _moveCursor = nextCursor;
+          if (done) {
+            _stepCompleted = true;
+            _maybeCompleteLesson();
+          }
+        });
+      } else {
+        // If dataset opponent move is malformed or unreachable, finish step cleanly.
+        sound.play(
+          ChessSoundType.correct,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
+        setState(() {
           _stepCompleted = true;
           _maybeCompleteLesson();
-        }
-      });
+        });
+      }
+    } finally {
+      if (mounted && token == _sessionToken) {
+        setState(() => _waitingForOpponent = false);
+      }
     }
   }
 
@@ -338,33 +382,19 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   }
 
   void _maybeCompleteLesson() {
-    if (_stepIndex >= widget.lesson.snippets.length - 1 && !_lessonCompleted) {
+    if (_stepIndex >= _snippets.length - 1 && !_lessonCompleted) {
       _lessonCompleted = true;
-      final beforeStats = ref.read(userStatsProvider);
-      final beforeRank = rankForXp(beforeStats.xp);
-      final beforeStreak = beforeStats.effectiveForgivingStreak;
       ref.read(userStatsProvider.notifier).markLessonCompleted(
             widget.lesson.id,
             xpReward: widget.lesson.xpReward,
           );
-      final afterStats = ref.read(userStatsProvider);
-      final afterRank = rankForXp(afterStats.xp);
-      final rankedUp = afterRank.id != beforeRank.id;
-      final streakIncreased = afterStats.effectiveForgivingStreak > beforeStreak;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        SessionSummaryDialog.show(
-          context,
-          ref,
-          titleAr: 'أحسنت! اكتمل الدرس بنجاح',
-          titleEn: 'Lesson Completed!',
-          xpEarned: widget.lesson.xpReward,
-          subtitleAr: widget.lesson.title(true),
-          subtitleEn: widget.lesson.title(false),
-          rankedUp: rankedUp,
-          streakIncreased: streakIncreased,
-        );
-      });
+      ref.read(guidedChainProgressProvider.notifier).markDone('guided_lesson');
+      final settings = ref.read(settingsProvider);
+      ref.read(soundServiceProvider).play(
+            ChessSoundType.lessonDone,
+            soundEnabled: settings.soundEnabled,
+            hapticsEnabled: settings.hapticsEnabled,
+          );
     }
   }
 
@@ -373,11 +403,47 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     final settings = ref.watch(settingsProvider);
     final isAr = settings.isArabic;
     final s = AppStrings.of(isAr);
+    if (_loadingSnippets) {
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.lesson.title(isAr))),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_snippets.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.lesson.title(isAr))),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  isAr
+                      ? 'تعذّر تحميل محتوى هذا الدرس حالياً.'
+                      : 'Could not load steps for this lesson right now.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () {
+                    setState(() => _loadingSnippets = true);
+                    _loadLazySnippets();
+                  },
+                  child: Text(isAr ? 'إعادة المحاولة' : 'Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final sn = _currentSnippet;
-    final total = widget.lesson.snippets.length;
+    final total = _snippets.length;
     final progress = (_stepIndex + (_stepCompleted ? 1 : 0)) / math.max(1, total);
 
     final playerSide = (_stepCompleted ||
+            _waitingForOpponent ||
             (sn.type == LotusSnippetType.lesson && sn.quiz != null) ||
             !sn.isInteractive)
         ? PlayerSide.none
@@ -615,16 +681,15 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
           IconButton(
             tooltip: isAr ? 'التعليق الصوتي' : 'Voice-over',
             onPressed: () {
-              if (_isSpeaking) {
+              final nextVoice = !settings.voiceCoachEnabled;
+              ref.read(settingsProvider.notifier).setVoiceCoachEnabled(nextVoice);
+              if (!nextVoice) {
                 _speakToken++;
                 _voiceCoach.stop();
                 setState(() => _isSpeaking = false);
-                return;
+              } else {
+                _speakCurrentStep(force: true);
               }
-              if (!settings.voiceCoachEnabled) {
-                ref.read(settingsProvider.notifier).setVoiceCoachEnabled(true);
-              }
-              _speakCurrentStep(force: true);
             },
             icon: Icon(
               _isSpeaking
@@ -785,11 +850,15 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   void _finishAndAdvance(BuildContext context, bool isAr) {
     _maybeCompleteLesson();
     final next = _findNextLesson();
-    if (next == null) {
-      Navigator.of(context).pop();
-      return;
-    }
     final stats = ref.read(userStatsProvider);
+    final streak = stats.effectiveForgivingStreak;
+    final streakLabelAr = streak == 1
+        ? 'سلسلتك يوم واحد'
+        : streak == 2
+            ? 'سلسلتك يومان'
+            : (streak >= 3 && streak <= 10
+                ? 'سلسلتك $streak أيام'
+                : 'سلسلتك $streak يوماً');
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -827,8 +896,8 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
                       ),
                       Text(
                         isAr
-                            ? '+${widget.lesson.xpReward} XP • سلسلتك ${stats.currentDailyStreak} أيام'
-                            : '+${widget.lesson.xpReward} XP • ${stats.currentDailyStreak}-day streak',
+                            ? '+${widget.lesson.xpReward} XP • $streakLabelAr'
+                            : '+${widget.lesson.xpReward} XP • $streak-day streak',
                         style: TextStyle(
                           fontSize: 13,
                           color: Theme.of(ctx).hintColor,
@@ -840,28 +909,30 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
               ],
             ),
             const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                Navigator.of(context).pushReplacement(
-                  MaterialPageRoute<void>(
-                    builder: (_) => LotusLessonPlayerPage(
-                      chapter: next.chapter,
-                      lesson: next.lesson,
+            if (next != null) ...[
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).pushReplacement(
+                    MaterialPageRoute<void>(
+                      builder: (_) => LotusLessonPlayerPage(
+                        chapter: next.chapter,
+                        lesson: next.lesson,
+                      ),
                     ),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.arrow_forward_rounded, size: 19),
-              label: Text(
-                isAr
-                    ? 'الدرس التالي: ${next.lesson.title(true)}'
-                    : 'Next: ${next.lesson.title(false)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                  );
+                },
+                icon: const Icon(Icons.arrow_forward_rounded, size: 19),
+                label: Text(
+                  isAr
+                      ? 'الدرس التالي: ${next.lesson.title(true)}'
+                      : 'Next: ${next.lesson.title(false)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
+              const SizedBox(height: 8),
+            ],
             if (_boardState.standardPosition != null) ...[
               OutlinedButton.icon(
                 onPressed: () {

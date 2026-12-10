@@ -12,6 +12,7 @@ import '../../core/storage/local_chess_db.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/puzzles_data.dart';
 import '../../data/puzzles_database_loader.dart';
+import '../account/guided_coach_plan.dart';
 
 enum PuzzleStatus { playing, wrong, solved, failed }
 
@@ -29,7 +30,7 @@ class PuzzlesState {
     required this.lastMove,
     required this.madeMistakeInAttempt,
     this.totalDbCount = 144,
-    this.nearMyElo = false,
+    this.nearMyElo = true,
     this.isRushMode = false,
     this.rushActive = false,
     this.rushGameOver = false,
@@ -191,13 +192,14 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     final initialList = _buildFilteredList(
       null,
       bracketId: null,
-      nearMyElo: false,
+      nearMyElo: true,
     );
     return _initPuzzle(
       selectedTheme: null,
       selectedBracketId: null,
       list: initialList,
       index: 0,
+      nearMyElo: true,
     );
   }
 
@@ -269,26 +271,37 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   }
 
   void _scheduleThemeShardUpgrade(String? theme) {
-    if (_disposed || theme == null || theme.isEmpty || state.isRushMode) {
+    if (_disposed || state.isRushMode || state.isDailyPuzzle) {
       return;
     }
     final token = ++_shardLoadToken;
     final bracketId = state.selectedBracketId;
     final nearMyElo = state.nearMyElo;
     final bracket = _findBracket(bracketId);
+    final userStats = ref.read(userStatsProvider);
+    final userElo = userStats.puzzleElo;
+    final queryMin = bracket?.min ?? (nearMyElo ? (userElo - 300).clamp(400, 2600) : null);
+    final queryMax = bracket?.max ?? (nearMyElo ? (userElo + 300).clamp(700, 3000) : null);
 
     _activeDb
         .queryAsync(
           theme: theme,
-          minElo: bracket?.min,
-          maxElo: bracket?.max,
+          minElo: queryMin,
+          maxElo: queryMax,
+          excludeIds: userStats.puzzlesSolvedIds,
+          randomize: true,
         )
         .then((shardMatches) {
       if (_disposed || token != _shardLoadToken) return;
       if (state.selectedTheme != theme ||
           state.selectedBracketId != bracketId ||
           state.nearMyElo != nearMyElo ||
-          state.isRushMode) {
+          state.isRushMode ||
+          state.isDailyPuzzle ||
+          state.status != PuzzleStatus.playing ||
+          state.madeMistakeInAttempt ||
+          state.hintStep > 0 ||
+          state.moveCursor > 1) {
         return;
       }
 
@@ -297,13 +310,12 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         matches = _activeDb.query(theme: theme);
       }
       if (nearMyElo && matches.isNotEmpty) {
-        final userElo = ref.read(userStatsProvider).puzzleElo;
         final eloFiltered = matches
             .where((p) => (p.rating - userElo).abs() <= 300)
             .toList(growable: false);
         if (eloFiltered.isNotEmpty) matches = eloFiltered;
       }
-      if (matches.isEmpty || matches.length <= state.filteredPuzzles.length) {
+      if (matches.isEmpty) {
         return;
       }
 
@@ -315,7 +327,9 @@ class PuzzlesController extends Notifier<PuzzlesState> {
           puzzleIndex: idx,
           totalDbCount: _activeDb.totalAvailableCount,
         );
-      } else if (state.puzzleIndex == 0 && !state.madeMistakeInAttempt) {
+      } else if (state.puzzleIndex == 0 &&
+          !state.madeMistakeInAttempt &&
+          state.hintStep == 0) {
         state = _initPuzzle(
           selectedTheme: theme,
           selectedBracketId: bracketId,
@@ -393,7 +407,12 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   }) {
     _puzzleStartedAt = DateTime.now();
     final puzzle = list[index];
-    Position pos = Chess.fromSetup(Setup.parseFen(puzzle.fen));
+    Position pos;
+    try {
+      pos = Chess.fromSetup(Setup.parseFen(puzzle.fen));
+    } catch (_) {
+      pos = Chess.initial;
+    }
     Move? setupMove;
     var cursor = 0;
 
@@ -637,7 +656,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
           mistakes: solvedCleanly ? 0 : 1,
         )
         .then((res) {
-      if (!_disposed && res.success && res.data != null) {
+      if (!_disposed && state.isDailyPuzzle && res.success && res.data != null) {
         state = state.copyWith(dailyStats: res.data);
       }
     }).ignore();
@@ -656,6 +675,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       rushScore: state.rushScore,
       rushStrikesLeft: state.rushStrikesLeft,
       rushSecondsLeft: state.rushSecondsLeft,
+      isDailyPuzzle: state.isDailyPuzzle,
     );
   }
 
@@ -728,6 +748,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       last = norm;
       cursor++;
     }
+    final wasMistakeAlreadyRecorded = state.madeMistakeInAttempt;
     state = state.copyWith(
       position: pos,
       moveCursor: cursor,
@@ -736,11 +757,13 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       hintStep: 0,
       madeMistakeInAttempt: true,
     );
-    ref.read(userStatsProvider.notifier).recordPuzzleResult(
-      puzzleId: state.currentPuzzle.id,
-      puzzleRating: state.currentPuzzle.rating,
-      solvedCleanly: false,
-    );
+    if (!wasMistakeAlreadyRecorded) {
+      ref.read(userStatsProvider.notifier).recordPuzzleResult(
+        puzzleId: state.currentPuzzle.id,
+        puzzleRating: state.currentPuzzle.rating,
+        solvedCleanly: false,
+      );
+    }
   }
 
   Future<void> onUserMove(Move move) async {
@@ -762,11 +785,10 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     final expectedNorm =
         expectedRaw != null ? _norm(state.position, expectedRaw) : null;
 
-    // Accept exact expected move OR any alternative instant checkmate!
+    // Accept exact expected move OR any alternative instant checkmate on any ply!
     final isCorrect =
         (expectedNorm != null && playedNorm.uci == expectedNorm.uci) ||
-        (nextAfterUser.isCheckmate &&
-            state.moveCursor == state.currentPuzzle.movesUci.length - 1);
+        nextAfterUser.isCheckmate;
 
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
@@ -801,6 +823,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       }
 
       if (!state.madeMistakeInAttempt) {
+        state = state.copyWith(madeMistakeInAttempt: true);
         ref.read(userStatsProvider.notifier).recordPuzzleResult(
           puzzleId: state.currentPuzzle.id,
           puzzleRating: state.currentPuzzle.rating,
@@ -852,11 +875,14 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       }
 
       final clean = !state.madeMistakeInAttempt;
-      ref.read(userStatsProvider.notifier).recordPuzzleResult(
-        puzzleId: state.currentPuzzle.id,
-        puzzleRating: state.currentPuzzle.rating,
-        solvedCleanly: clean,
-      );
+      if (clean) {
+        ref.read(userStatsProvider.notifier).recordPuzzleResult(
+          puzzleId: state.currentPuzzle.id,
+          puzzleRating: state.currentPuzzle.rating,
+          solvedCleanly: true,
+        );
+      }
+      ref.read(guidedChainProgressProvider.notifier).markDone('tactical_drills');
       final updatedStreak = ref.read(userStatsProvider).puzzleStreak;
       final String voiceClip;
       if (state.isDailyPuzzle) {
@@ -931,6 +957,14 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         moveCursor: nextCursor,
         lastMove: lastMove,
       );
+    } else {
+      // Malformed/illegal opponent reply in dataset — conclude puzzle cleanly.
+      state = state.copyWith(
+        position: currentPos,
+        moveCursor: nextCursor,
+        status: PuzzleStatus.solved,
+        lastMove: lastMove,
+      );
     }
   }
 
@@ -938,6 +972,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   /// library (`LocalChessDb`) in 100% Local Mode, or from optional cloud server
   /// when `useCloudServer` is explicitly enabled.
   Future<void> refreshFromServer({String? theme, int? minElo, int? maxElo}) async {
+    if (state.isRushMode && state.rushActive) return;
     final useCloud = ref.read(settingsProvider).useCloudServer;
     if (!useCloud) {
       final localItems = await LocalChessDb.instance.queryPuzzles(
@@ -946,9 +981,11 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         maxElo: maxElo ?? 3000,
         limit: 40,
       );
-      if (_disposed || localItems.isEmpty) return;
+      if (_disposed || (state.isRushMode && state.rushActive) || localItems.isEmpty) {
+        return;
+      }
       final totalLocal = await LocalChessDb.instance.totalPuzzlesCount();
-      if (_disposed) return;
+      if (_disposed || (state.isRushMode && state.rushActive)) return;
       state = _initPuzzle(
         selectedTheme: state.selectedTheme,
         selectedBracketId: state.selectedBracketId,
@@ -967,7 +1004,11 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       maxElo: maxElo ?? 2800,
       limit: 25,
     );
-    if (_disposed || !res.success || res.data == null || res.data!.items.isEmpty) {
+    if (_disposed ||
+        (state.isRushMode && state.rushActive) ||
+        !res.success ||
+        res.data == null ||
+        res.data!.items.isEmpty) {
       return;
     }
     final serverPuzzles = res.data!.items

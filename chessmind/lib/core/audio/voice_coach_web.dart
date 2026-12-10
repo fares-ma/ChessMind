@@ -31,11 +31,16 @@ JSObject? _pickPreferredVoice(JSObject synthObj, bool isArabic) {
           ? (nameProp as JSString).toDart.toLowerCase()
           : '';
       if (isArabic) {
-        if (lang.startsWith('ar-eg')) return v;
-        if (lang.startsWith('ar-sa') || name.contains('natural')) {
+        if (lang.startsWith('ar-sa')) {
+          return v;
+        }
+        if (lang.startsWith('ar-eg') ||
+            (lang.startsWith('ar') && name.contains('natural'))) {
           preferred ??= v;
         }
-        if (lang.startsWith('ar')) fallback ??= v;
+        if (lang.startsWith('ar')) {
+          fallback ??= v;
+        }
       } else {
         if (lang.startsWith('en-us') &&
             (name.contains('natural') || name.contains('google') || name.contains('andrew'))) {
@@ -67,7 +72,7 @@ Future<bool> speakWebTts(
     final synthObj = synth as JSObject;
     synthObj.callMethod('cancel'.toJS);
     final utt = _JsUtterance(text);
-    utt.lang = isArabic ? 'ar-EG' : 'en-US';
+    utt.lang = isArabic ? 'ar-SA' : 'en-US';
     utt.rate = rate.clamp(0.25, 2.0);
     final chosen = _pickPreferredVoice(synthObj, isArabic);
     if (chosen != null) {

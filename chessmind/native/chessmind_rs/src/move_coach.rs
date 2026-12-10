@@ -64,6 +64,7 @@ impl PieceKind {
 struct Board {
     squares: [Option<(Color, PieceKind)>; 64],
     turn: Color,
+    ep_square: Option<usize>,
 }
 
 impl Board {
@@ -72,6 +73,18 @@ impl Board {
         let placement = parts.next()?;
         let turn_str = parts.next().unwrap_or("w");
         let turn = if turn_str == "b" { Color::Black } else { Color::White };
+        let _castling = parts.next();
+        let ep_square = parts.next().and_then(|ep| {
+            let b = ep.trim().as_bytes();
+            if b.len() == 2 {
+                let f = (b[0] as i32) - (b'a' as i32);
+                let r = (b[1] as i32) - (b'1' as i32);
+                if (0..8).contains(&f) && (0..8).contains(&r) {
+                    return Some((r * 8 + f) as usize);
+                }
+            }
+            None
+        });
         let mut squares = [None; 64];
         let mut rank: i32 = 7;
         let mut file: i32 = 0;
@@ -106,16 +119,30 @@ impl Board {
             squares[(rank * 8 + file) as usize] = Some((color, kind));
             file += 1;
         }
-        Some(Self { squares, turn })
+        Some(Self {
+            squares,
+            turn,
+            ep_square,
+        })
     }
 
     fn apply_uci(&self, uci: &str) -> Option<(Self, Option<PieceKind>, bool, bool, bool)> {
         let (from, to, promo) = parse_uci(uci)?;
         let mut next = *self;
         let (mover_color, mover_kind) = next.squares[from]?;
-        let mut captured = next.squares[to].map(|(_, k)| k);
-        let is_castle = mover_kind == PieceKind::King && ((from as i32 % 8) - (to as i32 % 8)).abs() == 2;
-        let is_ep = mover_kind == PieceKind::Pawn
+        let target_is_own_rook = matches!(
+            next.squares[to],
+            Some((c, PieceKind::Rook)) if c == mover_color
+        );
+        let is_castle = mover_kind == PieceKind::King
+            && ((((from as i32 % 8) - (to as i32 % 8)).abs() == 2) || target_is_own_rook);
+        let mut captured = if is_castle {
+            None
+        } else {
+            next.squares[to].map(|(_, k)| k)
+        };
+        let is_ep = !is_castle
+            && mover_kind == PieceKind::Pawn
             && (from % 8) != (to % 8)
             && captured.is_none();
 
@@ -126,18 +153,33 @@ impl Board {
             captured = Some(PieceKind::Pawn);
         }
         if is_castle {
-            let rank = to / 8;
-            if to % 8 == 6 {
-                next.squares[rank * 8 + 7] = None;
-                next.squares[rank * 8 + 5] = Some((mover_color, PieceKind::Rook));
-            } else if to % 8 == 2 {
-                next.squares[rank * 8] = None;
-                next.squares[rank * 8 + 3] = Some((mover_color, PieceKind::Rook));
-            }
+            let rank = from / 8;
+            let kingside = (to % 8) > (from % 8);
+            let rook_from = if target_is_own_rook {
+                to
+            } else if kingside {
+                rank * 8 + 7
+            } else {
+                rank * 8
+            };
+            next.squares[rook_from] = None;
+            let king_to = rank * 8 + if kingside { 6 } else { 2 };
+            let rook_to = rank * 8 + if kingside { 5 } else { 3 };
+            next.squares[king_to] = Some((mover_color, PieceKind::King));
+            next.squares[rook_to] = Some((mover_color, PieceKind::Rook));
+        } else {
+            let placed = promo.unwrap_or(mover_kind);
+            next.squares[to] = Some((mover_color, placed));
         }
-        let placed = promo.unwrap_or(mover_kind);
-        next.squares[to] = Some((mover_color, placed));
         next.turn = mover_color.opp();
+        next.ep_square = if mover_kind == PieceKind::Pawn
+            && ((from as i32 / 8) - (to as i32 / 8)).abs() == 2
+        {
+            let mid_r = ((from as i32 / 8) + (to as i32 / 8)) / 2;
+            Some((mid_r * 8 + (from as i32 % 8)) as usize)
+        } else {
+            None
+        };
         Some((next, captured, is_castle, promo.is_some(), is_ep))
     }
 
@@ -222,6 +264,22 @@ impl Board {
         mask
     }
 
+    fn min_attacker_value(&self, sq: usize, attacker_color: Color) -> Option<i32> {
+        let target_bit = 1u64 << sq;
+        let mut min_val: Option<i32> = None;
+        for from in 0..64 {
+            if let Some((c, k)) = self.squares[from] {
+                if c == attacker_color && (self.attacks_from(from, c, k) & target_bit) != 0 {
+                    let v = k.value();
+                    if min_val.map(|cur| v < cur).unwrap_or(true) {
+                        min_val = Some(v);
+                    }
+                }
+            }
+        }
+        min_val
+    }
+
     fn king_square(&self, color: Color) -> Option<usize> {
         for sq in 0..64 {
             if self.squares[sq] == Some((color, PieceKind::King)) {
@@ -237,6 +295,85 @@ impl Board {
         } else {
             false
         }
+    }
+
+    fn has_any_legal_move(&self, color: Color) -> bool {
+        for from in 0..64 {
+            let Some((c, kind)) = self.squares[from] else {
+                continue;
+            };
+            if c != color {
+                continue;
+            }
+            let r = (from / 8) as i32;
+            let f = (from % 8) as i32;
+            let mut try_dest = |to: usize, promo: Option<PieceKind>| -> bool {
+                let mut next = *self;
+                next.squares[from] = None;
+                next.squares[to] = Some((color, promo.unwrap_or(kind)));
+                !next.is_in_check(color)
+            };
+
+            match kind {
+                PieceKind::Pawn => {
+                    let dr = if color == Color::White { 1 } else { -1 };
+                    let nr = r + dr;
+                    if (0..8).contains(&nr) {
+                        let promo = if nr == 0 || nr == 7 { Some(PieceKind::Queen) } else { None };
+                        let fwd = (nr * 8 + f) as usize;
+                        if self.squares[fwd].is_none() && try_dest(fwd, promo) {
+                            return true;
+                        }
+                        if ((color == Color::White && r == 1) || (color == Color::Black && r == 6))
+                            && self.squares[fwd].is_none()
+                        {
+                            let nr2 = r + dr * 2;
+                            let fwd2 = (nr2 * 8 + f) as usize;
+                            if self.squares[fwd2].is_none() && try_dest(fwd2, None) {
+                                return true;
+                            }
+                        }
+                        for df in [-1, 1] {
+                            let nf = f + df;
+                            if (0..8).contains(&nf) {
+                                let cap_sq = (nr * 8 + nf) as usize;
+                                if matches!(self.squares[cap_sq], Some((tc, _)) if tc != color)
+                                    && try_dest(cap_sq, promo)
+                                {
+                                    return true;
+                                }
+                                if self.ep_square == Some(cap_sq) {
+                                    let ep_victim = (r * 8 + nf) as usize;
+                                    if matches!(self.squares[ep_victim], Some((tc, PieceKind::Pawn)) if tc != color) {
+                                        let mut next = *self;
+                                        next.squares[from] = None;
+                                        next.squares[ep_victim] = None;
+                                        next.squares[cap_sq] = Some((color, PieceKind::Pawn));
+                                        if !next.is_in_check(color) {
+                                            return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    let mut mask = self.attacks_from(from, color, kind);
+                    while mask != 0 {
+                        let to = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        if matches!(self.squares[to], Some((tc, _)) if tc == color) {
+                            continue;
+                        }
+                        if try_dest(to, None) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Detect pin or skewer along sliding rays from `sq`.
@@ -321,12 +458,36 @@ fn sq_name(sq: usize) -> String {
     format!("{}{}", f, r)
 }
 
+fn canonical_uci_for_board(b: &Board, uci: &str) -> String {
+    let trimmed = uci.trim().to_ascii_lowercase();
+    if let Some((from, to, _)) = parse_uci(&trimmed) {
+        if matches!(
+            b.squares[from],
+            Some((c, PieceKind::King))
+                if matches!(b.squares[to], Some((rc, PieceKind::Rook)) if rc == c)
+        ) {
+            let rank = from / 8;
+            let kingside = (to % 8) > (from % 8);
+            if from % 8 == 4 && (rank == 0 || rank == 7) {
+                return sq_name(from) + &sq_name(rank * 8 + if kingside { 6 } else { 2 });
+            }
+        }
+    }
+    trimmed
+}
+
 fn effective_cp(cp: i32, has_cp: bool, mate: i32, has_mate: bool) -> i32 {
     if has_mate {
-        if mate > 0 {
-            10000 - mate.abs().min(99) * 10
+        if mate == 0 {
+            if has_cp {
+                cp
+            } else {
+                0
+            }
+        } else if mate > 0 {
+            10000 - mate.saturating_abs().min(99) * 10
         } else {
-            -10000 + mate.abs().min(99) * 10
+            -10000 + mate.saturating_abs().min(99) * 10
         }
     } else if has_cp {
         cp
@@ -371,8 +532,17 @@ pub fn analyze_move_json(
         None => return "{\"error\":\"illegal_move\"}".to_string(),
     };
 
+    let opp_attacks_after = after.all_attacks_by(opp);
+    let mover_attacks_after = after.all_attacks_by(mover);
+    let gave_check = after.is_in_check(opp);
+    let is_checkmate = gave_check && !after.has_any_legal_move(opp);
+
     let w_before = effective_cp(eval_before_cp, has_eval_before, mate_before, has_mate_before);
-    let w_after = effective_cp(eval_after_cp, has_eval_after, mate_after, has_mate_after);
+    let w_after = if is_checkmate {
+        if mover == Color::White { 10000 } else { -10000 }
+    } else {
+        effective_cp(eval_after_cp, has_eval_after, mate_after, has_mate_after)
+    };
     let m_before = if mover == Color::White { w_before } else { -w_before };
     let m_after = if mover == Color::White { w_after } else { -w_after };
 
@@ -386,27 +556,39 @@ pub fn analyze_move_json(
     } else {
         1.0 - white_win_prob(w_after)
     };
-    let wp_loss = (wp_before - wp_after).max(0.0);
-    let cpl = (m_before - m_after).max(0).min(1500);
-    let accuracy = (103.1668 * (-0.04354 * (wp_loss * 100.0)).exp() - 3.1669).clamp(0.0, 100.0);
+    let wp_loss = if is_checkmate { 0.0 } else { (wp_before - wp_after).max(0.0) };
+    let cpl = if is_checkmate { 0 } else { (m_before - m_after).max(0).min(1500) };
+    let accuracy = if is_checkmate {
+        100.0
+    } else {
+        (103.1668 * (-0.04354 * (wp_loss * 100.0)).exp() - 3.1669).clamp(0.0, 100.0)
+    };
 
-    let opp_attacks_after = after.all_attacks_by(opp);
-    let mover_attacks_after = after.all_attacks_by(mover);
-    let gave_check = after.is_in_check(opp);
-    let is_checkmate = has_mate_after && ((mover == Color::White && mate_after == 1) || (mover == Color::Black && mate_after == -1));
+    let landed_sq = if is_castle {
+        let rank = from_sq / 8;
+        let kingside = (to_sq % 8) > (from_sq % 8);
+        rank * 8 + if kingside { 6 } else { 2 }
+    } else {
+        to_sq
+    };
 
-    let moved_attacked_after = (opp_attacks_after & (1u64 << to_sq)) != 0;
-    let moved_defended_after = (mover_attacks_after & (1u64 << to_sq)) != 0;
+    let moved_attacked_after = (opp_attacks_after & (1u64 << landed_sq)) != 0;
+    let moved_defended_after = (mover_attacks_after & (1u64 << landed_sq)) != 0;
     let cap_val = captured.map(|c| c.value()).unwrap_or(0);
+    let min_opp_attacker_val = after
+        .min_attacker_value(landed_sq, opp)
+        .unwrap_or(PieceKind::King.value());
     let is_sacrifice = moved_attacked_after
-        && (!moved_defended_after || moved_piece.value() >= cap_val + 200)
-        && moved_piece.value() >= PieceKind::Knight.value();
+        && moved_piece != PieceKind::King
+        && moved_piece.value() >= PieceKind::Knight.value()
+        && (!moved_defended_after
+            || moved_piece.value() > min_opp_attacker_val + cap_val + 100);
 
     // Detect fork: moved piece attacks >= 2 valuable enemy pieces (or king + piece)
-    let moved_kind_after = after.squares[to_sq].map(|(_, k)| k).unwrap_or(moved_piece);
-    let piece_att = after.attacks_from(to_sq, mover, moved_kind_after);
+    let moved_kind_after = after.squares[landed_sq].map(|(_, k)| k).unwrap_or(moved_piece);
+    let piece_att = after.attacks_from(landed_sq, mover, moved_kind_after);
     let mut fork_targets = 0usize;
-    let mut highlight_squares: Vec<String> = vec![sq_name(to_sq)];
+    let mut highlight_squares: Vec<String> = vec![sq_name(landed_sq)];
     for sq in 0..64 {
         if (piece_att & (1u64 << sq)) != 0 {
             if let Some((c, k)) = after.squares[sq] {
@@ -422,12 +604,12 @@ pub fn analyze_move_json(
         }
     }
     let is_fork = fork_targets >= 2;
-    let (is_pin, is_skewer) = after.detect_pin_or_skewer(to_sq, mover, moved_kind_after);
+    let (is_pin, is_skewer) = after.detect_pin_or_skewer(landed_sq, mover, moved_kind_after);
 
     // Back-rank pressure: rook/queen lands on opp back rank giving check
     let opp_back_rank = if opp == Color::White { 0 } else { 7 };
     let is_back_rank = gave_check
-        && (to_sq / 8) == opp_back_rank
+        && (landed_sq / 8) == opp_back_rank
         && matches!(moved_kind_after, PieceKind::Rook | PieceKind::Queen);
 
     // Hanging piece left by mover (on a bad move)
@@ -448,7 +630,9 @@ pub fn analyze_move_json(
         }
     }
 
-    let is_best_exact = !best_move_uci.is_empty() && move_uci.eq_ignore_ascii_case(best_move_uci);
+    let is_best_exact = !best_move_uci.is_empty()
+        && canonical_uci_for_board(&before, move_uci)
+            == canonical_uci_for_board(&before, best_move_uci);
 
     // Lotus / Lichess 8-tier classification
     let (classification, badge) = if is_book {
@@ -501,8 +685,8 @@ pub fn analyze_move_json(
         motifs.push("check");
     }
     if motifs.is_empty() {
-        let to_f = to_sq % 8;
-        let to_r = to_sq / 8;
+        let to_f = landed_sq % 8;
+        let to_r = landed_sq / 8;
         if (2..=5).contains(&to_f) && (2..=5).contains(&to_r) {
             motifs.push("center_control");
         }
@@ -522,7 +706,7 @@ pub fn analyze_move_json(
         _ => classification,
     };
 
-    let target_sq_str = sq_name(to_sq);
+    let target_sq_str = sq_name(landed_sq);
     let (headline_ar, headline_en, reason_ar, reason_en) = build_bilingual_copy(
         classification,
         primary_motif,
@@ -681,5 +865,116 @@ fn build_bilingual_copy(
                 format!("Drops major advantage; inspect {} with Show Why.", if best_uci.is_empty() { "the best move" } else { best_uci }),
             ),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_castling_king_onto_rook_and_chess960() {
+        // Standard chess e1h1 (dartchess normalized UCI)
+        let std_fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+        let b = Board::from_fen(std_fen).unwrap();
+        let (next_ks, cap_ks, castle_ks, _, _) = b.apply_uci("e1h1").unwrap();
+        assert!(castle_ks);
+        assert_eq!(cap_ks, None);
+        assert_eq!(next_ks.squares[6], Some((Color::White, PieceKind::King)));
+        assert_eq!(next_ks.squares[5], Some((Color::White, PieceKind::Rook)));
+        assert_eq!(next_ks.squares[4], None);
+        assert_eq!(next_ks.squares[7], None);
+
+        // Standard chess e1a1 (queenside)
+        let (next_qs, cap_qs, castle_qs, _, _) = b.apply_uci("e1a1").unwrap();
+        assert!(castle_qs);
+        assert_eq!(cap_qs, None);
+        assert_eq!(next_qs.squares[2], Some((Color::White, PieceKind::King)));
+        assert_eq!(next_qs.squares[3], Some((Color::White, PieceKind::Rook)));
+        assert_eq!(next_qs.squares[0], None);
+
+        // Standard chess e1g1
+        let (next_std, cap_std, castle_std, _, _) = b.apply_uci("e1g1").unwrap();
+        assert!(castle_std);
+        assert_eq!(cap_std, None);
+        assert_eq!(next_std.squares[6], Some((Color::White, PieceKind::King)));
+        assert_eq!(next_std.squares[5], Some((Color::White, PieceKind::Rook)));
+
+        // Chess960 castling: King on c1, Rook on f1 -> c1f1
+        let fen960 = "2k2r2/8/8/8/8/8/8/2K2R2 w CFcf - 0 1";
+        let b960 = Board::from_fen(fen960).unwrap();
+        let (next_960, cap_960, castle_960, _, _) = b960.apply_uci("c1f1").unwrap();
+        assert!(castle_960);
+        assert_eq!(cap_960, None);
+        assert_eq!(next_960.squares[6], Some((Color::White, PieceKind::King)));
+        assert_eq!(next_960.squares[5], Some((Color::White, PieceKind::Rook)));
+        assert_eq!(next_960.squares[2], None);
+
+        // Ensure analyze_move_json recognizes e1h1 as castle, not hanging/blunder capture
+        let json = analyze_move_json(
+            std_fen, "e1h1", "e1g1", 20, true, 0, false, 20, true, 0, false, false,
+        );
+        assert!(json.contains("\"castle\""), "Expected castle motif: {json}");
+        assert!(json.contains("\"g1\""), "Expected king landed_sq g1 in highlights: {json}");
+    }
+
+    #[test]
+    fn test_mate_zero_and_real_checkmate() {
+        assert_eq!(effective_cp(10000, true, 0, true), 10000);
+        assert_eq!(effective_cp(0, false, 0, true), 0);
+        assert_eq!(effective_cp(0, false, i32::MIN, true), -9010);
+
+        // Fool's mate position right before Qh4# -> checkmate is verified directly from board
+        let pre_mate = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2";
+        let cm_json = analyze_move_json(
+            pre_mate, "d8h4", "d8h4", -150, true, 0, false, -10000, true, 0, true, false,
+        );
+        assert!(cm_json.contains("\"checkmate\""), "Expected checkmate motif: {cm_json}");
+
+        // Non-mate check even with mate_after == 1 must NOT report checkmate
+        let check_not_mate = "4k3/8/8/8/8/8/4Q3/4K3 w - - 0 1";
+        let nc_json = analyze_move_json(
+            check_not_mate, "e2e7", "e2e7", 900, true, 2, true, 950, true, 1, true, false,
+        );
+        assert!(!nc_json.contains("\"checkmate\""), "Non-mate check flagged as checkmate: {nc_json}");
+    }
+
+    #[test]
+    fn test_wave4_checkmate_without_eval_ep_escape_king_sacrifice_and_castle_best() {
+        // Checkmate delivered with mate_after == 0, has_eval_after == false -> "best", not "blunder"
+        let pre_mate = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2";
+        let cm_no_eval = analyze_move_json(
+            pre_mate, "d8h4", "d8h4", -150, true, 0, false, 0, false, 0, false, false,
+        );
+        assert!(cm_no_eval.contains("\"checkmate\""), "Expected checkmate motif: {cm_no_eval}");
+        assert!(cm_no_eval.contains("\"classification\":\"best\""), "Expected best class on checkmate: {cm_no_eval}");
+        assert!(!cm_no_eval.contains("\"blunder\""), "Checkmate must never be blunder: {cm_no_eval}");
+        assert!(cm_no_eval.contains("\"accuracy\":100.0"), "Checkmate must have 100.0 accuracy: {cm_no_eval}");
+
+        // En passant escape prevents false checkmate: White pawn on d4 (defended by Rd1)
+        // checks Black King on e5; only cxd3/exd3 e.p. removes the checking pawn.
+        let ep_mate_fen = "8/8/3ppp2/3pkp2/2pPpp2/8/8/3R2K1 b - - 0 1";
+        let ep_mate_b = Board::from_fen(ep_mate_fen).unwrap();
+        assert!(ep_mate_b.is_in_check(Color::Black));
+        assert!(!ep_mate_b.has_any_legal_move(Color::Black));
+
+        let ep_escape_fen = "8/8/3ppp2/3pkp2/2pPpp2/8/8/3R2K1 b - d3 0 1";
+        let ep_b = Board::from_fen(ep_escape_fen).unwrap();
+        assert!(ep_b.is_in_check(Color::Black));
+        assert!(ep_b.has_any_legal_move(Color::Black), "En passant cxd3/exd3 removes checking pawn d4!");
+
+        // King move onto defended square is not flagged as sacrifice
+        let king_fen = "4r3/8/8/8/8/8/4P3/4K3 w - - 0 1";
+        let k_json = analyze_move_json(
+            king_fen, "e1d1", "e1d1", 0, true, 0, false, 0, true, 0, false, false,
+        );
+        assert!(!k_json.contains("\"brilliant\""), "King move must not be brilliant sacrifice: {k_json}");
+
+        // Castling alias e1h1 matches best_move_uci e1g1 -> "best"
+        let std_fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+        let castle_json = analyze_move_json(
+            std_fen, "e1h1", "e1g1", 20, true, 0, false, 20, true, 0, false, false,
+        );
+        assert!(castle_json.contains("\"classification\":\"best\""), "Expected e1h1 == e1g1 best: {castle_json}");
     }
 }

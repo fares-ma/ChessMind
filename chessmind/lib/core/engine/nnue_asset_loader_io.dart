@@ -1,6 +1,6 @@
 import 'dart:io';
-import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
@@ -24,7 +24,20 @@ class NnueAssetLoader {
   /// Ensures `assets/engine/<fileName>` (or an optional downloaded NNUE file
   /// in Lite edition) is on disk and returns its absolute path, or `null`.
   static Future<String?> ensureBigNnuePath({required String fileName}) {
-    return _pendingFuture ??= _extractOnce(fileName);
+    final existing = _pendingFuture;
+    if (existing != null) return existing;
+    final future = _extractOnce(fileName);
+    _pendingFuture = future;
+    future.then((res) {
+      if (res == null && identical(_pendingFuture, future)) {
+        _pendingFuture = null;
+      }
+    }, onError: (_) {
+      if (identical(_pendingFuture, future)) {
+        _pendingFuture = null;
+      }
+    });
+    return future;
   }
 
   /// Reports whether Big NNUE is bundled or downloaded on disk.
@@ -61,11 +74,13 @@ class NnueAssetLoader {
   static Future<bool> downloadBigNnueFromServer({
     required String downloadUrl,
     required String fileName,
+    String? expectedSha256,
     void Function(double progress)? onProgress,
     http.Client? client,
   }) async {
     final httpClient = client ?? http.Client();
     final ownsClient = client == null;
+    File? tmpFile;
     try {
       final supportDir = await getApplicationSupportDirectory();
       final engineDir = Directory(p.join(supportDir.path, 'engine'));
@@ -73,7 +88,7 @@ class NnueAssetLoader {
         await engineDir.create(recursive: true);
       }
       final targetPath = p.join(engineDir.path, fileName);
-      final tmpFile = File('$targetPath.tmp');
+      tmpFile = File('$targetPath.tmp');
       if (await tmpFile.exists()) {
         await tmpFile.delete();
       }
@@ -86,15 +101,19 @@ class NnueAssetLoader {
 
       final totalBytes = resp.contentLength ?? 0;
       var received = 0;
+      final digestSink = _SingleDigestSink();
+      final hashSink = sha256.startChunkedConversion(digestSink);
       final sink = tmpFile.openWrite();
       try {
         await for (final chunk in resp.stream) {
           sink.add(chunk);
+          hashSink.add(chunk);
           received += chunk.length;
           if (totalBytes > 0) {
             onProgress?.call((received / totalBytes).clamp(0.0, 1.0));
           }
         }
+        hashSink.close();
         await sink.flush();
       } finally {
         await sink.close();
@@ -106,6 +125,18 @@ class NnueAssetLoader {
         return false;
       }
 
+      final cleanExpected = expectedSha256?.trim().toLowerCase() ?? '';
+      if (cleanExpected.isNotEmpty) {
+        final actual = digestSink.value?.toString().toLowerCase() ?? '';
+        if (actual != cleanExpected) {
+          debugPrint(
+            'NnueAssetLoader: SHA-256 mismatch for $fileName (expected $cleanExpected, got $actual)',
+          );
+          await tmpFile.delete();
+          return false;
+        }
+      }
+
       final outFile = File(targetPath);
       if (await outFile.exists()) {
         await outFile.delete();
@@ -115,6 +146,11 @@ class NnueAssetLoader {
       onProgress?.call(1.0);
       return true;
     } catch (e) {
+      if (tmpFile != null) {
+        try {
+          if (await tmpFile.exists()) await tmpFile.delete();
+        } catch (_) {}
+      }
       debugPrint('NnueAssetLoader: download failed for $fileName: $e');
       return false;
     } finally {
@@ -155,30 +191,40 @@ class NnueAssetLoader {
       }
 
       final targetPath = targetFile.path;
-      await Isolate.run(() {
-        final outFile = File(targetPath);
-        final tmpFile = File('$targetPath.tmp');
-        final raf = tmpFile.openSync(mode: FileMode.write);
-        try {
-          for (var offset = 0; offset < bytes.length; offset += _writeChunkBytes) {
-            final end = (offset + _writeChunkBytes) < bytes.length
-                ? offset + _writeChunkBytes
-                : bytes.length;
-            raf.writeFromSync(bytes, offset, end);
-          }
-          raf.flushSync();
-        } finally {
-          raf.closeSync();
+      final outFile = File(targetPath);
+      final tmpFile = File('$targetPath.tmp');
+      final raf = await tmpFile.open(mode: FileMode.write);
+      try {
+        for (var offset = 0; offset < bytes.length; offset += _writeChunkBytes) {
+          final end = (offset + _writeChunkBytes) < bytes.length
+              ? offset + _writeChunkBytes
+              : bytes.length;
+          await raf.writeFrom(bytes, offset, end);
         }
-        if (outFile.existsSync()) {
-          outFile.deleteSync();
-        }
-        tmpFile.renameSync(targetPath);
-      });
+        await raf.flush();
+      } finally {
+        await raf.close();
+      }
+      if (await outFile.exists()) {
+        await outFile.delete();
+      }
+      await tmpFile.rename(targetPath);
       return targetPath;
     } catch (e) {
       debugPrint('NnueAssetLoader: failed to extract $fileName: $e');
       return null;
     }
   }
+}
+
+class _SingleDigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) {
+    value = data;
+  }
+
+  @override
+  void close() {}
 }

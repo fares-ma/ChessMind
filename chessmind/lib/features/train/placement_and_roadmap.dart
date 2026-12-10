@@ -507,7 +507,7 @@ const kLearningRoadmapStages = <LearningStage>[
         'Turn losses into permanent intuition via Show Why refutations and Lichess Explorer.',
     goalsAr: '• حلل مبارياتك الأخيرة • حوّل أخطاءك إلى بطاقات متقنة',
     goalsEn: '• Review recent games • Promote mistake flashcards to Done',
-    actionRoute: '/review',
+    actionRoute: '/games',
   ),
   LearningStage(
     id: 'roadmap_6_endgames',
@@ -516,7 +516,7 @@ const kLearningRoadmapStages = <LearningStage>[
     titleAr: 'المرحلة 6 • تقنيات النهايات والحسم',
     titleEn: 'Stage 6 • Endgame Conversion & Mastery',
     subtitleAr:
-        'تنشط الملك، المقابلة، نهايات الأرخاخ، وتحويل أفضلية بيدق لفوز.',
+        'تنشيط الملك، المقابلة، نهايات الرخاخ، وتحويل أفضلية بيدق لفوز.',
     subtitleEn:
         'King activation, opposition, Lucena/Philidor rooks, and clean technique.',
     goalsAr: '• أتقن 10+ تدريبات نهايات حاسمة من أصل 60+',

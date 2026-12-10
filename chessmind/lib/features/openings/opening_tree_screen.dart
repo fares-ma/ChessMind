@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/storage/local_chess_db.dart';
 import '../../core/theme/app_theme.dart';
@@ -29,8 +30,9 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
   Map<String, dynamic>? _sqliteOpeningMeta;
 
   Future<void> _refreshSqliteMeta() async {
-    final row = await LocalChessDb.instance.lookupOpeningByFen(_pos.fen);
-    if (mounted) {
+    final fen = _pos.fen;
+    final row = await LocalChessDb.instance.lookupOpeningByFen(fen);
+    if (mounted && _pos.fen == fen) {
       setState(() => _sqliteOpeningMeta = row);
     }
   }
@@ -46,8 +48,9 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
           soundEnabled: settings.soundEnabled,
           hapticsEnabled: settings.hapticsEnabled,
         );
+    final canonUci = canonicalEngineUci(before, norm);
     setState(() {
-      _moves.add((move: norm, san: san, uci: norm.uci, before: before));
+      _moves.add((move: norm, san: san, uci: canonUci, before: before));
       _pos = next;
     });
     _refreshSqliteMeta();

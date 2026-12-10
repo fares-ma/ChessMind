@@ -2,171 +2,423 @@
   "clips": [
     {
       "key": "brilliant",
-      "ar_text": "نقلة عبقرية! تضحية تكتيكية مذهلة.",
-      "en_text": "Brilliant move! Stunning tactical sacrifice.",
+      "ar_text": "أَحْسَنْتَ يَا بَطَلُ! نَقْلَةٌ عَبْقَرِيَّةٌ تُغَيِّرُ مَسَارَ الْمُبَارَاةِ.",
+      "en_text": "Brilliant move! What a find!",
       "ar_asset": "voice/ar/brilliant.mp3",
       "en_asset": "voice/en/brilliant.mp3"
     },
     {
       "key": "great",
-      "ar_text": "نقلة رائعة! وجدت الفكرة الوحيدة القوية.",
-      "en_text": "Great move! You found the critical idea.",
+      "ar_text": "نَقْلَةٌ مُمْتَازَةٌ، وَاصِلْ بِهَذَا الْمُسْتَوَى الرَّائِعِ.",
+      "en_text": "Great move! Keep it up.",
       "ar_asset": "voice/ar/great.mp3",
       "en_asset": "voice/en/great.mp3"
     },
     {
       "key": "best",
-      "ar_text": "أفضل نقلة في هذا الموقف.",
-      "en_text": "Best move in the position.",
+      "ar_text": "هَذِهِ هِيَ أَفْضَلُ نَقْلَةٍ فِي هَذَا الْمَوْقِفِ.",
+      "en_text": "That is the best move in the position.",
       "ar_asset": "voice/ar/best.mp3",
       "en_asset": "voice/en/best.mp3"
     },
     {
       "key": "book",
-      "ar_text": "نقلة نظرية معروفة في الافتتاح.",
-      "en_text": "Standard opening book move.",
+      "ar_text": "نَقْلَةٌ نَظَرِيَّةٌ دَقِيقَةٌ مِنْ كِتَابِ الِافْتِتَاحِيَّاتِ.",
+      "en_text": "Solid book theory.",
       "ar_asset": "voice/ar/book.mp3",
       "en_asset": "voice/en/book.mp3"
     },
     {
       "key": "good",
-      "ar_text": "نقلة جيدة ومتماسكة.",
-      "en_text": "Solid, good move.",
+      "ar_text": "نَقْلَةٌ جَيِّدَةٌ وَمَتِينَةٌ تُحَافِظُ عَلَى تَمَاسُكِ الرُّقْعَةِ.",
+      "en_text": "Good, solid move.",
       "ar_asset": "voice/ar/good.mp3",
       "en_asset": "voice/en/good.mp3"
     },
     {
       "key": "inaccuracy",
-      "ar_text": "عدم دقة بسيط، كان هناك خيار أنشط.",
-      "en_text": "Slight inaccuracy; a more active continuation existed.",
+      "ar_text": "انْتَبِهْ قَلِيلًا، هَذِهِ النَّقْلَةُ لَيْسَتْ دَقِيقَةً بِالشَّكْلِ الْكَافِي.",
+      "en_text": "Careful, that is a slight inaccuracy.",
       "ar_asset": "voice/ar/inaccuracy.mp3",
       "en_asset": "voice/en/inaccuracy.mp3"
     },
     {
       "key": "mistake",
-      "ar_text": "خطأ تكتيكي يمنح الخصم أفضلية واضحة.",
-      "en_text": "Tactical mistake handing over a clear advantage.",
+      "ar_text": "خَطَأٌ وَاضِحٌ، كَانَتْ فِي الْمَوْقِفِ نَقْلَةٌ أَقْوَى بِكَثِيرٍ.",
+      "en_text": "That is a mistake. There was a stronger continuation.",
       "ar_asset": "voice/ar/mistake.mp3",
       "en_asset": "voice/en/mistake.mp3"
     },
     {
       "key": "blunder",
-      "ar_text": "خطأ فادح! انتبه للقطع غير المحمية.",
-      "en_text": "Blunder! Watch out for undefended pieces.",
+      "ar_text": "احْذَرْ! هَذِهِ هَفْوَةٌ كَبِيرَةٌ قَدْ تُكَلِّفُكَ أَفْضَلِيَّةَ الْمُبَارَاةِ.",
+      "en_text": "Watch out, that blunder gives away a major advantage!",
       "ar_asset": "voice/ar/blunder.mp3",
       "en_asset": "voice/en/blunder.mp3"
     },
     {
       "key": "fork",
-      "ar_text": "شوكة تكتيكية تهاجم هدفين في آن واحد!",
-      "en_text": "Tactical fork attacking two targets at once!",
+      "ar_text": "رَائِعٌ! شَوْكَةٌ تَكْتِيكِيَّةٌ قَوِيَّةٌ تُهَدِّدُ قِطْعَتَيْنِ فِي آنٍ وَاحِدٍ.",
+      "en_text": "Nice fork! Attacking two targets at once.",
       "ar_asset": "voice/ar/fork.mp3",
       "en_asset": "voice/en/fork.mp3"
     },
     {
       "key": "pin",
-      "ar_text": "تثبيت قوي يشل حركة القطعة المدافعة!",
-      "en_text": "Powerful pin immobilizing the defender!",
+      "ar_text": "تَثْبِيتٌ ذَكِيٌّ لِلْقِطْعَةِ، لَقَدْ شَلَلْتَ حَرَكَتَهَا تَمَامًا.",
+      "en_text": "Smart pin! That piece is frozen.",
       "ar_asset": "voice/ar/pin.mp3",
       "en_asset": "voice/en/pin.mp3"
     },
     {
       "key": "skewer",
-      "ar_text": "تكتيك السيخ يكسب القطعة الخلفية!",
-      "en_text": "Skewer winning the piece behind!",
+      "ar_text": "هَجْمَةٌ مُخْتَرِقَةٌ حَاسِمَةٌ تُجْبِرُ الْقِطْعَةَ الْكُبْرَى عَلَى التَّرَاجُعِ.",
+      "en_text": "Sharp skewer! Forcing the valuable piece out of the way.",
       "ar_asset": "voice/ar/skewer.mp3",
       "en_asset": "voice/en/skewer.mp3"
     },
     {
       "key": "discovered_attack",
-      "ar_text": "هجوم مكشوف خطير بكسب تمبو!",
-      "en_text": "Dangerous discovered attack with tempo!",
+      "ar_text": "هُجُومٌ مُفَاجِئٌ بِالْكَشْفِ، رُؤْيَةٌ تَكْتِيكِيَّةٌ بَارِعَةٌ.",
+      "en_text": "Sneaky discovered attack! Great vision.",
       "ar_asset": "voice/ar/discovered_attack.mp3",
       "en_asset": "voice/en/discovered_attack.mp3"
     },
     {
-      "key": "hanging_piece",
-      "ar_text": "انتبه، تركت قطعة معلقة بلا حماية!",
-      "en_text": "Careful, that leaves a piece hanging!",
-      "ar_asset": "voice/ar/hanging_piece.mp3",
-      "en_asset": "voice/en/hanging_piece.mp3"
-    },
-    {
       "key": "back_rank",
-      "ar_text": "تهديد قاتل على الصف الخلفي!",
-      "en_text": "Deadly threat on the back rank!",
+      "ar_text": "تَهْدِيدٌ خَطِيرٌ عَلَى الصَّفِّ الْأَخِيرِ، رَاقِبْ حِمَايَةَ الْمَلِكِ.",
+      "en_text": "Back-rank danger! Keep an eye on the back rank.",
       "ar_asset": "voice/ar/back_rank.mp3",
       "en_asset": "voice/en/back_rank.mp3"
     },
     {
       "key": "sacrifice",
-      "ar_text": "تضحية حاسمة تفتح خطوط الهجوم!",
-      "en_text": "Decisive sacrifice breaking open the attack!",
+      "ar_text": "تَضْحِيَةٌ جَرِيئَةٌ، لِنَرَ كَيْفَ سَتُتَابِعُ هَذَا الْهُجُومَ.",
+      "en_text": "Bold sacrifice! Let us see the follow-up.",
       "ar_asset": "voice/ar/sacrifice.mp3",
       "en_asset": "voice/en/sacrifice.mp3"
     },
     {
+      "key": "hanging_piece",
+      "ar_text": "انْتَبِهْ! تَرَكْتَ قِطْعَةً مُعَلَّقَةً بِلَا حِمَايَةٍ.",
+      "en_text": "Careful! That leaves a piece hanging undefended.",
+      "ar_asset": "voice/ar/hanging_piece.mp3",
+      "en_asset": "voice/en/hanging_piece.mp3"
+    },
+    {
       "key": "promotion",
-      "ar_text": "بيدق سالك ينطلق نحو الترقية!",
-      "en_text": "Passed pawn marching straight to promotion!",
+      "ar_text": "مُبَارَكٌ! لَقَدْ تَرَقَّى الْبَيْدَقُ وَأَصْبَحَ قُوَّةً ضَارِبَةً فِي الرُّقْعَةِ.",
+      "en_text": "Promotion! Your pawn becomes a powerhouse.",
       "ar_asset": "voice/ar/promotion.mp3",
       "en_asset": "voice/en/promotion.mp3"
     },
     {
       "key": "checkmate",
-      "ar_text": "كش مات! حسمت المباراة ببراعة.",
-      "en_text": "Checkmate! Beautifully finished.",
+      "ar_text": "كِشٌّ مَاتٌ حَاسِمٌ! نِهَايَةٌ رَائِعَةٌ يَا بَطَلُ.",
+      "en_text": "Checkmate! What a finish!",
       "ar_asset": "voice/ar/checkmate.mp3",
       "en_asset": "voice/en/checkmate.mp3"
     },
     {
+      "key": "welcome_coach",
+      "ar_text": "أَهْلًا بِكَ فِي تِشِيس مَاينْد، لِنَرْتَقِ بِمُسْتَوَاكَ مَعًا خُطْوَةً بِخُطْوَةٍ.",
+      "en_text": "Welcome to ChessMind! Let us level up your chess together.",
+      "ar_asset": "voice/ar/welcome_coach.mp3",
+      "en_asset": "voice/en/welcome_coach.mp3"
+    },
+    {
       "key": "puzzle_correct",
-      "ar_text": "أحسنت! حل تكتيكي دقيق.",
-      "en_text": "Well spotted! Exact tactical solution.",
+      "ar_text": "أَحْسَنْتَ! لَقَدْ حَلَلْتَ اللُّغْزَ بِدِقَّةٍ تَامَّةٍ.",
+      "en_text": "Nice! You solved the puzzle cleanly.",
       "ar_asset": "voice/ar/puzzle_correct.mp3",
       "en_asset": "voice/en/puzzle_correct.mp3"
     },
     {
       "key": "puzzle_retry",
-      "ar_text": "فكّر مجدداً وابحث عن التهديد الإجباري.",
-      "en_text": "Look again and find the forcing threat.",
+      "ar_text": "لَيْسَتْ هَذِهِ النَّقْلَةَ الْمَطْلُوبَةَ، تَأَمَّلْ جَيِّدًا وَجَرِّبْ فِكْرَةً أَقْوَى.",
+      "en_text": "Not quite. Take another look and find a stronger move.",
       "ar_asset": "voice/ar/puzzle_retry.mp3",
       "en_asset": "voice/en/puzzle_retry.mp3"
     },
     {
       "key": "streak_up",
-      "ar_text": "سلسلة رائعة! استمر بهذا التركيز.",
-      "en_text": "Awesome streak! Keep that focus going.",
+      "ar_text": "سِلْسِلَةُ انْتِصَارَاتٍ مُمَيَّزَةٌ، اسْتَمِرَّ فِي هَذَا التَّقَدُّمِ.",
+      "en_text": "Awesome streak! Keep the momentum going.",
       "ar_asset": "voice/ar/streak_up.mp3",
       "en_asset": "voice/en/streak_up.mp3"
     },
     {
-      "key": "lesson_complete",
-      "ar_text": "أحسنت! أتممت الدرس بنجاح.",
-      "en_text": "Great job! Lesson completed.",
-      "ar_asset": "voice/ar/lesson_complete.mp3",
-      "en_asset": "voice/en/lesson_complete.mp3"
-    },
-    {
       "key": "rank_up",
-      "ar_text": "تهانينا! تمت ترقيتك إلى رتبة أعلى!",
-      "en_text": "Congratulations! You achieved a new rank!",
+      "ar_text": "تَهَانِينَا! لَقَدْ تَرَقَّيْتَ إِلَى رُتْبَةٍ جَدِيدَةٍ بِجَدَارَةٍ.",
+      "en_text": "Congratulations! You climbed to a new rank.",
       "ar_asset": "voice/ar/rank_up.mp3",
       "en_asset": "voice/en/rank_up.mp3"
     },
     {
-      "key": "welcome_coach",
-      "ar_text": "أهلاً بك، أنا مدربك الذكي للشطرنج.",
-      "en_text": "Welcome! I am your personal chess coach.",
-      "ar_asset": "voice/ar/welcome_coach.mp3",
-      "en_asset": "voice/en/welcome_coach.mp3"
+      "key": "lesson_complete",
+      "ar_text": "عَمَلٌ مُمْتَازٌ! لَقَدْ أَتْمَمْتَ هَذَا الدَّرْسَ بِنَجَاحٍ تَامٍّ.",
+      "en_text": "Well done! Lesson complete.",
+      "ar_asset": "voice/ar/lesson_complete.mp3",
+      "en_asset": "voice/en/lesson_complete.mp3"
     },
     {
       "key": "flash_go",
-      "ar_text": "ركّز جيداً والتقط الفكرة فوراً!",
-      "en_text": "Stay sharp and spot the idea fast!",
+      "ar_text": "هَلْ أَنْتَ مُسْتَعِدٌّ؟ أَمَامَكَ ثَوَانٍ مَعْدُودَةٌ لِإِيجَادِ أَقْوَى نَقْلَةٍ.",
+      "en_text": "Ready? Seconds on the clock — find the sharpest move!",
       "ar_asset": "voice/ar/flash_go.mp3",
       "en_asset": "voice/en/flash_go.mp3"
+    },
+    {
+      "key": "missed_win",
+      "ar_text": "أَضَعْتَ فُرْصَةَ فَوْزٍ مُحَقَّقٍ، حَافِظْ عَلَى تَرْكِيزِكَ لِلنَّقْلَةِ الْقَادِمَةِ.",
+      "en_text": "You missed a winning chance, stay sharp for the next one.",
+      "ar_asset": "voice/ar/missed_win.mp3",
+      "en_asset": "voice/en/missed_win.mp3"
+    },
+    {
+      "key": "only_move",
+      "ar_text": "إِيجَادٌ بَارِعٌ! كَانَتْ هَذِهِ هِيَ النَّقْلَةَ الْوَحِيدَةَ الصَّحِيحَةَ فِي الْمَوْقِفِ.",
+      "en_text": "Clutch find! That was the only move to hold the position.",
+      "ar_asset": "voice/ar/only_move.mp3",
+      "en_asset": "voice/en/only_move.mp3"
+    },
+    {
+      "key": "double_check",
+      "ar_text": "كِشٌّ مُزْدَوَجٌ! لَا خِيَارَ أَمَامَ الْمَلِكِ سِوَى التَّحَرُّكِ فَوْرًا.",
+      "en_text": "Double check! The king has no choice but to move.",
+      "ar_asset": "voice/ar/double_check.mp3",
+      "en_asset": "voice/en/double_check.mp3"
+    },
+    {
+      "key": "smothered_mate",
+      "ar_text": "كِشٌّ مَاتٌ خَانِقٌ بِالْحِصَانِ! لَوْحَةٌ فَنِّيَّةٌ مُذْهِلَةٌ.",
+      "en_text": "Smothered mate with the knight! Pure poetry.",
+      "ar_asset": "voice/ar/smothered_mate.mp3",
+      "en_asset": "voice/en/smothered_mate.mp3"
+    },
+    {
+      "key": "deflection",
+      "ar_text": "تَشْتِيتٌ ذَكِيٌّ لِلْمُدَافِعِ عَنِ النُّقْطَةِ الْحَسَّاسَةِ فِي الدِّفَاعِ.",
+      "en_text": "Clean deflection! Pulling the defender away from its duty.",
+      "ar_asset": "voice/ar/deflection.mp3",
+      "en_asset": "voice/en/deflection.mp3"
+    },
+    {
+      "key": "trapped_piece",
+      "ar_text": "هَذِهِ الْقِطْعَةُ مُحَاصَرَةٌ تَمَامًا وَلَا مَخْرَجَ لَهَا لِلْهَرَبِ.",
+      "en_text": "That piece is completely trapped with nowhere to run.",
+      "ar_asset": "voice/ar/trapped_piece.mp3",
+      "en_asset": "voice/en/trapped_piece.mp3"
+    },
+    {
+      "key": "clearance",
+      "ar_text": "إِخْلَاءُ مُرَبَّعٍ مُمْتَازٌ لِفَتْحِ الطَّرِيقِ أَمَامَ هُجُومِكَ.",
+      "en_text": "Smart clearance! Opening the path for your attack.",
+      "ar_asset": "voice/ar/clearance.mp3",
+      "en_asset": "voice/en/clearance.mp3"
+    },
+    {
+      "key": "zugzwang",
+      "ar_text": "وَضْعُ الْإِجْبَارِ! أَيُّ نَقْلَةٍ سَيَلْعَبُهَا خَصْمُكَ الْآنَ سَتَضُرُّ بِمَوْقِفِهِ.",
+      "en_text": "Zugzwang! Any move your opponent makes hurts their position.",
+      "ar_asset": "voice/ar/zugzwang.mp3",
+      "en_asset": "voice/en/zugzwang.mp3"
+    },
+    {
+      "key": "x_ray",
+      "ar_text": "ضَغْطٌ بِالْأَشِعَّةِ النَّافِذَةِ عَبْرَ الْقِطَعِ، رُؤْيَةٌ ثَاقِبَةٌ.",
+      "en_text": "Great X-ray vision through the pieces!",
+      "ar_asset": "voice/ar/x_ray.mp3",
+      "en_asset": "voice/en/x_ray.mp3"
+    },
+    {
+      "key": "passed_pawn",
+      "ar_text": "بَيْدَقٌ سَالِكٌ خَطِيرٌ، ادْفَعْهُ لِلْأَمَامِ لِصِنَاعَةِ ضَغْطٍ حَاسِمٍ.",
+      "en_text": "Dangerous passed pawn! Push it forward and create pressure.",
+      "ar_asset": "voice/ar/passed_pawn.mp3",
+      "en_asset": "voice/en/passed_pawn.mp3"
+    },
+    {
+      "key": "game_start",
+      "ar_text": "بَدَأَتِ الْمُبَارَاةُ! انْشُرْ قِطَعَكَ مُبَكِّرًا وَسَيْطِرْ عَلَى الْوَسَطِ.",
+      "en_text": "Game on! Stay focused and develop smoothly.",
+      "ar_asset": "voice/ar/game_start.mp3",
+      "en_asset": "voice/en/game_start.mp3"
+    },
+    {
+      "key": "check",
+      "ar_text": "كِشٌّ لِلْمَلِكِ!",
+      "en_text": "Check!",
+      "ar_asset": "voice/ar/check.mp3",
+      "en_asset": "voice/en/check.mp3"
+    },
+    {
+      "key": "castle",
+      "ar_text": "تَبْيِيتٌ آمِنٌ لِحِمَايَةِ الْمَلِكِ وَتَنْشِيطِ الرُّخِّ.",
+      "en_text": "Safe castling! King tucked away.",
+      "ar_asset": "voice/ar/castle.mp3",
+      "en_asset": "voice/en/castle.mp3"
+    },
+    {
+      "key": "capture_big",
+      "ar_text": "تَفَوُّقٌ مَادِّيٌّ مُهِمٌّ! لَقَدْ كَسِبْتَ قِطْعَةً ثَمِينَةً.",
+      "en_text": "Big capture! Material advantage gained.",
+      "ar_asset": "voice/ar/capture_big.mp3",
+      "en_asset": "voice/en/capture_big.mp3"
+    },
+    {
+      "key": "stalemate",
+      "ar_text": "تَعَادُلٌ بِالْخَنْقِ! الْمَلِكُ لَا يَمْلِكُ أَيَّ نَقْلَةٍ قَانُونِيَّةٍ.",
+      "en_text": "Stalemate! It ends in a draw.",
+      "ar_asset": "voice/ar/stalemate.mp3",
+      "en_asset": "voice/en/stalemate.mp3"
+    },
+    {
+      "key": "draw",
+      "ar_text": "انْتَهَتِ الْمُبَارَاةُ بِالتَّعَادُلِ الْعَادِلِ بَيْنَ الطَّرَفَيْنِ.",
+      "en_text": "The game ends in a draw.",
+      "ar_asset": "voice/ar/draw.mp3",
+      "en_asset": "voice/en/draw.mp3"
+    },
+    {
+      "key": "win",
+      "ar_text": "مُبَارَكٌ الْفَوْزُ يَا بَطَلُ! أَدَاءٌ رَائِعٌ مِنَ الْبِدَايَةِ حَتَّى النِّهَايَةِ.",
+      "en_text": "Victory! Well played from start to finish.",
+      "ar_asset": "voice/ar/win.mp3",
+      "en_asset": "voice/en/win.mp3"
+    },
+    {
+      "key": "loss",
+      "ar_text": "لَا بَأْسَ، لِنُرَاجِعْ أَخْطَاءَ الْمُبَارَاةِ وَلْنَعُدْ أَقْوَى فِي الْجَوْلَةِ الْقَادِمَةِ.",
+      "en_text": "Tough loss. Let us review the game and bounce back stronger.",
+      "ar_asset": "voice/ar/loss.mp3",
+      "en_asset": "voice/en/loss.mp3"
+    },
+    {
+      "key": "low_time",
+      "ar_text": "انْتَبِهْ، الْوَقْتُ يَنْفَدُ سَرِيعًا! ثِقْ بِحَدْسِكَ وَالْعَبْ بِسُرْعَةٍ.",
+      "en_text": "Low on time! Trust your instincts and play fast.",
+      "ar_asset": "voice/ar/low_time.mp3",
+      "en_asset": "voice/en/low_time.mp3"
+    },
+    {
+      "key": "rematch",
+      "ar_text": "قُبِلَ التَّحَدِّي! هَلْ أَنْتَ جَاهِزٌ لِجَوْلَةٍ ثَانِيَةٍ؟",
+      "en_text": "Rematch accepted! Ready for round two?",
+      "ar_asset": "voice/ar/rematch.mp3",
+      "en_asset": "voice/en/rematch.mp3"
+    },
+    {
+      "key": "chess960_start",
+      "ar_text": "شَطْرَنْجُ فِيشَرَ الْعَشْوَائِيُّ! فَكِّرْ بِحُرِّيَّةٍ وَأَطْلِقْ إِبْدَاعَكَ عَلَى الرُّقْعَةِ.",
+      "en_text": "Chess960! Fresh starting setup, rely on pure chess sense.",
+      "ar_asset": "voice/ar/chess960_start.mp3",
+      "en_asset": "voice/en/chess960_start.mp3"
+    },
+    {
+      "key": "puzzle_hint",
+      "ar_text": "تَلْمِيحٌ سَرِيعٌ: رَاقِبْ نَقَلَاتِ الْكِشِّ وَالْأَسْرِ وَالتَّهْدِيدِ الْمُبَاشِرِ.",
+      "en_text": "Quick hint: look closely at checks, captures, and threats.",
+      "ar_asset": "voice/ar/puzzle_hint.mp3",
+      "en_asset": "voice/en/puzzle_hint.mp3"
+    },
+    {
+      "key": "streak_5",
+      "ar_text": "خَمْسَةُ أَلْغَازٍ صَحِيحَةٍ عَلَى التَّوَالِي! أَدَاءٌ مُتَوَهِّجٌ.",
+      "en_text": "Five in a row! You are heating up!",
+      "ar_asset": "voice/ar/streak_5.mp3",
+      "en_asset": "voice/en/streak_5.mp3"
+    },
+    {
+      "key": "streak_10",
+      "ar_text": "عَشَرَةٌ عَلَى عَشَرَةٍ! حِسَابَاتُكَ الدَّقِيقَةُ لَا تُقْهَرُ.",
+      "en_text": "Ten in a row! Unstoppable calculation!",
+      "ar_asset": "voice/ar/streak_10.mp3",
+      "en_asset": "voice/en/streak_10.mp3"
+    },
+    {
+      "key": "lesson_start",
+      "ar_text": "لِنَبْدَأْ هَذَا الدَّرْسَ، وَرَكِّزْ مَعِي عَلَى الْفِكْرَةِ الْأَسَاسِيَّةِ.",
+      "en_text": "Let us dive into this lesson and master the core idea.",
+      "ar_asset": "voice/ar/lesson_start.mp3",
+      "en_asset": "voice/en/lesson_start.mp3"
+    },
+    {
+      "key": "daily_complete",
+      "ar_text": "أَحْسَنْتَ! أَتْمَمْتَ لُغْزَ الْيَوْمِ بِنَجَاحٍ، نَلْتَقِي غَدًا.",
+      "en_text": "Daily puzzle solved! See you tomorrow to keep your streak alive.",
+      "ar_asset": "voice/ar/daily_complete.mp3",
+      "en_asset": "voice/en/daily_complete.mp3"
+    },
+    {
+      "key": "placement_done",
+      "ar_text": "تَمَّ تَحْدِيدُ مُسْتَوَاكَ الْحَقِيقِيِّ، وَخُطَّةُ تَدْرِيبِكَ الْخَاصَّةُ جَاهِزَةٌ الْآنَ.",
+      "en_text": "Calibration complete! Your personalized training path is ready.",
+      "ar_asset": "voice/ar/placement_done.mp3",
+      "en_asset": "voice/en/placement_done.mp3"
+    },
+    {
+      "key": "review_great",
+      "ar_text": "مُرَاجَعَةٌ رَائِعَةٌ! نِسْبَةُ دِقَّتِكَ كَانَتْ عَالِيَةً جِدًّا فِي هَذِهِ الْمُبَارَاةِ.",
+      "en_text": "Strong review! Your accuracy was impressive in this game.",
+      "ar_asset": "voice/ar/review_great.mp3",
+      "en_asset": "voice/en/review_great.mp3"
+    },
+    {
+      "key": "review_improve",
+      "ar_text": "مُرَاجَعَةٌ مُفِيدَةٌ! أَعْدَدْنَا لَكَ بِطَاقَاتِ تَدْرِيبٍ عَلَى أَهَمِّ الْأَخْطَاءِ.",
+      "en_text": "Good review! Practice the key mistakes to sharpen your play.",
+      "ar_asset": "voice/ar/review_improve.mp3",
+      "en_asset": "voice/en/review_improve.mp3"
+    },
+    {
+      "key": "endgame_win",
+      "ar_text": "تَقْنِيَةُ نِهَايَاتٍ نَمُوذَجِيَّةٌ! أَنْهَيْتَ الدَّوْرَ بِاحْتِرَافِيَّةِ الْأَسَاتِذَةِ.",
+      "en_text": "Textbook endgame technique! Clean conversion.",
+      "ar_asset": "voice/ar/endgame_win.mp3",
+      "en_asset": "voice/en/endgame_win.mp3"
+    },
+    {
+      "key": "opening_mastered",
+      "ar_text": "تَهَانِينَا! لَقَدْ أَتْقَنْتَ هَذِهِ الِافْتِتَاحِيَّةَ عَنْ ظَهْرِ قَلْبٍ.",
+      "en_text": "Opening mastered! You know these lines cold.",
+      "ar_asset": "voice/ar/opening_mastered.mp3",
+      "en_asset": "voice/en/opening_mastered.mp3"
+    },
+    {
+      "key": "friend_challenge",
+      "ar_text": "لَدَيْكَ تَحَدٍّ مُبَاشِرٌ جَدِيدٌ يَنْتَظِرُكَ فِي الصَّالَةِ.",
+      "en_text": "Incoming direct challenge! Ready to accept?",
+      "ar_asset": "voice/ar/friend_challenge.mp3",
+      "en_asset": "voice/en/friend_challenge.mp3"
+    },
+    {
+      "key": "bot_intro",
+      "ar_text": "خَصْمُكَ جَاهِزٌ عَلَى الرُّقْعَةِ، رَكِّزْ وَابْحَثْ عَنْ نِقَاطِ ضَعْفِهِ.",
+      "en_text": "Your opponent is ready. Play solid and spot their tactics.",
+      "ar_asset": "voice/ar/bot_intro.mp3",
+      "en_asset": "voice/en/bot_intro.mp3"
+    },
+    {
+      "key": "good_defense",
+      "ar_text": "دِفَاعٌ صَلْبٌ وَذَكِيٌّ! صَدَدْتَ الْهُجُومَ بِبَرَاعَةٍ تَامَّةٍ.",
+      "en_text": "Great defensive resource! You held the position together.",
+      "ar_asset": "voice/ar/good_defense.mp3",
+      "en_asset": "voice/en/good_defense.mp3"
+    },
+    {
+      "key": "center_control",
+      "ar_text": "سَيْطَرَةٌ مُمْتَازَةٌ عَلَى مَرْكَزِ الرُّقْعَةِ تُعْطِيكَ حُرِّيَّةَ الْحَرَكَةِ.",
+      "en_text": "Strong control of the center squares!",
+      "ar_asset": "voice/ar/center_control.mp3",
+      "en_asset": "voice/en/center_control.mp3"
+    },
+    {
+      "key": "king_safety",
+      "ar_text": "تَأَكَّدْ مِنْ أَمَانِ مَلِكِكَ قَبْلَ أَنْ تَبْدَأَ الْهُجُومَ.",
+      "en_text": "Keep an eye on king safety before launching an attack.",
+      "ar_asset": "voice/ar/king_safety.mp3",
+      "en_asset": "voice/en/king_safety.mp3"
     }
   ]
 }

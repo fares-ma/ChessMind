@@ -14,6 +14,7 @@ import '../../data/binary_opening_book.dart';
 import '../../data/eco_database_loader.dart';
 import '../../data/openings_data.dart';
 import '../../data/sample_games_data.dart';
+import '../account/guided_coach_plan.dart';
 import '../openings/openings_controller.dart';
 
 enum MoveClassification {
@@ -294,6 +295,12 @@ class GameReviewReport {
     required this.moves,
     required this.whiteAccuracy,
     required this.blackAccuracy,
+    this.whiteOpeningAccuracy,
+    this.whiteMiddlegameAccuracy,
+    this.whiteEndgameAccuracy,
+    this.blackOpeningAccuracy,
+    this.blackMiddlegameAccuracy,
+    this.blackEndgameAccuracy,
     this.estimatedWhiteElo,
     this.estimatedBlackElo,
     this.highlights = const [],
@@ -311,6 +318,12 @@ class GameReviewReport {
   final List<AnalyzedMove> moves;
   final double whiteAccuracy;
   final double blackAccuracy;
+  final double? whiteOpeningAccuracy;
+  final double? whiteMiddlegameAccuracy;
+  final double? whiteEndgameAccuracy;
+  final double? blackOpeningAccuracy;
+  final double? blackMiddlegameAccuracy;
+  final double? blackEndgameAccuracy;
   final int? estimatedWhiteElo;
   final int? estimatedBlackElo;
   final List<GameHighlight> highlights;
@@ -484,10 +497,11 @@ class GameReviewService {
     String black,
     String result,
     String initialFen,
+    bool isChess960,
     String? openingName,
     int? whiteElo,
     int? blackElo,
-    List<({Move move, String san, String fenBefore, String fenAfter, Side side})> plies,
+    List<({Move move, String san, String fenBefore, String fenAfter, Side side, Position posBefore})> plies,
   })? parsePgnMoves(String rawPgn) {
     final trimmed = rawPgn.trim();
     if (trimmed.isEmpty) return null;
@@ -495,13 +509,17 @@ class GameReviewService {
     final game = PgnGame.parsePgn(trimmed);
     var pos = PgnGame.startingPosition(game.headers);
     final initialFen = pos.fen;
-    final plies = <({Move move, String san, String fenBefore, String fenAfter, Side side})>[];
+    final variantHdr = (game.headers['Variant'] ?? '').toLowerCase();
+    final isChess960 =
+        variantHdr.contains('960') || variantHdr.contains('fischer');
+    final plies = <({Move move, String san, String fenBefore, String fenAfter, Side side, Position posBefore})>[];
 
     for (final node in game.moves.mainline()) {
       final move = pos.parseSan(node.san);
       if (move == null) break;
       final norm = move is NormalMove ? pos.normalizeMove(move) : move;
       final fenBefore = pos.fen;
+      final posBefore = pos;
       final mover = pos.turn;
       final (nextPos, san) = pos.makeSan(norm);
       plies.add((
@@ -510,6 +528,7 @@ class GameReviewService {
         fenBefore: fenBefore,
         fenAfter: nextPos.fen,
         side: mover,
+        posBefore: posBefore,
       ));
       pos = nextPos;
     }
@@ -529,6 +548,7 @@ class GameReviewService {
       black: game.headers['Black'] ?? 'Black',
       result: game.headers['Result'] ?? '*',
       initialFen: initialFen,
+      isChess960: isChess960,
       openingName: opName,
       whiteElo: int.tryParse((game.headers['WhiteElo'] ?? '').trim()),
       blackElo: int.tryParse((game.headers['BlackElo'] ?? '').trim()),
@@ -568,6 +588,7 @@ class GameReviewService {
         depth: depth,
         multiPv: 2,
         moveTimeMs: moveTimeMs,
+        isChess960: parsed.isChess960,
       );
       if (lines.isNotEmpty) {
         final l1 = lines.first;
@@ -592,6 +613,7 @@ class GameReviewService {
           ply.fenBefore,
           depth: depth,
           moveTimeMs: moveTimeMs,
+          isChess960: parsed.isChess960,
         );
         evals.add(ev);
         secondGaps.add(null);
@@ -603,6 +625,7 @@ class GameReviewService {
       parsed.plies.last.fenAfter,
       depth: depth,
       moveTimeMs: moveTimeMs,
+      isChess960: parsed.isChess960,
     );
     evals.add(finalEval);
     onProgress?.call(total, total);
@@ -640,7 +663,15 @@ class GameReviewService {
       final fenKey = normalizeFen4(ply.fenBefore);
       final repMap = userRepertoireByFenKey?[fenKey];
       final playedUci = ply.move.uci;
-      final isUserRep = repMap != null && repMap.containsKey(playedUci);
+      final isUserRep = repMap != null &&
+          repMap.keys.any(
+            (repUci) => isSameMove(
+              ply.posBefore,
+              repUci,
+              playedUci,
+              isChess960: parsed.isChess960,
+            ),
+          );
       String? expectedSan;
       if (repMap != null && repMap.isNotEmpty && !isUserRep) {
         expectedSan = repMap.values.first;
@@ -651,16 +682,23 @@ class GameReviewService {
       }
 
       var isBook = false;
-      if (!isUserRep && i < 12) {
+      if (!parsed.isChess960 && !isUserRep && i < 12) {
         final bookLookup =
             await BinaryOpeningBook.instance.lookupByFen(ply.fenBefore);
         if (bookLookup != null) {
-          isBook = bookLookup.moves.any((m) => m.uci == playedUci);
+          isBook = bookLookup.moves.any(
+            (m) => isSameMove(ply.posBefore, m.uci, playedUci),
+          );
         }
       }
 
       final bestUci = evalBefore.bestMoveUci;
-      final isBest = bestUci != null && bestUci == playedUci;
+      final isBest = isSameMove(
+        ply.posBefore,
+        bestUci,
+        playedUci,
+        isChess960: parsed.isChess960,
+      );
       final gaveMate = ply.san.endsWith('#');
 
       final cls = classify(
@@ -699,7 +737,7 @@ class GameReviewService {
     }
 
     double avg(List<double> values) => values.isEmpty
-        ? 100.0
+        ? 0.0
         : (values.reduce((a, b) => a + b) / values.length).clamp(0.0, 100.0);
 
     final whiteAcc = avg(whiteAccuracies);
@@ -849,18 +887,37 @@ class GameReviewService {
       } catch (_) {}
     }
 
+    final srvInit = apiReport.initialEval;
     final firstPly = apiReport.plies.isNotEmpty ? apiReport.plies.first : null;
-    final initEval = firstPly != null
+    final initEval = srvInit != null
         ? EngineEvaluation(
-            centipawns: firstPly.evalBeforeCp,
-            mateIn: firstPly.mateBefore,
-            bestMoveUci: firstPly.bestMoveUci,
-            pv: firstPly.bestMoveUci != null
-                ? [firstPly.bestMoveUci!]
+            centipawns: srvInit.evalCp,
+            mateIn: srvInit.mateIn,
+            bestMoveUci: srvInit.bestMoveUci,
+            pv: srvInit.bestMoveUci != null
+                ? [srvInit.bestMoveUci!]
                 : const [],
-            depth: 12,
+            depth: srvInit.depth,
           )
-        : const EngineEvaluation(centipawns: 20, depth: 10);
+        : (firstPly != null
+            ? EngineEvaluation(
+                centipawns: firstPly.evalBeforeCp,
+                mateIn: firstPly.mateBefore,
+                bestMoveUci: firstPly.bestMoveUci,
+                pv: firstPly.bestMoveUci != null
+                    ? [firstPly.bestMoveUci!]
+                    : const [],
+                depth: 12,
+              )
+            : const EngineEvaluation(centipawns: 20, depth: 10));
+
+    if (firstDeviationPly == null && apiReport.firstTheoryDeviation != null) {
+      firstDeviationPly = apiReport.firstTheoryDeviation!.ply;
+      final expectedUci = apiReport.firstTheoryDeviation!.expectedUci;
+      if (expectedUci.isNotEmpty) {
+        deviationExpectedSan ??= expectedUci;
+      }
+    }
 
     final effUserSide = userSide ?? Side.white;
     final effUserRating = userRating ??
@@ -877,6 +934,12 @@ class GameReviewService {
       moves: analyzed,
       whiteAccuracy: apiReport.accuracyWhite,
       blackAccuracy: apiReport.accuracyBlack,
+      whiteOpeningAccuracy: apiReport.whiteOpeningAccuracy,
+      whiteMiddlegameAccuracy: apiReport.whiteMiddlegameAccuracy,
+      whiteEndgameAccuracy: apiReport.whiteEndgameAccuracy,
+      blackOpeningAccuracy: apiReport.blackOpeningAccuracy,
+      blackMiddlegameAccuracy: apiReport.blackMiddlegameAccuracy,
+      blackEndgameAccuracy: apiReport.blackEndgameAccuracy,
       highlights: _extractHighlights(analyzed),
       badges: _computeBadges(
         result: apiReport.result,
@@ -1011,9 +1074,15 @@ class GameReviewService {
 
 class ReviewController extends Notifier<ReviewState> {
   int _analysisToken = 0;
+  bool _disposed = false;
 
   @override
   ReviewState build() {
+    _disposed = false;
+    ref.onDispose(() {
+      _disposed = true;
+      _analysisToken++;
+    });
     return ReviewState(pgnInput: kSampleMasterGames.first.pgn);
   }
 
@@ -1061,13 +1130,14 @@ class ReviewController extends Notifier<ReviewState> {
         final api = ref.read(chessMindApiClientProvider);
         if (api.isConfigured && !api.isInOfflineCooldown) {
           final hasSess = await api.ensureSession();
+          if (_disposed || token != _analysisToken) return;
           if (hasSess) {
             final cloudRes = await api.analyzeGame(
               pgn: pgn,
               depth: 12,
               movetimeMs: 140,
             );
-            if (token != _analysisToken) return;
+            if (_disposed || token != _analysisToken) return;
             if (cloudRes.success &&
                 cloudRes.data != null &&
                 cloudRes.data!.plies.isNotEmpty) {
@@ -1082,6 +1152,7 @@ class ReviewController extends Notifier<ReviewState> {
                 selectedPly: 0,
                 isAnalyzing: false,
               );
+              ref.read(guidedChainProgressProvider.notifier).markDone('review_game');
               return;
             }
           }
@@ -1098,17 +1169,18 @@ class ReviewController extends Notifier<ReviewState> {
         userRepertoireByFenKey: repLookup,
         userRating: userRating,
         onProgress: (done, total) {
-          if (token == _analysisToken) {
+          if (!_disposed && token == _analysisToken) {
             state = state.copyWith(analyzedCount: done, totalPlies: total);
           }
         },
       );
-      if (token == _analysisToken) {
+      if (!_disposed && token == _analysisToken) {
         state = state.copyWith(
           report: report,
           selectedPly: 0,
           isAnalyzing: false,
         );
+        ref.read(guidedChainProgressProvider.notifier).markDone('review_game');
       }
     } catch (_) {
       if (token == _analysisToken) {

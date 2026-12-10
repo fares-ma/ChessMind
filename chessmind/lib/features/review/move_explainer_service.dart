@@ -1,5 +1,6 @@
 import 'package:dartchess/dartchess.dart';
 
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/native/chessmind_rust_bridge.dart';
 import 'game_review_service.dart';
 
@@ -159,7 +160,7 @@ class MoveExplainerService {
       // Compute exact SAN for bestMoveUci on posBefore.
       String? bestSan;
       final bestUci = move.bestMoveUci;
-      if (bestUci != null && bestUci != move.uci) {
+      if (bestUci != null && !isSameMove(posBefore, bestUci, move.uci)) {
         final parsedBest = Move.parse(bestUci);
         if (parsedBest != null) {
           final normBest =

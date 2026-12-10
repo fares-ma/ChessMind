@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../account/guided_coach_plan.dart';
 import 'mistake_flashcards_service.dart';
 
 /// 3-Box Mistake Flashcards trainer (`Mistake` / `Unsure` / `Done`).
@@ -28,14 +30,17 @@ class _MistakeFlashcardsScreenState
   bool _completed = false;
   bool _showHint = false;
   bool _revealed = false;
+  bool _madeMistake = false;
   String? _loadedCardKey;
+  PersonalMistakeCard? _pinnedActiveCard;
   PersonalMistakeCard? _pinnedSolvedCard;
   MistakeBucket? _promotedBucket;
   Position _pos = Chess.initial;
+  Side _cardSide = Side.white;
   Move? _lastMove;
 
   void _syncCard(List<PersonalMistakeCard> cards) {
-    if (_pinnedSolvedCard != null) return;
+    if (_pinnedSolvedCard != null || _pinnedActiveCard != null) return;
     if (cards.isEmpty) {
       _loadedCardKey = null;
       return;
@@ -48,18 +53,20 @@ class _MistakeFlashcardsScreenState
     _completed = false;
     _showHint = false;
     _revealed = false;
+    _madeMistake = false;
     _lastMove = null;
     try {
       _pos = Chess.fromSetup(Setup.parseFen(card.fen));
     } catch (_) {
       _pos = Chess.initial;
     }
+    _cardSide = _pos.turn;
   }
 
   void _onMove(Move move, PersonalMistakeCard card) {
     if (_completed || !_pos.isLegal(move)) return;
     final norm = move is NormalMove ? _pos.normalizeMove(move) : move;
-    final ok = norm.uci.toLowerCase() == card.bestMoveUci.toLowerCase();
+    final ok = isSameMove(_pos, norm.uci, card.bestMoveUci);
     final settings = ref.read(settingsProvider);
 
     ref.read(soundServiceProvider).play(
@@ -69,25 +76,33 @@ class _MistakeFlashcardsScreenState
         );
 
     if (ok) {
-      final solvedCleanly = !_revealed;
+      final solvedCleanly = !_revealed && !_madeMistake;
       final previewUpdated = card.recordAttempt(solvedCleanly);
       ref.read(userStatsProvider.notifier).reviewMistakeCard(
             card.canonicalKey,
             solvedCleanly: solvedCleanly,
           );
+      ref.read(guidedChainProgressProvider.notifier).markDone('fix_mistakes');
       setState(() {
         _pos = _pos.playUnchecked(norm);
         _lastMove = norm;
         _completed = true;
+        _pinnedActiveCard = null;
         _pinnedSolvedCard = card;
         _promotedBucket = previewUpdated.bucket;
       });
     } else {
-      ref.read(userStatsProvider.notifier).reviewMistakeCard(
-            card.canonicalKey,
-            solvedCleanly: false,
-          );
-      setState(() => _showHint = true);
+      if (!_madeMistake) {
+        ref.read(userStatsProvider.notifier).reviewMistakeCard(
+              card.canonicalKey,
+              solvedCleanly: false,
+            );
+      }
+      setState(() {
+        _madeMistake = true;
+        _pinnedActiveCard = card;
+        _showHint = true;
+      });
     }
   }
 
@@ -142,15 +157,19 @@ class _MistakeFlashcardsScreenState
                         _bucket = MistakeBucket.values[idx];
                         _index = 0;
                         _loadedCardKey = null;
+                        _pinnedActiveCard = null;
                         _pinnedSolvedCard = null;
                         _promotedBucket = null;
                         _completed = false;
+                        _madeMistake = false;
                       });
                     },
                   ),
                 ),
                 Expanded(
-                  child: (_pinnedSolvedCard == null && bucketCards.isEmpty)
+                  child: (_pinnedSolvedCard == null &&
+                          _pinnedActiveCard == null &&
+                          bucketCards.isEmpty)
                       ? Center(
                           child: Padding(
                             padding: const EdgeInsets.all(24),
@@ -165,8 +184,8 @@ class _MistakeFlashcardsScreenState
                                 const SizedBox(height: 12),
                                 Text(
                                   isAr
-                                      ? 'لا توجد بطاقات في هذا الصندوق حالياً.\nحلّل مباراة في «المراجعة» لإضافة أخطائك تلقائياً.'
-                                      : 'No cards in this bucket yet.\nAnalyze a game in Review to capture mistakes automatically.',
+                                      ? 'لا توجد بطاقات في هذا الصندوق حالياً.\nحلّل مباراة في «مباريات» لإضافة أخطائك تلقائياً.'
+                                      : 'No cards in this bucket yet.\nAnalyze a game in Games to capture mistakes automatically.',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     color: Theme.of(context).hintColor,
@@ -180,6 +199,7 @@ class _MistakeFlashcardsScreenState
                       : LayoutBuilder(
                           builder: (context, c) {
                             final card = _pinnedSolvedCard ??
+                                _pinnedActiveCard ??
                                 bucketCards[_index.clamp(
                                   0,
                                   bucketCards.length - 1,
@@ -238,7 +258,7 @@ class _MistakeFlashcardsScreenState
                                       size: boardSize,
                                       edgeToEdge: isPhonePortrait,
                                       gameData: gd,
-                                      orientation: _pos.turn,
+                                      orientation: _cardSide,
                                       boardTheme: settings.boardTheme,
                                       pieceSet: settings.pieceSet,
                                       showCoordinates: settings.showCoordinates,
@@ -247,6 +267,14 @@ class _MistakeFlashcardsScreenState
                                           _onMove(m, card),
                                     ),
                                   ),
+                                  Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: isPhonePortrait ? 16 : 0,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
                                   if (_showHint && !_revealed && !_completed) ...[
                                     const SizedBox(height: 10),
                                     Builder(
@@ -334,7 +362,9 @@ class _MistakeFlashcardsScreenState
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            '${card.sourceTitle} • -${card.centipawnLoss} cp',
+                                            isAr
+                                                ? '${card.sourceTitle} • خسارة ${card.centipawnLoss} سنتيبون'
+                                                : '${card.sourceTitle} • -${card.centipawnLoss} cp',
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w800,
                                             ),
@@ -383,10 +413,13 @@ class _MistakeFlashcardsScreenState
                                           onPressed: () {
                                             setState(() {
                                               final wasPinned =
-                                                  _pinnedSolvedCard != null;
+                                                  _pinnedSolvedCard != null ||
+                                                      _pinnedActiveCard != null;
+                                              _pinnedActiveCard = null;
                                               _pinnedSolvedCard = null;
                                               _promotedBucket = null;
                                               _completed = false;
+                                              _madeMistake = false;
                                               _loadedCardKey = null;
                                               if (bucketCards.isEmpty) {
                                                 _index = 0;
@@ -405,6 +438,9 @@ class _MistakeFlashcardsScreenState
                                         ),
                                       ),
                                     ],
+                                  ),
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),

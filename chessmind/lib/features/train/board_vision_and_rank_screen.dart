@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
@@ -146,7 +147,7 @@ class _BoardVisionScreenState extends ConsumerState<BoardVisionScreen> {
                           children: [
                             _HudStat(
                               label: isAr ? 'الوقت' : 'Time',
-                              value: '${_secondsLeft}s',
+                              value: isAr ? '$_secondsLeft ث' : '${_secondsLeft}s',
                               color: AppColors.sky,
                             ),
                             _HudStat(
@@ -384,6 +385,7 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
   int _idx = 0;
   int _correct = 0;
   bool _answered = false;
+  bool _lastOk = false;
   late Position _pos;
   Move? _lastMove;
 
@@ -398,14 +400,18 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
     _idx = i;
     _answered = false;
     _lastMove = null;
-    _pos = Chess.fromSetup(Setup.parseFen(_deck[i].fen));
+    try {
+      _pos = Chess.fromSetup(Setup.parseFen(_deck[i].fen));
+    } catch (_) {
+      _pos = Chess.initial;
+    }
   }
 
   void _onMove(Move m) {
     if (_answered || !_pos.isLegal(m)) return;
     final norm = m is NormalMove ? _pos.normalizeMove(m) : m;
     final card = _deck[_idx];
-    final ok = norm.uci.toLowerCase() == card.expectedUci.toLowerCase();
+    final ok = isSameMove(_pos, norm.uci, card.expectedUci);
     final settings = ref.read(settingsProvider);
     ref.read(soundServiceProvider).play(
           ok ? ChessSoundType.correct : ChessSoundType.wrong,
@@ -416,6 +422,7 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
       _pos = _pos.playUnchecked(norm);
       _lastMove = norm;
       _answered = true;
+      _lastOk = ok;
       if (ok) _correct++;
     });
   }
@@ -492,11 +499,57 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isPhonePortrait ? 16 : 0,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                       if (_answered)
                         Card(
+                          color: (_lastOk ? AppColors.emerald : AppColors.coral)
+                              .withValues(alpha: 0.14),
                           child: Padding(
                             padding: const EdgeInsets.all(12),
-                            child: Text(isAr ? card.hintAr : card.hintEn),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  _lastOk
+                                      ? Icons.check_circle_rounded
+                                      : Icons.cancel_rounded,
+                                  color: _lastOk
+                                      ? AppColors.emerald
+                                      : AppColors.coral,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _lastOk
+                                            ? (isAr ? 'إجابة صحيحة!' : 'Correct!')
+                                            : (isAr
+                                                ? 'إجابة غير دقيقة'
+                                                : 'Not quite'),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: _lastOk
+                                              ? AppColors.emerald
+                                              : AppColors.coral,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(isAr ? card.hintAr : card.hintEn),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       const SizedBox(height: 10),
@@ -552,6 +605,9 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
                           _idx < _deck.length - 1
                               ? (isAr ? 'التالي' : 'Next')
                               : (isAr ? 'إنهاء الاختبار' : 'Complete Exam'),
+                        ),
+                      ),
+                          ],
                         ),
                       ),
                     ],

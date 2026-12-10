@@ -6,6 +6,9 @@ class AppStrings {
 
   static AppStrings of(bool isArabic) => AppStrings(isArabic);
 
+  /// Wraps chess notation / scores with Unicode LRI..PDI so Arabic RTL never reverses them.
+  static String bidiLtr(String value) => '\u2066$value\u2069';
+
   String get appTitle => isArabic ? 'عقل الشطرنج' : 'ChessMind';
   String get appSubtitle =>
       isArabic ? 'مدرّب الشطرنج الذكي' : 'Smart Chess Trainer';

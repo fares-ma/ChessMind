@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import json
+import math
 import re
 import secrets
 import sqlite3
@@ -15,6 +18,7 @@ import chess.pgn
 import httpx
 import io
 
+from .auth import hash_recovery_code, verify_recovery_code
 from .models import (
     ApiError,
     DailyPuzzleResponse,
@@ -236,11 +240,14 @@ def sanitize_puzzle_themes(raw_themes: list[str]) -> list[str]:
 
 
 class Database:
-    def __init__(self, db_path: str, lichess_daily_url: str) -> None:
+    def __init__(self, db_path: str, lichess_daily_url: str, *, session_ttl_days: int = 30) -> None:
         self._db_path = db_path
         self._lichess_daily_url = lichess_daily_url
+        self._session_ttl_days = max(1, int(session_ttl_days))
         self._sync_lock = threading.Lock()
         self._has_popular_openings = False
+        self._counts_cache: tuple[float, dict[str, int]] | None = None
+        self._daily_lock: asyncio.Lock | None = None
         self._ensure_schema_exists()
 
     def connect(self) -> sqlite3.Connection:
@@ -369,6 +376,8 @@ class Database:
                     updated_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_mp_games_users ON mp_games(white_user_id, black_user_id, updated_at);
+                CREATE INDEX IF NOT EXISTS idx_mp_games_white ON mp_games(white_user_id, updated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_mp_games_black ON mp_games(black_user_id, updated_at DESC);
                 CREATE TABLE IF NOT EXISTS mp_ratings (
                     user_id TEXT PRIMARY KEY,
                     rating INTEGER NOT NULL DEFAULT 1200,
@@ -409,6 +418,7 @@ class Database:
                     UNIQUE(requester_id, addressee_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_friendships_pair ON friendships(requester_id, addressee_id);
+                CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id);
                 CREATE TABLE IF NOT EXISTS clubs (
                     club_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -450,6 +460,16 @@ class Database:
                     used_at REAL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS user_leaderboard_stats (
+                    user_id TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL DEFAULT '',
+                    puzzle_elo INTEGER NOT NULL DEFAULT 1200,
+                    xp INTEGER NOT NULL DEFAULT 0,
+                    puzzles_solved INTEGER NOT NULL DEFAULT 0,
+                    has_puzzle_elo INTEGER NOT NULL DEFAULT 0,
+                    has_xp INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL DEFAULT 0
+                );
                 """
             )
             mp_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(mp_games)").fetchall()}
@@ -459,6 +479,53 @@ class Database:
                 conn.execute("ALTER TABLE mp_games ADD COLUMN chess960_pos INTEGER")
             if "initial_fen" not in mp_cols:
                 conn.execute("ALTER TABLE mp_games ADD COLUMN initial_fen TEXT")
+            pr_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(password_reset_tokens)").fetchall()}
+            if "attempts" not in pr_cols:
+                conn.execute("ALTER TABLE password_reset_tokens ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+            if "created_ts" not in pr_cols:
+                conn.execute("ALTER TABLE password_reset_tokens ADD COLUMN created_ts INTEGER NOT NULL DEFAULT 0")
+            user_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "email_verified" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
+            if "device_secret_hash" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN device_secret_hash TEXT")
+            if "recovery_failed_attempts" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN recovery_failed_attempts INTEGER NOT NULL DEFAULT 0")
+            if "recovery_locked_until" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN recovery_locked_until INTEGER NOT NULL DEFAULT 0")
+            sess_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(auth_sessions)").fetchall()}
+            if "expires_at" not in sess_cols:
+                conn.execute("ALTER TABLE auth_sessions ADD COLUMN expires_at INTEGER")
+            uls_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(user_leaderboard_stats)").fetchall()}
+            if "has_puzzle_elo" not in uls_cols:
+                conn.execute("ALTER TABLE user_leaderboard_stats ADD COLUMN has_puzzle_elo INTEGER NOT NULL DEFAULT 1")
+            if "has_xp" not in uls_cols:
+                conn.execute("ALTER TABLE user_leaderboard_stats ADD COLUMN has_xp INTEGER NOT NULL DEFAULT 1")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_uls_puzzle_elo ON user_leaderboard_stats(has_puzzle_elo, puzzle_elo DESC, user_id ASC)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_uls_xp ON user_leaderboard_stats(has_xp, xp DESC, user_id ASC)"
+            )
+
+            # Backfill leaderboard projection for any existing sync_states rows not yet projected
+            missing_uls = conn.execute(
+                """
+                SELECT s.user_id, s.state_json, u.display_name
+                FROM sync_states s
+                LEFT JOIN users u ON u.user_id = s.user_id
+                LEFT JOIN user_leaderboard_stats uls ON uls.user_id = s.user_id
+                WHERE uls.user_id IS NULL
+                """
+            ).fetchall()
+            for r in missing_uls:
+                try:
+                    st = json.loads(r["state_json"])
+                except Exception:
+                    continue
+                if isinstance(st, dict):
+                    self._upsert_leaderboard_stats_conn(conn, str(r["user_id"]), st, r["display_name"])
+
             conn.commit()
             has_pop = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='openings_popular'"
@@ -470,7 +537,83 @@ class Database:
         finally:
             conn.close()
 
+    @staticmethod
+    def _extract_leaderboard_metrics(
+        state: dict[str, object],
+        fallback_display_name: str | None = None,
+    ) -> tuple[str, int, int, int, int, int]:
+        profile_stats = state.get("profile_stats") if isinstance(state.get("profile_stats"), dict) else {}
+        legacy_stats = state.get("stats") if isinstance(state.get("stats"), dict) else {}
+        settings = state.get("settings") if isinstance(state.get("settings"), dict) else {}
+        raw_name = (settings or {}).get("display_name") or fallback_display_name
+        display_name = str(raw_name).strip()[:48] if raw_name else ""
+
+        solved_list = state.get("solved_puzzles")
+        if isinstance(solved_list, list):
+            puzzles_solved = len(solved_list)
+        else:
+            raw_ps = legacy_stats.get("puzzlesSolved")
+            puzzles_solved = int(raw_ps) if isinstance(raw_ps, (int, float)) and not isinstance(raw_ps, bool) and math.isfinite(float(raw_ps)) else 0
+        puzzles_solved = max(0, min(2_000_000_000, puzzles_solved))
+
+        elo_val = (
+            profile_stats.get("puzzle_elo")
+            if profile_stats.get("puzzle_elo") is not None
+            else (
+                legacy_stats.get("puzzleElo")
+                if legacy_stats.get("puzzleElo") is not None
+                else legacy_stats.get("puzzle_elo")
+            )
+        )
+        has_puzzle_elo = 0 if (elo_val is None and not profile_stats and not legacy_stats) else 1
+        if isinstance(elo_val, (int, float)) and not isinstance(elo_val, bool) and math.isfinite(float(elo_val)):
+            puzzle_elo = max(0, min(4000, int(elo_val)))
+        else:
+            puzzle_elo = 200
+
+        xp_val = state.get("xp") if state.get("xp") is not None else legacy_stats.get("xp")
+        has_xp = 0 if (xp_val is None and not legacy_stats) else 1
+        if isinstance(xp_val, (int, float)) and not isinstance(xp_val, bool) and math.isfinite(float(xp_val)):
+            xp = max(0, min(2_000_000_000, int(xp_val)))
+        else:
+            xp = 0
+        return display_name, puzzle_elo, xp, puzzles_solved, has_puzzle_elo, has_xp
+
+    def _upsert_leaderboard_stats_conn(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        state: dict[str, object],
+        fallback_display_name: str | None = None,
+    ) -> None:
+        if fallback_display_name is None:
+            urow = conn.execute("SELECT display_name FROM users WHERE user_id = ?", (user_id,)).fetchone()
+            if urow is not None and urow["display_name"]:
+                fallback_display_name = str(urow["display_name"])
+        dname, p_elo, xp, p_solved, has_elo, has_xp = self._extract_leaderboard_metrics(state, fallback_display_name)
+        now_epoch = int(time.time())
+        conn.execute(
+            """
+            INSERT INTO user_leaderboard_stats (
+                user_id, display_name, puzzle_elo, xp, puzzles_solved, has_puzzle_elo, has_xp, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                display_name = excluded.display_name,
+                puzzle_elo = excluded.puzzle_elo,
+                xp = excluded.xp,
+                puzzles_solved = excluded.puzzles_solved,
+                has_puzzle_elo = excluded.has_puzzle_elo,
+                has_xp = excluded.has_xp,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, dname, p_elo, xp, p_solved, has_elo, has_xp, now_epoch),
+        )
+
     def counts(self) -> dict[str, int]:
+        now = time.monotonic()
+        cached = self._counts_cache
+        if cached is not None and (now - cached[0]) < 30.0:
+            return dict(cached[1])
         conn = self.connect()
         try:
             puz = conn.execute("SELECT COUNT(*) FROM puzzles").fetchone()[0]
@@ -480,7 +623,7 @@ class Database:
             ai_c = conn.execute("SELECT COUNT(*) FROM ai_coach_cache").fetchone()[0]
             mp_c = conn.execute("SELECT COUNT(*) FROM mp_games").fetchone()[0]
             sh_c = conn.execute("SELECT COUNT(*) FROM shared_games").fetchone()[0]
-            return {
+            res = {
                 "puzzles_count": int(puz),
                 "openings_count": int(op),
                 "syzygy_cached_count": int(syz),
@@ -489,6 +632,8 @@ class Database:
                 "mp_games_count": int(mp_c),
                 "shared_games_count": int(sh_c),
             }
+            self._counts_cache = (now, res)
+            return dict(res)
         finally:
             conn.close()
 
@@ -605,114 +750,138 @@ class Database:
             conn.close()
 
     async def get_daily_puzzle(self) -> DailyPuzzleResponse:
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        conn = self.connect()
-        try:
-            row = conn.execute(
-                "SELECT puzzle_json, source FROM daily_puzzles WHERE date_utc = ?",
-                (today,),
-            ).fetchone()
-            if row is not None:
-                puz = PuzzleItem(**json.loads(row["puzzle_json"]))
-                puz = puz.model_copy(update={"themes": sanitize_puzzle_themes(puz.themes)})
-                src = "lichess" if row["source"] == "lichess" else "local_fallback"
-                return DailyPuzzleResponse(date_utc=today, puzzle=puz, source=src)
-        finally:
-            conn.close()
-
-        # Fetch live Lichess daily puzzle and normalize to Frozen Canonical Puzzle Move Rule
-        fetched_puzzle: PuzzleItem | None = None
-        src_label: str = "lichess"
-        try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                resp = await client.get(
-                    self._lichess_daily_url,
-                    headers={"User-Agent": "ChessMindBackend/1.0"},
-                )
-            if resp.status_code == 200:
-                data = resp.json()
-                pgn_text = data.get("game", {}).get("pgn", "")
-                puz_data = data.get("puzzle", {})
-                initial_ply = int(puz_data.get("initialPly", 0))
-                solution = [str(m).strip().lower() for m in puz_data.get("solution", []) if str(m).strip()]
-                rating = int(puz_data.get("rating", 1500))
-                themes = sanitize_puzzle_themes([str(t) for t in puz_data.get("themes", [])]) or ["fork"]
-                pid = str(puz_data.get("id", f"lichess_daily_{today}"))
-
-                game = chess.pgn.read_game(io.StringIO(pgn_text))
-                if game is not None and initial_ply >= 1 and solution:
-                    board = game.board()
-                    all_moves = list(game.mainline_moves())
-                    if len(all_moves) > initial_ply:
-                        for idx in range(initial_ply):
-                            board.push(all_moves[idx])
-                        fen_before_setup = board.fen()
-                        setup_uci = all_moves[initial_ply].uci()
-                        board.push(all_moves[initial_ply])
-                        # Verify solution legality
-                        valid = True
-                        for s_uci in solution:
-                            mv = chess.Move.from_uci(s_uci)
-                            if mv not in board.legal_moves:
-                                valid = False
-                                break
-                            board.push(mv)
-                        if valid:
-                            fetched_puzzle = PuzzleItem(
-                                id=f"lichess_daily_{pid}",
-                                fen=fen_before_setup,
-                                rating=max(200, min(3200, rating)),
-                                moves_uci=[setup_uci, *solution],
-                                themes=themes,
-                                source="lichess",
-                            )
-        except Exception:
-            fetched_puzzle = None
-
-        if fetched_puzzle is None:
-            src_label = "local_fallback"
+        if self._daily_lock is None:
+            self._daily_lock = asyncio.Lock()
+        async with self._daily_lock:
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            now_dt = datetime.now(timezone.utc)
+            fallback_existing: PuzzleItem | None = None
             conn = self.connect()
             try:
-                cnt = int(conn.execute("SELECT COUNT(*) FROM puzzles WHERE rating BETWEEN 1100 AND 1900").fetchone()[0])
-                if cnt <= 0:
-                    raise ApiError(503, "UPSTREAM_ERROR", "No puzzles available for daily puzzle.")
-                digest = int(hashlib.sha256(today.encode("utf-8")).hexdigest()[:8], 16)
-                off = digest % cnt
-                r = conn.execute(
-                    "SELECT id, fen, rating, moves_uci, themes, source FROM puzzles WHERE rating BETWEEN 1100 AND 1900 LIMIT 1 OFFSET ?",
-                    (off,),
+                row = conn.execute(
+                    "SELECT puzzle_json, source, fetched_at FROM daily_puzzles WHERE date_utc = ?",
+                    (today,),
                 ).fetchone()
-                fetched_puzzle = PuzzleItem(
-                    id=str(r["id"]),
-                    fen=str(r["fen"]),
-                    rating=int(r["rating"]),
-                    moves_uci=str(r["moves_uci"]).split(),
-                    themes=sanitize_puzzle_themes(str(r["themes"]).split()),
-                    source=str(r["source"]),
-                )
+                if row is not None:
+                    puz = PuzzleItem(**json.loads(row["puzzle_json"]))
+                    puz = puz.model_copy(update={"themes": sanitize_puzzle_themes(puz.themes)})
+                    src = "lichess" if row["source"] == "lichess" else "local_fallback"
+                    if src == "lichess":
+                        return DailyPuzzleResponse(date_utc=today, puzzle=puz, source=src)
+                    # Retry Lichess after 15 minutes when serving a local_fallback
+                    fresh_fallback = False
+                    try:
+                        fetched_dt = datetime.strptime(str(row["fetched_at"]), "%Y-%m-%dT%H:%M:%SZ").replace(
+                            tzinfo=timezone.utc
+                        )
+                        if (now_dt - fetched_dt).total_seconds() < 900.0:
+                            fresh_fallback = True
+                    except Exception:
+                        fresh_fallback = False
+                    if fresh_fallback:
+                        return DailyPuzzleResponse(date_utc=today, puzzle=puz, source="local_fallback")
+                    fallback_existing = puz
             finally:
                 conn.close()
 
-        conn = self.connect()
-        try:
-            conn.execute(
-                "INSERT OR REPLACE INTO daily_puzzles (date_utc, puzzle_json, source, fetched_at) VALUES (?, ?, ?, ?)",
-                (
-                    today,
-                    fetched_puzzle.model_dump_json(),
-                    src_label,
-                    datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                ),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+            # Fetch live Lichess daily puzzle and normalize to Frozen Canonical Puzzle Move Rule
+            fetched_puzzle: PuzzleItem | None = None
+            src_label: str = "lichess"
+            try:
+                async with httpx.AsyncClient(timeout=4.0) as client:
+                    resp = await client.get(
+                        self._lichess_daily_url,
+                        headers={"User-Agent": "ChessMindBackend/1.0"},
+                    )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    pgn_text = data.get("game", {}).get("pgn", "")
+                    puz_data = data.get("puzzle", {})
+                    initial_ply = int(puz_data.get("initialPly", 0))
+                    solution = [str(m).strip().lower() for m in puz_data.get("solution", []) if str(m).strip()]
+                    rating = int(puz_data.get("rating", 1500))
+                    themes = sanitize_puzzle_themes([str(t) for t in puz_data.get("themes", [])]) or ["fork"]
+                    pid = str(puz_data.get("id", f"lichess_daily_{today}"))
 
-        return DailyPuzzleResponse(
-            date_utc=today,
-            puzzle=fetched_puzzle,
-            source="lichess" if src_label == "lichess" else "local_fallback",
-        )
+                    game = chess.pgn.read_game(io.StringIO(pgn_text))
+                    if game is not None and initial_ply >= 1 and solution:
+                        board = game.board()
+                        all_moves = list(game.mainline_moves())
+                        if len(all_moves) > initial_ply:
+                            for idx in range(initial_ply):
+                                board.push(all_moves[idx])
+                            fen_before_setup = board.fen()
+                            setup_uci = all_moves[initial_ply].uci()
+                            board.push(all_moves[initial_ply])
+                            valid = True
+                            for s_uci in solution:
+                                mv = chess.Move.from_uci(s_uci)
+                                if mv not in board.legal_moves:
+                                    valid = False
+                                    break
+                                board.push(mv)
+                            if valid:
+                                fetched_puzzle = PuzzleItem(
+                                    id=f"lichess_daily_{pid}",
+                                    fen=fen_before_setup,
+                                    rating=max(200, min(3200, rating)),
+                                    moves_uci=[setup_uci, *solution],
+                                    themes=themes,
+                                    source="lichess",
+                                )
+            except Exception:
+                fetched_puzzle = None
+
+            if fetched_puzzle is None:
+                src_label = "local_fallback"
+                if fallback_existing is not None:
+                    fetched_puzzle = fallback_existing
+                else:
+                    conn = self.connect()
+                    try:
+                        cnt = int(
+                            conn.execute("SELECT COUNT(*) FROM puzzles WHERE rating BETWEEN 1100 AND 1900").fetchone()[0]
+                        )
+                        if cnt <= 0:
+                            raise ApiError(503, "UPSTREAM_ERROR", "No puzzles available for daily puzzle.")
+                        digest = int(hashlib.sha256(today.encode("utf-8")).hexdigest()[:8], 16)
+                        off = digest % cnt
+                        r = conn.execute(
+                            "SELECT id, fen, rating, moves_uci, themes, source FROM puzzles WHERE rating BETWEEN 1100 AND 1900 LIMIT 1 OFFSET ?",
+                            (off,),
+                        ).fetchone()
+                        fetched_puzzle = PuzzleItem(
+                            id=str(r["id"]),
+                            fen=str(r["fen"]),
+                            rating=int(r["rating"]),
+                            moves_uci=str(r["moves_uci"]).split(),
+                            themes=sanitize_puzzle_themes(str(r["themes"]).split()),
+                            source=str(r["source"]),
+                        )
+                    finally:
+                        conn.close()
+
+            with self._sync_lock:
+                conn = self.connect()
+                try:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO daily_puzzles (date_utc, puzzle_json, source, fetched_at) VALUES (?, ?, ?, ?)",
+                        (
+                            today,
+                            fetched_puzzle.model_dump_json(),
+                            src_label,
+                            now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        ),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+            return DailyPuzzleResponse(
+                date_utc=today,
+                puzzle=fetched_puzzle,
+                source="lichess" if src_label == "lichess" else "local_fallback",
+            )
 
     def search_openings(
         self,
@@ -827,111 +996,102 @@ class Database:
             conn.close()
 
     def put_syzygy_cache(self, fen_key: str, response_json: str, cached_at: str) -> None:
-        conn = self.connect()
-        try:
-            conn.execute(
-                "INSERT OR REPLACE INTO syzygy_cache (fen_key, response_json, cached_at) VALUES (?, ?, ?)",
-                (fen_key, response_json, cached_at),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-
-    def get_cached_eval(self, fen: str, min_depth: int, multipv: int) -> dict[str, object] | None:
-        fk = fen_4_key(fen)
         with self._sync_lock:
             conn = self.connect()
             try:
-                row = conn.execute(
-                    """
-                    SELECT depth, response_json FROM engine_eval_cache
-                    WHERE fen_key = ? AND multipv >= ? AND depth >= ?
-                    ORDER BY (multipv = ?) DESC, depth DESC
-                    LIMIT 1
-                    """,
-                    (fk, max(1, multipv), max(1, min_depth), max(1, multipv)),
-                ).fetchone()
-                if row is None:
-                    return None
                 conn.execute(
-                    "UPDATE engine_eval_cache SET hit_count = hit_count + 1 WHERE fen_key = ? AND multipv >= ?",
-                    (fk, max(1, multipv)),
+                    "INSERT OR REPLACE INTO syzygy_cache (fen_key, response_json, cached_at) VALUES (?, ?, ?)",
+                    (fen_key, response_json, cached_at),
                 )
                 conn.commit()
-                data = json.loads(str(row["response_json"]))
-                if isinstance(data, dict):
-                    return data
-                return None
-            except Exception:
-                return None
             finally:
                 conn.close()
+
+    def get_cached_eval(self, fen: str, min_depth: int, multipv: int) -> dict[str, object] | None:
+        fk = fen_4_key(fen)
+        conn = self.connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT depth, response_json FROM engine_eval_cache
+                WHERE fen_key = ? AND multipv >= ? AND depth >= ?
+                ORDER BY (multipv = ?) DESC, depth DESC
+                LIMIT 1
+                """,
+                (fk, max(1, multipv), max(1, min_depth), max(1, multipv)),
+            ).fetchone()
+            if row is None:
+                return None
+            data = json.loads(str(row["response_json"]))
+            if isinstance(data, dict):
+                return data
+            return None
+        except Exception:
+            return None
+        finally:
+            conn.close()
 
     def put_cached_eval(self, fen: str, depth: int, multipv: int, payload: dict[str, object]) -> None:
         fk = fen_4_key(fen)
         mpv = max(1, multipv)
         d = max(1, depth)
         now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        conn = self.connect()
-        try:
-            row = conn.execute(
-                "SELECT depth FROM engine_eval_cache WHERE fen_key = ? AND multipv = ?",
-                (fk, mpv),
-            ).fetchone()
-            if row is not None and int(row["depth"]) > d:
-                return
-            conn.execute(
-                """
-                INSERT INTO engine_eval_cache (fen_key, multipv, depth, response_json, hit_count, updated_at)
-                VALUES (?, ?, ?, ?, COALESCE((SELECT hit_count FROM engine_eval_cache WHERE fen_key = ? AND multipv = ?), 0), ?)
-                ON CONFLICT(fen_key, multipv) DO UPDATE SET
-                    depth = excluded.depth,
-                    response_json = excluded.response_json,
-                    updated_at = excluded.updated_at
-                """,
-                (fk, mpv, d, json.dumps(payload, separators=(",", ":")), fk, mpv, now_utc),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-
-    def get_cached_ai_coach(self, cache_key: str) -> tuple[str, str] | None:
         with self._sync_lock:
             conn = self.connect()
             try:
                 row = conn.execute(
-                    "SELECT answer, model FROM ai_coach_cache WHERE cache_key = ?",
-                    (cache_key,),
+                    "SELECT depth FROM engine_eval_cache WHERE fen_key = ? AND multipv = ?",
+                    (fk, mpv),
                 ).fetchone()
-                if row is None:
-                    return None
+                if row is not None and int(row["depth"]) > d:
+                    return
                 conn.execute(
-                    "UPDATE ai_coach_cache SET hit_count = hit_count + 1 WHERE cache_key = ?",
-                    (cache_key,),
+                    """
+                    INSERT INTO engine_eval_cache (fen_key, multipv, depth, response_json, hit_count, updated_at)
+                    VALUES (?, ?, ?, ?, COALESCE((SELECT hit_count FROM engine_eval_cache WHERE fen_key = ? AND multipv = ?), 0), ?)
+                    ON CONFLICT(fen_key, multipv) DO UPDATE SET
+                        depth = excluded.depth,
+                        response_json = excluded.response_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (fk, mpv, d, json.dumps(payload, separators=(",", ":")), fk, mpv, now_utc),
                 )
                 conn.commit()
-                return str(row["answer"]), str(row["model"])
             finally:
                 conn.close()
 
-    def put_cached_ai_coach(self, cache_key: str, answer: str, model: str) -> None:
-        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    def get_cached_ai_coach(self, cache_key: str) -> tuple[str, str] | None:
         conn = self.connect()
         try:
-            conn.execute(
-                """
-                INSERT INTO ai_coach_cache (cache_key, answer, model, created_at, hit_count)
-                VALUES (?, ?, ?, ?, 0)
-                ON CONFLICT(cache_key) DO UPDATE SET
-                    answer = excluded.answer,
-                    model = excluded.model,
-                    created_at = excluded.created_at
-                """,
-                (cache_key, answer, model, now_utc),
-            )
-            conn.commit()
+            row = conn.execute(
+                "SELECT answer, model FROM ai_coach_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+            if row is None:
+                return None
+            return str(row["answer"]), str(row["model"])
         finally:
             conn.close()
+
+    def put_cached_ai_coach(self, cache_key: str, answer: str, model: str) -> None:
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._sync_lock:
+            conn = self.connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO ai_coach_cache (cache_key, answer, model, created_at, hit_count)
+                    VALUES (?, ?, ?, ?, 0)
+                    ON CONFLICT(cache_key) DO UPDATE SET
+                        answer = excluded.answer,
+                        model = excluded.model,
+                        created_at = excluded.created_at
+                    """,
+                    (cache_key, answer, model, now_utc),
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
     def consume_ai_quota(self, user_id: str, limit: int, day_utc: str | None = None) -> tuple[bool, int, int]:
         day = day_utc or datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -1013,6 +1173,7 @@ class Database:
                     """,
                     (user_id, new_ts, json.dumps(merged_state, ensure_ascii=False, separators=(",", ":"))),
                 )
+                self._upsert_leaderboard_stats_conn(conn, user_id, merged_state)
                 conn.commit()
                 return new_ts, merged_state, conflicts
             except Exception:
@@ -1024,6 +1185,9 @@ class Database:
     def _now_utc_iso(self) -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    def _session_expiry_ts(self) -> int:
+        return int(time.time()) + self._session_ttl_days * 86400
+
     def _hash_token(self, raw_token: str) -> str:
         return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
@@ -1033,23 +1197,52 @@ class Database:
         device_id: str,
         client_app: str,
         platform: str,
-    ) -> tuple[dict[str, str | None], str]:
+        device_secret: str | None = None,
+    ) -> tuple[dict[str, str | None], str, str | None]:
         now = self._now_utc_iso()
+        exp_ts = self._session_expiry_ts()
         clean_dev = device_id.strip()
+        clean_secret = device_secret.strip() if isinstance(device_secret, str) and device_secret.strip() else None
         with self._sync_lock:
             conn = self.connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
                     """
-                    SELECT user_id, account_type, email, display_name, created_at
+                    SELECT user_id, account_type, email, display_name, created_at, device_secret_hash
                     FROM users
                     WHERE device_id = ? AND account_type = 'guest'
+                    ORDER BY created_at ASC
                     LIMIT 1
                     """,
                     (clean_dev,),
                 ).fetchone()
+
+                returned_secret: str | None = None
+                reuse_existing = False
                 if row is not None:
+                    stored_secret_hash = row["device_secret_hash"]
+                    if stored_secret_hash:
+                        if clean_secret is None or not hmac.compare_digest(
+                            self._hash_token(clean_secret), str(stored_secret_hash)
+                        ):
+                            conn.rollback()
+                            raise ApiError(
+                                403,
+                                "DEVICE_SECRET_MISMATCH",
+                                "Invalid or missing device_secret for existing device_id.",
+                            )
+                        reuse_existing = True
+                    else:
+                        # Legacy row migrated without device_secret_hash: bind once
+                        reuse_existing = True
+                        returned_secret = clean_secret or secrets.token_urlsafe(32)
+                        conn.execute(
+                            "UPDATE users SET device_secret_hash = ?, updated_at = ? WHERE user_id = ?",
+                            (self._hash_token(returned_secret), now, str(row["user_id"])),
+                        )
+
+                if reuse_existing and row is not None:
                     user_id = str(row["user_id"])
                     user = {
                         "user_id": user_id,
@@ -1060,15 +1253,17 @@ class Database:
                     }
                 else:
                     user_id = f"gst_{secrets.token_hex(12)}"
+                    returned_secret = secrets.token_urlsafe(32)
+                    sec_hash = self._hash_token(returned_secret)
                     conn.execute(
                         """
                         INSERT INTO users (
                             user_id, account_type, email, display_name,
-                            password_hash, recovery_code_hash, device_id, client_app,
+                            password_hash, recovery_code_hash, device_id, device_secret_hash, client_app,
                             created_at, updated_at
-                        ) VALUES (?, 'guest', NULL, NULL, NULL, NULL, ?, ?, ?, ?)
+                        ) VALUES (?, 'guest', NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?)
                         """,
-                        (user_id, clean_dev, client_app, now, now),
+                        (user_id, clean_dev, sec_hash, client_app, now, now),
                     )
                     user = {
                         "user_id": user_id,
@@ -1084,13 +1279,13 @@ class Database:
                     """
                     INSERT INTO auth_sessions (
                         token_hash, user_id, device_id, client_app, platform,
-                        created_at, last_used_at, revoked_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                        created_at, last_used_at, revoked_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
                     """,
-                    (tok_hash, user_id, clean_dev, client_app, platform, now, now),
+                    (tok_hash, user_id, clean_dev, client_app, platform, now, now, exp_ts),
                 )
                 conn.commit()
-                return user, raw_token
+                return user, raw_token, returned_secret
             except Exception:
                 conn.rollback()
                 raise
@@ -1099,6 +1294,7 @@ class Database:
 
     def lookup_session_user(self, raw_token: str) -> dict[str, str | None] | None:
         tok_hash = self._hash_token(raw_token)
+        now_ts = int(time.time())
         conn = self.connect()
         try:
             row = conn.execute(
@@ -1106,10 +1302,12 @@ class Database:
                 SELECT u.user_id, u.account_type, u.email, u.display_name, u.created_at
                 FROM auth_sessions s
                 JOIN users u ON u.user_id = s.user_id
-                WHERE s.token_hash = ? AND s.revoked_at IS NULL
+                WHERE s.token_hash = ?
+                  AND s.revoked_at IS NULL
+                  AND (s.expires_at IS NULL OR s.expires_at > ?)
                 LIMIT 1
                 """,
-                (tok_hash,),
+                (tok_hash, now_ts),
             ).fetchone()
             if row is None:
                 return None
@@ -1134,8 +1332,37 @@ class Database:
         client_app: str,
         platform: str,
     ) -> tuple[dict[str, str | None], str]:
+        user, raw_token, _, _ = self.register_user_with_merge(
+            email=email,
+            password_hash=password_hash,
+            recovery_code_hash=recovery_code_hash,
+            display_name=display_name,
+            device_id=device_id,
+            client_app=client_app,
+            platform=platform,
+        )
+        return user, raw_token
+
+    def register_user_with_merge(
+        self,
+        *,
+        email: str,
+        password_hash: str,
+        recovery_code_hash: str,
+        display_name: str | None,
+        device_id: str | None,
+        client_app: str,
+        platform: str,
+        guest_raw_token: str | None = None,
+        client_updated_at: str | None = None,
+        client_state: dict[str, object] | None = None,
+        merge_fn=None,
+    ) -> tuple[dict[str, str | None], str, str | None, dict[str, object] | None]:
         now = self._now_utc_iso()
+        exp_ts = self._session_expiry_ts()
         clean_name = (display_name or "").strip() or None
+        clean_guest_tok = guest_raw_token.strip() if isinstance(guest_raw_token, str) and guest_raw_token.strip() else None
+        now_epoch = int(time.time())
         with self._sync_lock:
             conn = self.connect()
             try:
@@ -1152,8 +1379,8 @@ class Database:
                     INSERT INTO users (
                         user_id, account_type, email, display_name,
                         password_hash, recovery_code_hash, device_id, client_app,
-                        created_at, updated_at
-                    ) VALUES (?, 'registered', ?, ?, ?, ?, ?, ?, ?, ?)
+                        email_verified, created_at, updated_at
+                    ) VALUES (?, 'registered', ?, ?, ?, ?, ?, ?, 0, ?, ?)
                     """,
                     (
                         user_id,
@@ -1173,11 +1400,47 @@ class Database:
                     """
                     INSERT INTO auth_sessions (
                         token_hash, user_id, device_id, client_app, platform,
-                        created_at, last_used_at, revoked_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                        created_at, last_used_at, revoked_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
                     """,
-                    (tok_hash, user_id, device_id, client_app, platform, now, now),
+                    (tok_hash, user_id, device_id, client_app, platform, now, now, exp_ts),
                 )
+
+                guest_user_id: str | None = None
+                if clean_guest_tok:
+                    g_tok_hash = self._hash_token(clean_guest_tok)
+                    g_row = conn.execute(
+                        """
+                        SELECT u.user_id, u.account_type
+                        FROM auth_sessions s
+                        JOIN users u ON u.user_id = s.user_id
+                        WHERE s.token_hash = ?
+                          AND s.revoked_at IS NULL
+                          AND (s.expires_at IS NULL OR s.expires_at > ?)
+                        LIMIT 1
+                        """,
+                        (g_tok_hash, now_epoch),
+                    ).fetchone()
+                    if g_row is not None and str(g_row["account_type"]) == "guest":
+                        guest_user_id = str(g_row["user_id"])
+                        conn.execute(
+                            "UPDATE auth_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+                            (now, g_tok_hash),
+                        )
+
+                cur_ts: str | None = None
+                cur_state: dict[str, object] | None = None
+                if merge_fn is not None and (guest_user_id or (isinstance(client_state, dict) and client_state)):
+                    cur_ts, cur_state = self._merge_into_target_conn(
+                        conn,
+                        target_user_id=user_id,
+                        guest_user_id=guest_user_id,
+                        client_updated_at=client_updated_at,
+                        client_state=client_state,
+                        merge_fn=merge_fn,
+                        now_iso=now,
+                    )
+
                 conn.commit()
                 return (
                     {
@@ -1188,6 +1451,8 @@ class Database:
                         "created_at": now,
                     },
                     raw_token,
+                    cur_ts,
+                    cur_state,
                 )
             except Exception:
                 conn.rollback()
@@ -1259,6 +1524,7 @@ class Database:
         prefix: str = "cm_usr_",
     ) -> str:
         now = self._now_utc_iso()
+        exp_ts = self._session_expiry_ts()
         raw_token = f"{prefix}{secrets.token_hex(24)}"
         tok_hash = self._hash_token(raw_token)
         with self._sync_lock:
@@ -1268,10 +1534,10 @@ class Database:
                     """
                     INSERT INTO auth_sessions (
                         token_hash, user_id, device_id, client_app, platform,
-                        created_at, last_used_at, revoked_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                        created_at, last_used_at, revoked_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
                     """,
-                    (tok_hash, user_id, device_id, client_app, platform, now, now),
+                    (tok_hash, user_id, device_id, client_app, platform, now, now, exp_ts),
                 )
                 conn.commit()
                 return raw_token
@@ -1335,6 +1601,58 @@ class Database:
             finally:
                 conn.close()
 
+    def _merge_into_target_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        target_user_id: str,
+        guest_user_id: str | None,
+        client_updated_at: str | None,
+        client_state: dict[str, object] | None,
+        merge_fn,
+        now_iso: str,
+    ) -> tuple[str | None, dict[str, object] | None]:
+        target_row = conn.execute(
+            "SELECT server_updated_at, state_json FROM sync_states WHERE user_id = ?",
+            (target_user_id,),
+        ).fetchone()
+        cur_ts: str | None = str(target_row["server_updated_at"]) if target_row is not None else None
+        cur_state: dict[str, object] | None = (
+            json.loads(target_row["state_json"]) if target_row is not None else None
+        )
+        changed = False
+
+        if guest_user_id and guest_user_id != target_user_id:
+            guest_row = conn.execute(
+                "SELECT server_updated_at, state_json FROM sync_states WHERE user_id = ?",
+                (guest_user_id,),
+            ).fetchone()
+            if guest_row is not None:
+                g_ts = str(guest_row["server_updated_at"])
+                g_state = json.loads(guest_row["state_json"])
+                cur_ts, cur_state, _ = merge_fn(cur_ts, cur_state, g_ts, g_state)
+                changed = True
+
+        if isinstance(client_state, dict) and client_state:
+            c_ts = client_updated_at or now_iso
+            cur_ts, cur_state, _ = merge_fn(cur_ts, cur_state, c_ts, client_state)
+            changed = True
+
+        if changed and cur_ts is not None and cur_state is not None:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO sync_states (user_id, schema_version, server_updated_at, state_json)
+                VALUES (?, 1, ?, ?)
+                """,
+                (
+                    target_user_id,
+                    cur_ts,
+                    json.dumps(cur_state, ensure_ascii=False, separators=(",", ":")),
+                ),
+            )
+            self._upsert_leaderboard_stats_conn(conn, target_user_id, cur_state)
+        return cur_ts, cur_state
+
     def merge_guest_and_client_into_account(
         self,
         *,
@@ -1350,44 +1668,15 @@ class Database:
             conn = self.connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                target_row = conn.execute(
-                    "SELECT server_updated_at, state_json FROM sync_states WHERE user_id = ?",
-                    (target_user_id,),
-                ).fetchone()
-                cur_ts: str | None = str(target_row["server_updated_at"]) if target_row is not None else None
-                cur_state: dict[str, object] | None = (
-                    json.loads(target_row["state_json"]) if target_row is not None else None
+                cur_ts, cur_state = self._merge_into_target_conn(
+                    conn,
+                    target_user_id=target_user_id,
+                    guest_user_id=guest_user_id,
+                    client_updated_at=client_updated_at,
+                    client_state=client_state,
+                    merge_fn=merge_fn,
+                    now_iso=now_iso,
                 )
-                changed = False
-
-                if guest_user_id and guest_user_id != target_user_id:
-                    guest_row = conn.execute(
-                        "SELECT server_updated_at, state_json FROM sync_states WHERE user_id = ?",
-                        (guest_user_id,),
-                    ).fetchone()
-                    if guest_row is not None:
-                        g_ts = str(guest_row["server_updated_at"])
-                        g_state = json.loads(guest_row["state_json"])
-                        cur_ts, cur_state, _ = merge_fn(cur_ts, cur_state, g_ts, g_state)
-                        changed = True
-
-                if isinstance(client_state, dict) and client_state:
-                    c_ts = client_updated_at or now_iso
-                    cur_ts, cur_state, _ = merge_fn(cur_ts, cur_state, c_ts, client_state)
-                    changed = True
-
-                if changed and cur_ts is not None and cur_state is not None:
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO sync_states (user_id, schema_version, server_updated_at, state_json)
-                        VALUES (?, 1, ?, ?)
-                        """,
-                        (
-                            target_user_id,
-                            cur_ts,
-                            json.dumps(cur_state, ensure_ascii=False, separators=(",", ":")),
-                        ),
-                    )
                 conn.commit()
                 return cur_ts, cur_state
             except Exception:
@@ -1423,7 +1712,7 @@ class Database:
         finally:
             conn.close()
 
-    def record_mp_game_result(
+    def record_mp_game_result_full(
         self,
         *,
         game_id: str,
@@ -1444,7 +1733,7 @@ class Database:
         variant: str = "standard",
         chess960_pos: int | None = None,
         initial_fen: str | None = None,
-    ) -> tuple[int, int]:
+    ) -> tuple[int, int, int, int]:
         now = self._now_utc_iso()
         with self._sync_lock:
             conn = self.connect()
@@ -1466,7 +1755,13 @@ class Database:
                 b_elo, b_gp, b_w, b_l, b_d = _read_rat(black_user_id)
                 w_after, b_after = w_elo, b_elo
 
-                if result in ("1-0", "0-1", "1/2-1/2") and white_user_id and black_user_id and white_user_id != black_user_id:
+                if (
+                    len(moves_uci) >= 2
+                    and result in ("1-0", "0-1", "1/2-1/2")
+                    and white_user_id
+                    and black_user_id
+                    and white_user_id != black_user_id
+                ):
                     s_w = 1.0 if result == "1-0" else (0.0 if result == "0-1" else 0.5)
                     s_b = 1.0 - s_w
                     e_w = 1.0 / (1.0 + 10.0 ** ((b_elo - w_elo) / 400.0))
@@ -1542,12 +1837,56 @@ class Database:
                     ),
                 )
                 conn.commit()
-                return w_after, b_after
+                return w_elo, b_elo, w_after, b_after
             except Exception:
                 conn.rollback()
                 raise
             finally:
                 conn.close()
+
+    def record_mp_game_result(
+        self,
+        *,
+        game_id: str,
+        room_code: str | None,
+        status: str,
+        white_user_id: str | None,
+        black_user_id: str | None,
+        white_name: str,
+        black_name: str,
+        time_control_ms: int,
+        increment_ms: int,
+        fen: str,
+        moves_uci: list[str],
+        result: str,
+        termination: str | None,
+        pgn: str,
+        created_at: str,
+        variant: str = "standard",
+        chess960_pos: int | None = None,
+        initial_fen: str | None = None,
+    ) -> tuple[int, int]:
+        _, _, w_after, b_after = self.record_mp_game_result_full(
+            game_id=game_id,
+            room_code=room_code,
+            status=status,
+            white_user_id=white_user_id,
+            black_user_id=black_user_id,
+            white_name=white_name,
+            black_name=black_name,
+            time_control_ms=time_control_ms,
+            increment_ms=increment_ms,
+            fen=fen,
+            moves_uci=moves_uci,
+            result=result,
+            termination=termination,
+            pgn=pgn,
+            created_at=created_at,
+            variant=variant,
+            chess960_pos=chess960_pos,
+            initial_fen=initial_fen,
+        )
+        return w_after, b_after
 
     def _row_to_mp_game_dict(self, row: sqlite3.Row) -> dict[str, object]:
         w_before = row["white_elo_before"]
@@ -1769,13 +2108,17 @@ class Database:
             return clean[:48]
         return f"Player-{user_id[-4:]}" if len(user_id) >= 4 else user_id
 
+    @staticmethod
+    def _escape_like(q: str) -> str:
+        return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
     # --- Friends ---
 
     def search_users(self, query: str, viewer_user_id: str, limit: int = 20) -> list[dict[str, object]]:
         q = query.strip()
         if not q:
             return []
-        like = f"%{q}%"
+        like = f"%{self._escape_like(q)}%"
         conn = self.connect()
         try:
             rows = conn.execute(
@@ -1786,7 +2129,7 @@ class Database:
                 FROM users u
                 LEFT JOIN mp_ratings r ON r.user_id = u.user_id
                 WHERE u.user_id != ?
-                  AND (LOWER(COALESCE(u.display_name, '')) LIKE LOWER(?) OR LOWER(u.user_id) LIKE LOWER(?))
+                  AND (LOWER(COALESCE(u.display_name, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(u.user_id) LIKE LOWER(?) ESCAPE '\\')
                 ORDER BY CASE WHEN u.account_type = 'registered' THEN 0 ELSE 1 END, online_elo DESC
                 LIMIT ?
                 """,
@@ -2013,52 +2356,49 @@ class Database:
                         }
                     )
             elif board_norm in ("puzzle_elo", "xp"):
+                order_col = "uls.puzzle_elo" if board_norm == "puzzle_elo" else "uls.xp"
+                has_col = "uls.has_puzzle_elo" if board_norm == "puzzle_elo" else "uls.has_xp"
                 rows = conn.execute(
-                    """
-                    SELECT s.user_id, s.state_json, u.display_name
-                    FROM sync_states s
-                    LEFT JOIN users u ON u.user_id = s.user_id
+                    f"""
+                    SELECT uls.user_id, uls.display_name AS state_name, u.display_name AS user_name,
+                           {order_col} AS score, uls.puzzles_solved
+                    FROM user_leaderboard_stats uls
+                    LEFT JOIN users u ON u.user_id = uls.user_id
+                    WHERE {has_col} = 1
+                    ORDER BY {order_col} DESC, uls.user_id ASC
                     """
                 ).fetchall()
                 for r in rows:
                     uid = str(r["user_id"])
-                    try:
-                        st = json.loads(r["state_json"])
-                    except Exception:
-                        continue
-                    stats = st.get("stats") if isinstance(st, dict) else None
-                    if not isinstance(stats, dict):
-                        continue
-                    settings = st.get("settings") if isinstance(st.get("settings"), dict) else {}
-                    raw_name = (settings or {}).get("display_name") or r["display_name"]
-                    if board_norm == "puzzle_elo":
-                        val = stats.get("puzzleElo") if stats.get("puzzleElo") is not None else stats.get("puzzle_elo")
-                        score = int(val) if isinstance(val, (int, float)) else 200
-                    else:
-                        val = stats.get("xp")
-                        score = int(val) if isinstance(val, (int, float)) else 0
+                    raw_name = r["state_name"] or r["user_name"]
+                    p_solved = int(r["puzzles_solved"] or 0)
                     all_rows.append(
                         {
                             "user_id": uid,
                             "display_name": self._display_name_for_row(uid, str(raw_name) if raw_name else None),
-                            "score": score,
-                            "games_played": int(stats.get("puzzlesSolved") or 0),
-                            "wins": int(stats.get("puzzlesSolved") or 0),
+                            "score": int(r["score"] or 0),
+                            "games_played": p_solved,
+                            "wins": p_solved,
                         }
                     )
-                all_rows.sort(key=lambda x: (-int(x["score"]), str(x["user_id"])))
             else:
                 cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 win_counts: dict[str, int] = {}
                 games_counts: dict[str, int] = {}
                 rows = conn.execute(
                     """
-                    SELECT white_user_id, black_user_id, result FROM mp_games
+                    SELECT white_user_id, black_user_id, result, moves_uci_json FROM mp_games
                     WHERE status = 'finished' AND updated_at >= ?
                     """,
                     (cutoff,),
                 ).fetchall()
                 for r in rows:
+                    try:
+                        mvs = json.loads(r["moves_uci_json"]) if r["moves_uci_json"] else []
+                    except Exception:
+                        mvs = []
+                    if not isinstance(mvs, list) or len(mvs) < 2:
+                        continue
                     w_id = r["white_user_id"]
                     b_id = r["black_user_id"]
                     res = str(r["result"])
@@ -2072,13 +2412,22 @@ class Database:
                         games_counts[b_key] = games_counts.get(b_key, 0) + 1
                         if res == "0-1":
                             win_counts[b_key] = win_counts.get(b_key, 0) + 1
-                user_ids = set(win_counts.keys()) | set(games_counts.keys())
+                user_ids = sorted(set(win_counts.keys()) | set(games_counts.keys()))
+                names_map: dict[str, str | None] = {}
+                for i in range(0, len(user_ids), 500):
+                    chunk = user_ids[i : i + 500]
+                    placeholders = ",".join("?" for _ in chunk)
+                    urows = conn.execute(
+                        f"SELECT user_id, display_name FROM users WHERE user_id IN ({placeholders})",
+                        chunk,
+                    ).fetchall()
+                    for ur in urows:
+                        names_map[str(ur["user_id"])] = ur["display_name"]
                 for uid in user_ids:
-                    u = conn.execute("SELECT display_name FROM users WHERE user_id = ?", (uid,)).fetchone()
                     all_rows.append(
                         {
                             "user_id": uid,
-                            "display_name": self._display_name_for_row(uid, u["display_name"] if u else None),
+                            "display_name": self._display_name_for_row(uid, names_map.get(uid)),
                             "score": win_counts.get(uid, 0),
                             "games_played": games_counts.get(uid, 0),
                             "wins": win_counts.get(uid, 0),
@@ -2150,8 +2499,8 @@ class Database:
             where = "WHERE (c.is_public = 1 OR EXISTS (SELECT 1 FROM club_members cm2 WHERE cm2.club_id = c.club_id AND cm2.user_id = ?))"
             params: list[object] = [viewer_user_id]
             if q and q.strip():
-                like = f"%{q.strip()}%"
-                where += " AND (LOWER(c.name) LIKE LOWER(?) OR LOWER(c.description) LIKE LOWER(?))"
+                like = f"%{self._escape_like(q.strip())}%"
+                where += " AND (LOWER(c.name) LIKE LOWER(?) ESCAPE '\\' OR LOWER(c.description) LIKE LOWER(?) ESCAPE '\\')"
                 params.extend([like, like])
             params.append(max(1, min(limit, 80)))
             rows = conn.execute(
@@ -2190,6 +2539,14 @@ class Database:
             club = conn.execute("SELECT * FROM clubs WHERE club_id = ?", (club_id,)).fetchone()
             if club is None:
                 return None
+            viewer_mem = conn.execute(
+                "SELECT role FROM club_members WHERE club_id = ? AND user_id = ?",
+                (club_id, viewer_user_id),
+            ).fetchone()
+            is_member = viewer_mem is not None
+            my_role: str | None = str(viewer_mem["role"]) if viewer_mem else None
+            if not bool(club["is_public"]) and not is_member:
+                raise ApiError(403, "FORBIDDEN", "This club is private.")
             mem_rows = conn.execute(
                 """
                 SELECT cm.user_id, cm.role, cm.joined_at, u.display_name, COALESCE(r.rating, 1200) AS online_elo
@@ -2203,13 +2560,8 @@ class Database:
                 (club_id,),
             ).fetchall()
             members: list[dict[str, object]] = []
-            is_member = False
-            my_role: str | None = None
             for m in mem_rows:
                 uid = str(m["user_id"])
-                if uid == viewer_user_id:
-                    is_member = True
-                    my_role = str(m["role"])
                 members.append(
                     {
                         "user_id": uid,
@@ -2219,6 +2571,11 @@ class Database:
                         "joined_at": str(m["joined_at"]),
                     }
                 )
+            total_members_row = conn.execute(
+                "SELECT COUNT(*) AS c FROM club_members WHERE club_id = ?",
+                (club_id,),
+            ).fetchone()
+            total_members = int(total_members_row["c"]) if total_members_row else len(members)
             msg_rows = conn.execute(
                 """
                 SELECT msg.msg_id, msg.user_id, msg.body, msg.created_at, u.display_name
@@ -2248,7 +2605,7 @@ class Database:
                 "owner_user_id": str(club["owner_user_id"]),
                 "badge_color": str(club["badge_color"]),
                 "is_public": bool(club["is_public"]),
-                "member_count": len(members),
+                "member_count": total_members,
                 "is_member": is_member,
                 "my_role": my_role,
                 "created_at": str(club["created_at"]),
@@ -2263,9 +2620,18 @@ class Database:
         with self._sync_lock:
             conn = self.connect()
             try:
-                club = conn.execute("SELECT club_id FROM clubs WHERE club_id = ?", (club_id,)).fetchone()
+                club = conn.execute(
+                    "SELECT club_id, is_public FROM clubs WHERE club_id = ?",
+                    (club_id,),
+                ).fetchone()
                 if club is None:
                     raise ApiError(404, "CLUB_NOT_FOUND", "Club not found.")
+                existing_member = conn.execute(
+                    "SELECT 1 FROM club_members WHERE club_id = ? AND user_id = ?",
+                    (club_id, user_id),
+                ).fetchone()
+                if not bool(club["is_public"]) and existing_member is None:
+                    raise ApiError(403, "FORBIDDEN", "Cannot join a private club without an invitation.")
                 conn.execute(
                     "INSERT OR IGNORE INTO club_members (club_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
                     (club_id, user_id, now),
@@ -2279,15 +2645,40 @@ class Database:
         with self._sync_lock:
             conn = self.connect()
             try:
-                club = conn.execute("SELECT club_id FROM clubs WHERE club_id = ?", (club_id,)).fetchone()
+                conn.execute("BEGIN IMMEDIATE")
+                club = conn.execute(
+                    "SELECT club_id, owner_user_id FROM clubs WHERE club_id = ?",
+                    (club_id,),
+                ).fetchone()
                 if club is None:
                     raise ApiError(404, "CLUB_NOT_FOUND", "Club not found.")
                 conn.execute(
                     "DELETE FROM club_members WHERE club_id = ? AND user_id = ?",
                     (club_id, user_id),
                 )
+                if str(club["owner_user_id"]) == user_id:
+                    next_owner = conn.execute(
+                        "SELECT user_id FROM club_members WHERE club_id = ? ORDER BY joined_at ASC LIMIT 1",
+                        (club_id,),
+                    ).fetchone()
+                    if next_owner is not None:
+                        new_owner_id = str(next_owner["user_id"])
+                        conn.execute(
+                            "UPDATE clubs SET owner_user_id = ? WHERE club_id = ?",
+                            (new_owner_id, club_id),
+                        )
+                        conn.execute(
+                            "UPDATE club_members SET role = 'owner' WHERE club_id = ? AND user_id = ?",
+                            (club_id, new_owner_id),
+                        )
+                    else:
+                        conn.execute("DELETE FROM club_messages WHERE club_id = ?", (club_id,))
+                        conn.execute("DELETE FROM clubs WHERE club_id = ?", (club_id,))
                 conn.commit()
                 return {"status": "left", "club_id": club_id}
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -2333,13 +2724,15 @@ class Database:
         provider: str,
         sub: str,
         email: str | None,
+        email_verified: bool = False,
         display_name: str | None,
         device_id: str | None,
         client_app: str,
         platform: str,
     ) -> tuple[dict[str, str | None], str]:
         now = self._now_utc_iso()
-        clean_email = email.strip().lower() if email and email.strip() else None
+        exp_ts = self._session_expiry_ts()
+        clean_email = email.strip().lower() if (email_verified and email and email.strip()) else None
         clean_name = (display_name or "").strip() or None
         with self._sync_lock:
             conn = self.connect()
@@ -2351,12 +2744,18 @@ class Database:
                 ).fetchone()
                 user_id: str | None = str(existing_link["user_id"]) if existing_link else None
 
-                if user_id is None and clean_email:
+                if user_id is None and clean_email and email_verified:
                     existing_user = conn.execute(
-                        "SELECT user_id FROM users WHERE email = ?",
+                        "SELECT user_id, email_verified, password_hash FROM users WHERE email = ?",
                         (clean_email,),
                     ).fetchone()
                     if existing_user:
+                        if int(existing_user["email_verified"] or 0) == 0 and existing_user["password_hash"] is not None:
+                            raise ApiError(
+                                409,
+                                "EMAIL_REQUIRES_LOGIN",
+                                "An account with this email already exists. Sign in with your password first.",
+                            )
                         user_id = str(existing_user["user_id"])
 
                 if user_id is None:
@@ -2366,10 +2765,15 @@ class Database:
                         INSERT INTO users (
                             user_id, account_type, email, display_name,
                             password_hash, recovery_code_hash, device_id, client_app,
-                            created_at, updated_at
-                        ) VALUES (?, 'registered', ?, ?, NULL, NULL, ?, ?, ?, ?)
+                            email_verified, created_at, updated_at
+                        ) VALUES (?, 'registered', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
                         """,
-                        (user_id, clean_email, clean_name, device_id, client_app, now, now),
+                        (user_id, clean_email, clean_name, device_id, client_app, 1 if email_verified else 0, now, now),
+                    )
+                elif email_verified:
+                    conn.execute(
+                        "UPDATE users SET email_verified = 1, updated_at = ? WHERE user_id = ? AND email_verified = 0",
+                        (now, user_id),
                     )
                 conn.execute(
                     """
@@ -2388,10 +2792,10 @@ class Database:
                     """
                     INSERT INTO auth_sessions (
                         token_hash, user_id, device_id, client_app, platform,
-                        created_at, last_used_at, revoked_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                        created_at, last_used_at, revoked_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
                     """,
-                    (tok_hash, user_id, device_id, client_app, platform, now, now),
+                    (tok_hash, user_id, device_id, client_app, platform, now, now, exp_ts),
                 )
                 conn.commit()
                 return (
@@ -2411,29 +2815,62 @@ class Database:
                 conn.close()
 
     def create_password_reset_code(self, email: str) -> tuple[str, str] | None:
+        now_ts = time.time()
+        now_epoch = int(now_ts)
         now_iso = self._now_utc_iso()
-        expires_at = time.time() + 900.0
+        expires_at = now_ts + 900.0
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
                     "SELECT user_id FROM users WHERE email = ? AND account_type = 'registered' LIMIT 1",
                     (email,),
                 ).fetchone()
                 if row is None:
+                    conn.rollback()
+                    return None
+                recent = conn.execute(
+                    """
+                    SELECT MAX(created_ts) AS created_ts FROM password_reset_tokens
+                    WHERE email = ?
+                    """,
+                    (email,),
+                ).fetchone()
+                if recent is not None and recent["created_ts"] is not None and (now_epoch - int(recent["created_ts"] or 0)) < 60:
+                    conn.rollback()
+                    return None
+                hourly_count_row = conn.execute(
+                    """
+                    SELECT COUNT(*) FROM password_reset_tokens
+                    WHERE email = ? AND created_ts >= ?
+                    """,
+                    (email, now_epoch - 3600),
+                ).fetchone()
+                if hourly_count_row is not None and int(hourly_count_row[0] or 0) >= 5:
+                    conn.rollback()
                     return None
                 uid = str(row["user_id"])
                 code = f"{secrets.randbelow(900000) + 100000}"
-                tok_hash = hashlib.sha256(f"{email}:{code}".encode("utf-8")).hexdigest()
+                tok_hash = hash_recovery_code(f"{email}:{code}")
+                # Invalidate any prior unused reset codes for this email.
+                conn.execute(
+                    "UPDATE password_reset_tokens SET used_at = ? WHERE email = ? AND used_at IS NULL",
+                    (now_ts, email),
+                )
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO password_reset_tokens (token_hash, user_id, email, expires_at, used_at, created_at)
-                    VALUES (?, ?, ?, ?, NULL, ?)
+                    INSERT OR REPLACE INTO password_reset_tokens (
+                        token_hash, user_id, email, expires_at, used_at, attempts, created_at, created_ts
+                    ) VALUES (?, ?, ?, ?, NULL, 0, ?, ?)
                     """,
-                    (tok_hash, uid, email, expires_at, now_iso),
+                    (tok_hash, uid, email, expires_at, now_iso, now_epoch),
                 )
                 conn.commit()
                 return code, uid
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -2441,28 +2878,48 @@ class Database:
         now_ts = time.time()
         now_iso = self._now_utc_iso()
         clean_code = code.strip()
-        tok_hash = hashlib.sha256(f"{email}:{clean_code}".encode("utf-8")).hexdigest()
+        legacy_hash = hashlib.sha256(f"{email}:{clean_code}".encode("utf-8")).hexdigest()
         with self._sync_lock:
             conn = self.connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute(
+                rows = conn.execute(
                     """
-                    SELECT token_hash, user_id, expires_at, used_at FROM password_reset_tokens
-                    WHERE token_hash = ? AND email = ?
-                    LIMIT 1
+                    SELECT token_hash, user_id, expires_at, used_at, attempts FROM password_reset_tokens
+                    WHERE email = ? AND used_at IS NULL AND expires_at >= ?
+                    ORDER BY created_ts DESC
+                    LIMIT 5
                     """,
-                    (tok_hash, email),
-                ).fetchone()
-                if row is None or row["used_at"] is not None or float(row["expires_at"]) < now_ts:
+                    (email, now_ts),
+                ).fetchall()
+                matched_row = None
+                for cand in rows:
+                    if int(cand["attempts"] or 0) >= 5:
+                        continue
+                    stored_th = str(cand["token_hash"])
+                    if hmac.compare_digest(stored_th, legacy_hash) or verify_recovery_code(f"{email}:{clean_code}", stored_th):
+                        matched_row = cand
+                        break
+                if matched_row is None:
+                    # Increment attempt counter on active unexpired reset tokens for this email and lock after 5 tries.
+                    conn.execute(
+                        """
+                        UPDATE password_reset_tokens
+                        SET attempts = attempts + 1,
+                            used_at = CASE WHEN attempts + 1 >= 5 THEN ? ELSE used_at END
+                        WHERE email = ? AND used_at IS NULL AND expires_at >= ?
+                        """,
+                        (now_ts, email, now_ts),
+                    )
+                    conn.commit()
                     raise ApiError(401, "INVALID_CREDENTIALS", "Invalid or expired verification code.")
-                uid = str(row["user_id"])
+                uid = str(matched_row["user_id"])
                 conn.execute(
                     "UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?",
-                    (now_ts, tok_hash),
+                    (now_ts, str(matched_row["token_hash"])),
                 )
                 conn.execute(
-                    "UPDATE users SET password_hash = ?, updated_at = ? WHERE user_id = ?",
+                    "UPDATE users SET password_hash = ?, email_verified = 1, updated_at = ? WHERE user_id = ?",
                     (new_password_hash, now_iso, uid),
                 )
                 conn.execute(
@@ -2480,6 +2937,89 @@ class Database:
                     "display_name": str(u["display_name"]) if (u and u["display_name"]) else None,
                     "created_at": str(u["created_at"]) if u else now_iso,
                 }
+            except ApiError:
+                raise
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+    def verify_and_consume_recovery_code(
+        self,
+        *,
+        email: str,
+        recovery_code: str,
+        new_password_hash: str,
+        next_recovery_code_hash: str,
+    ) -> dict[str, str | None]:
+        now_ts = int(time.time())
+        now_iso = self._now_utc_iso()
+        with self._sync_lock:
+            conn = self.connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    """
+                    SELECT user_id, email, display_name, recovery_code_hash,
+                           recovery_failed_attempts, recovery_locked_until, created_at
+                    FROM users
+                    WHERE email = ? AND account_type = 'registered'
+                    LIMIT 1
+                    """,
+                    (email,),
+                ).fetchone()
+                if row is None or not row["recovery_code_hash"]:
+                    conn.rollback()
+                    raise ApiError(401, "INVALID_CREDENTIALS", "Invalid email or recovery code.")
+
+                uid = str(row["user_id"])
+                locked_until = int(row["recovery_locked_until"] or 0)
+                if locked_until > now_ts:
+                    conn.rollback()
+                    raise ApiError(401, "INVALID_CREDENTIALS", "Invalid email or recovery code.")
+
+                prev_fails = int(row["recovery_failed_attempts"] or 0)
+                if locked_until > 0 and now_ts >= locked_until:
+                    prev_fails = 0
+                    conn.execute(
+                        "UPDATE users SET recovery_failed_attempts = 0, recovery_locked_until = 0 WHERE user_id = ?",
+                        (uid,),
+                    )
+
+                if not verify_recovery_code(recovery_code, str(row["recovery_code_hash"])):
+                    fails = prev_fails + 1
+                    new_locked = now_ts + 900 if fails >= 5 else 0
+                    conn.execute(
+                        "UPDATE users SET recovery_failed_attempts = ?, recovery_locked_until = ? WHERE user_id = ?",
+                        (fails, new_locked, uid),
+                    )
+                    conn.commit()
+                    raise ApiError(401, "INVALID_CREDENTIALS", "Invalid email or recovery code.")
+
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET password_hash = ?, recovery_code_hash = ?,
+                        recovery_failed_attempts = 0, recovery_locked_until = 0,
+                        updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (new_password_hash, next_recovery_code_hash, now_iso, uid),
+                )
+                conn.execute(
+                    "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                    (now_iso, uid),
+                )
+                conn.commit()
+                return {
+                    "user_id": uid,
+                    "email": str(row["email"]) if row["email"] else email,
+                    "display_name": str(row["display_name"]) if row["display_name"] else None,
+                    "created_at": str(row["created_at"]),
+                }
+            except ApiError:
+                raise
             except Exception:
                 conn.rollback()
                 raise

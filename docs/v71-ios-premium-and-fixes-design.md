@@ -1,3 +1,5 @@
+> **[Historical Design Spec — v7.1]** Superseded by the `v8.9.0+17` implementation (`CHESSMIND_GUIDE.md`, `GLOSSARY.md`, and `chessmind/pubspec.yaml` are authoritative for the current release).
+
 # ChessMind v7.1 — iOS-Premium UI/UX, SovereignEG Managed AI & Critical Fixes Design
 
 ChessMind v7.1 upgrades the flagship Flutter + Rust FFI (`libchessmind_rs.so`) client and the live `https://chess.digitbox.tech` FastAPI server from a functionally rich v7.0 build into a polished, iPhone/iPad-inspired premium experience with zero offline stalls, zero corrupted audio assets, automatic first-run onboarding, a secure server-proxied SovereignEG (`gpt-oss-20b`) AI Chess Coach with clear service-unavailable fallback to BYOK, and a branded landing/download web portal at `https://chess.digitbox.tech/`.

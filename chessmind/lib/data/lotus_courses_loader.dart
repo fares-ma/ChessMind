@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/storage/local_chess_db.dart';
 import '../core/theme/app_theme.dart';
 
 enum LotusSnippetType {
@@ -220,6 +221,103 @@ class LotusCoursesDatabase {
     'endgame_6': (en: 'Chapter 13: Minor Piece Endgames', ar: 'الفصل 13: نهايات الفيل والحصان'),
     'endgame_7': (en: 'Chapter 14: Rook & Pawn Mastery', ar: 'الفصل 14: استراتيجيات الرخ والبيدق'),
   };
+
+  /// Lazy SQLite-backed loader for mobile/desktop with automatic Web & test fallback.
+  static Future<LotusCoursesDatabase> loadLazy() async {
+    if (!kIsWeb && !isFlutterTestEnv && (isAndroidPlatform || isIosPlatform)) {
+      try {
+        final rows = await LocalChessDb.instance.loadChapterSummaries();
+        if (rows.isNotEmpty) {
+          final chapters = <LotusCourseChapter>[];
+          for (final r in rows) {
+            final chId = r['chapter_id'] as String? ?? 'chapter_${chapters.length + 1}';
+            final ord = (r['ord'] as num?)?.toInt() ?? (chapters.length + 1);
+            final titleEn = r['title_en'] as String? ?? chId;
+            final titleAr = r['title_ar'] as String? ?? titleEn;
+            final rawSections = r['sections'] as List<dynamic>? ?? const [];
+            final sections = <LotusCourseSection>[];
+            for (final sec in rawSections) {
+              if (sec is! Map<String, dynamic>) continue;
+              final secTitle = (sec['section_title'] as String? ?? '').trim();
+              final dispEn = (sec['display_title'] as String? ?? secTitle).trim();
+              final dispAr = (sec['display_title_ar'] as String? ?? dispEn).trim();
+              final introEn = (sec['introduction'] as String? ?? '').trim();
+              final introAr = (sec['introduction_ar'] as String? ?? introEn).trim();
+              final rawLessons = sec['lessons'] as List<dynamic>? ?? const [];
+              final lessons = <LotusCourseLesson>[];
+              for (final l in rawLessons) {
+                if (l is! Map<String, dynamic>) continue;
+                final lid = (l['id'] as String? ?? '').trim();
+                if (lid.isEmpty) continue;
+                lessons.add(
+                  LotusCourseLesson(
+                    id: lid,
+                    chapterId: chId,
+                    sectionTitle: secTitle,
+                    name: (l['name'] as String? ?? lid).trim(),
+                    titleEn: (l['title_en'] as String? ?? lid).trim(),
+                    titleAr: (l['title_ar'] as String? ?? l['title_en'] as String? ?? lid).trim(),
+                    xpReward: (l['xp'] as num?)?.toInt() ?? 20,
+                    snippets: const [],
+                  ),
+                );
+              }
+              sections.add(
+                LotusCourseSection(
+                  sectionTitle: secTitle,
+                  displayTitleEn: dispEn,
+                  displayTitleAr: dispAr,
+                  introductionEn: introEn,
+                  introductionAr: introAr,
+                  lessons: lessons,
+                ),
+              );
+            }
+            chapters.add(
+              LotusCourseChapter(
+                chapterId: chId,
+                order: ord,
+                titleEn: titleEn,
+                titleAr: titleAr,
+                sections: sections,
+              ),
+            );
+          }
+          if (chapters.isNotEmpty) {
+            return LotusCoursesDatabase(
+              chapters: chapters,
+              arabicDictionary: const {},
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    return loadFromAssets();
+  }
+
+  /// Resolves snippets lazily from SQLite when [lesson.snippets] is empty.
+  static Future<List<LotusCourseSnippet>> resolveLessonSnippets(
+    LotusCourseLesson lesson,
+  ) async {
+    if (lesson.snippets.isNotEmpty) return lesson.snippets;
+    try {
+      final raw = await LocalChessDb.instance.loadLessonSnippets(lesson.id);
+      if (raw.isNotEmpty) {
+        return raw
+            .map((m) => _parseSnippet(m, const {}))
+            .toList(growable: false);
+      }
+    } catch (_) {}
+    final full = await loadFromAssets();
+    for (final ch in full.chapters) {
+      for (final l in ch.allLessons) {
+        if (l.id == lesson.id && l.snippets.isNotEmpty) {
+          return l.snippets;
+        }
+      }
+    }
+    return const [];
+  }
 
   static Future<LotusCoursesDatabase> loadFromAssets() async {
     Uint8List? arGzBytes;
@@ -673,5 +771,5 @@ class TutorialBoardState {
 
 final lotusCoursesDatabaseProvider =
     FutureProvider<LotusCoursesDatabase>((ref) async {
-  return LotusCoursesDatabase.loadFromAssets();
+  return LotusCoursesDatabase.loadLazy();
 });

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/app_storage.dart';
@@ -179,11 +181,27 @@ class PlayerGuidedPlan {
     // Compute real opening stats using unified multi-account handles
     final opMap = <String, ({int games, int wins})>{};
     final opRe = RegExp(r'\[Opening\s+"([^"]+)"\]');
+    final ecoUrlRe = RegExp(r'\[ECOUrl\s+"([^"]+)"\]');
+    final ecoRe = RegExp(r'\[ECO\s+"([^"]+)"\]');
     for (final g in savedGames) {
       final out = resolvePlayerOutcome(g, handles);
       if (out == null) continue;
       final m = opRe.firstMatch(g.pgn);
-      final rawOp = m?.group(1)?.trim() ?? '';
+      var rawOp = m?.group(1)?.trim() ?? '';
+      if (rawOp.isEmpty || rawOp == '?' || rawOp.toLowerCase() == 'unknown') {
+        final ecoUrl = ecoUrlRe.firstMatch(g.pgn)?.group(1)?.trim() ?? '';
+        if (ecoUrl.isNotEmpty) {
+          final slug = ecoUrl.split('/').last.split('?').first;
+          rawOp = slug
+              .replaceAll('-', ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
+        }
+      }
+      if (rawOp.isEmpty || rawOp == '?' || rawOp.toLowerCase() == 'unknown') {
+        final eco = ecoRe.firstMatch(g.pgn)?.group(1)?.trim() ?? '';
+        if (eco.isNotEmpty && eco != '?') rawOp = eco;
+      }
       if (rawOp.isEmpty || rawOp.toLowerCase() == 'unknown') continue;
       final shortOp = rawOp.split(':').first.trim();
       final prev = opMap[shortOp] ?? (games: 0, wins: 0);
@@ -322,9 +340,13 @@ class PlayerGuidedPlan {
         'Weakest opening: "${weakestOp.name}" (only ${weakestOp.winRate.round()}% win rate in ${weakestOp.games} games).',
       );
     }
-    if (losses > 0 && priorityGames.isNotEmpty) {
-      weaknessesAr.add('لديك ${priorityGames.length} مباريات خاسرة حاسمة لم تُراجع بعد.');
-      weaknessesEn.add('You have ${priorityGames.length} instructive losses awaiting review.');
+    final actualLossCount = math.min(3, lossCandidates.length);
+    if (actualLossCount > 0) {
+      weaknessesAr.add('لديك $actualLossCount مباريات خاسرة حاسمة لم تُراجع بعد.');
+      weaknessesEn.add('You have $actualLossCount instructive losses awaiting review.');
+    } else if (priorityGames.isNotEmpty) {
+      weaknessesAr.add('لديك ${priorityGames.length} مباريات تعليمية جاهزة للمراجعة.');
+      weaknessesEn.add('You have ${priorityGames.length} instructive games awaiting review.');
     }
 
     // Executive Coach Decision (قرار حاسم وليس مجرد اقتراح)
@@ -431,7 +453,7 @@ class PlayerGuidedPlan {
     rawSteps.add((
       id: 'weak_opening',
       titleAr: weakOpName != null
-          ? 'قوّي افتتاحية «$weakOpName»'
+          ? 'قوِّ افتتاحية «$weakOpName»'
           : 'تثبيت ترسانة الافتتاحيات',
       titleEn: weakOpName != null
           ? 'Strengthen "$weakOpName"'
@@ -450,12 +472,18 @@ class PlayerGuidedPlan {
       openingName: weakOpName,
     ));
 
-    // Enforce sequential chain locking when Auto-Pilot Guided Mode is ON
+    // Enforce sequential chain locking when Auto-Pilot Guided Mode is ON.
+    // If Step 1 transitions dynamically from 'fix_mistakes' to 'review_game'
+    // after the user repairs their mistakes mid-day, preserve Step 1 completion
+    // so Steps 2-4 do not re-lock.
     final steps = <GuidedMissionStep>[];
     var previousCompleted = true;
     for (var i = 0; i < rawSteps.length; i++) {
       final r = rawSteps[i];
-      final done = doneStepIdsToday.contains(r.id);
+      final done = doneStepIdsToday.contains(r.id) ||
+          (i == 0 &&
+              (doneStepIdsToday.contains('fix_mistakes') ||
+                  doneStepIdsToday.contains('review_game')));
       final locked = settings.autoCoachEnabled && !done && !previousCompleted;
       steps.add(
         GuidedMissionStep(

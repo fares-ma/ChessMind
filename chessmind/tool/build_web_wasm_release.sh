@@ -43,7 +43,9 @@ cp "$WEB_SDK/flutter_js/flutter.js" "$OUT_DIR/flutter.js"
 cp "$WASM_DIR/main.dart.wasm" "$OUT_DIR/main.dart.wasm"
 cp "$WASM_DIR/main.dart.mjs" "$OUT_DIR/main.dart.mjs"
 [ -f "$WASM_DIR/main.dart.support.js" ] && cp "$WASM_DIR/main.dart.support.js" "$OUT_DIR/main.dart.support.js"
-rm -f "$OUT_DIR/main.dart.wasm.map" "$OUT_DIR/main.dart.js"
+rm -f "$OUT_DIR/main.dart.js"
+find "$OUT_DIR" -type f -name '*.map' -delete
+find "$OUT_DIR/assets" -type f \( -name 'chessmind_local.db.gz' -o -name 'chessmind_opening_book.bin.gz' \) -delete
 
 sha() { sha256sum "$1" | awk '{print $1}'; }
 ENGINE_REV="$(cat "$FLUTTER_SDK/bin/internal/engine.version" 2>/dev/null || echo '4d35714800b9266b6693a58e1225ecd7e9e45ed7')"

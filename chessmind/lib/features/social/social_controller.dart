@@ -73,6 +73,8 @@ class SocialState {
 
 class SocialController extends Notifier<SocialState> {
   bool _disposed = false;
+  int _searchToken = 0;
+  int _leaderboardToken = 0;
 
   @override
   SocialState build() {
@@ -118,6 +120,7 @@ class SocialController extends Notifier<SocialState> {
   }
 
   Future<void> searchUsers(String query) async {
+    final token = ++_searchToken;
     final trimmed = query.trim();
     state = state.copyWith(searchQuery: trimmed, clearError: true);
     if (trimmed.isEmpty) {
@@ -125,7 +128,7 @@ class SocialController extends Notifier<SocialState> {
       return;
     }
     final res = await ref.read(chessMindApiClientProvider).searchSocialUsers(trimmed);
-    if (_disposed) return;
+    if (_disposed || token != _searchToken) return;
     if (res.success && res.data != null) {
       state = state.copyWith(searchResults: res.data);
     } else if (res.error != null) {
@@ -167,9 +170,10 @@ class SocialController extends Notifier<SocialState> {
   }
 
   Future<void> loadLeaderboard(LeaderboardKind kind) async {
+    final token = ++_leaderboardToken;
     state = state.copyWith(leaderboardKind: kind, clearError: true);
     final res = await ref.read(chessMindApiClientProvider).getLeaderboard(kind.slug);
-    if (_disposed) return;
+    if (_disposed || token != _leaderboardToken) return;
     if (res.success && res.data != null) {
       state = state.copyWith(leaderboard: res.data);
     } else if (res.error != null) {

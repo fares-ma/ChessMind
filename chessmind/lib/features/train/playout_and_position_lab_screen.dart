@@ -132,7 +132,11 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
     final fen = (customFen != null && customFen.trim().isNotEmpty)
         ? customFen.trim()
         : mode.fen;
-    _pos = Chess.fromSetup(Setup.parseFen(fen));
+    try {
+      _pos = Chess.fromSetup(Setup.parseFen(fen));
+    } catch (_) {
+      _pos = Chess.initial;
+    }
     _playerSide = customFen != null ? _pos.turn : mode.playerSide;
     _lastMove = null;
     _thinking = false;
@@ -180,16 +184,33 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
           hapticsEnabled: settings.hapticsEnabled,
         );
 
+    final nextCount = _userMovesCount + 1;
+    final survived25 =
+        _mode == PlayoutChallengeMode.surviveDraw25 && nextCount >= 25;
     setState(() {
       _pos = nextPos;
       _lastMove = norm;
-      _userMovesCount++;
+      _userMovesCount = nextCount;
       _preRefutationPos = null;
       _preRefutationLastMove = null;
       _refutationSteps = const [];
       _refutationStepIdx = -1;
-      _thinking = !nextPos.isGameOver;
+      _thinking = !nextPos.isGameOver && !survived25;
+      if (survived25 && !nextPos.isGameOver) {
+        _statusText = settings.isArabic
+            ? 'أحسنت! صمدت 25 نقلة كاملة ونجحت في التحدي.'
+            : 'Challenge complete! You survived all 25 moves cleanly.';
+      }
     });
+
+    if (survived25) {
+      ref.read(soundServiceProvider).play(
+            ChessSoundType.lessonDone,
+            soundEnabled: settings.soundEnabled,
+            hapticsEnabled: settings.hapticsEnabled,
+          );
+      return;
+    }
 
     if (nextPos.isGameOver) {
       setState(() {
@@ -375,6 +396,13 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isPhonePortrait ? 16 : 0,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                       if (_statusText != null)
                         Card(
                           color: AppColors.amber.withValues(alpha: 0.14),
@@ -470,6 +498,9 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
                           ),
                         ],
                       ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -496,7 +527,7 @@ class PositionAnalyzerScreen extends ConsumerStatefulWidget {
 
 class _PositionAnalyzerScreenState
     extends ConsumerState<PositionAnalyzerScreen> {
-  late Position _pos;
+  Position _pos = Chess.initial;
   Side _orientation = Side.white;
   Move? _lastMove;
   final TextEditingController _fenCtrl = TextEditingController();
@@ -509,57 +540,73 @@ class _PositionAnalyzerScreenState
   @override
   void initState() {
     super.initState();
-    _loadFen(widget.initialFen ?? Chess.initial.fen);
+    if (!_applyFenState(widget.initialFen ?? Chess.initial.fen)) {
+      _applyFenState(Chess.initial.fen);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _runAnalysis();
+    });
   }
 
   @override
   void dispose() {
+    _evalToken++;
     _fenCtrl.dispose();
     super.dispose();
   }
 
-  bool _loadFen(String raw) {
+  bool _applyFenState(String raw) {
     try {
       final pos = Chess.fromSetup(Setup.parseFen(raw.trim()));
-      setState(() {
-        _pos = pos;
-        _fenCtrl.text = pos.fen;
-        _lastMove = null;
-        _syzygy = null;
-      });
-      _runAnalysis();
+      _pos = pos;
+      _fenCtrl.text = pos.fen;
+      _lastMove = null;
+      _syzygy = null;
       return true;
     } catch (_) {
       return false;
     }
   }
 
+  bool _loadFen(String raw) {
+    if (!_applyFenState(raw)) return false;
+    setState(() {});
+    _runAnalysis();
+    return true;
+  }
+
   Future<void> _runAnalysis() async {
     final token = ++_evalToken;
     final fen = _pos.fen;
     setState(() => _analyzing = true);
-    final engine = ref.read(chessEngineProvider);
-    final lines = await engine.evaluateMultiPv(fen, multiPv: 3, depth: 8);
-    ApiSyzygyProbeResponse? syz;
-    if (SyzygyTablebaseService.pieceCount(fen) <= 7) {
-      syz = await ref.read(syzygyTablebaseProvider).probe(fen);
+    try {
+      final engine = ref.read(chessEngineProvider);
+      final lines = await engine.evaluateMultiPv(fen, multiPv: 3, depth: 8);
+      if (!mounted || token != _evalToken) return;
+      ApiSyzygyProbeResponse? syz;
+      if (SyzygyTablebaseService.pieceCount(fen) <= 7) {
+        syz = await ref.read(syzygyTablebaseProvider).probe(fen);
+      }
+      if (!mounted || token != _evalToken) return;
+      setState(() {
+        _lines = lines;
+        _eval = lines.isNotEmpty
+            ? EngineEvaluation(
+                centipawns: lines.first.centipawns,
+                mateIn: lines.first.mateIn,
+                bestMoveUci:
+                    lines.first.pv.isNotEmpty ? lines.first.pv.first : null,
+                pv: lines.first.pv,
+                depth: lines.first.depth,
+              )
+            : null;
+        _syzygy = syz;
+      });
+    } finally {
+      if (mounted && token == _evalToken) {
+        setState(() => _analyzing = false);
+      }
     }
-    if (!mounted || token != _evalToken) return;
-    setState(() {
-      _analyzing = false;
-      _lines = lines;
-      _eval = lines.isNotEmpty
-          ? EngineEvaluation(
-              centipawns: lines.first.centipawns,
-              mateIn: lines.first.mateIn,
-              bestMoveUci:
-                  lines.first.pv.isNotEmpty ? lines.first.pv.first : null,
-              pv: lines.first.pv,
-              depth: lines.first.depth,
-            )
-          : null;
-      _syzygy = syz;
-    });
   }
 
   void _onMove(Move move) {
@@ -601,29 +648,32 @@ class _PositionAnalyzerScreenState
       double evalWidth = 22,
       double evalGap = 8,
     }) =>
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ChessEvalBar(
-              centipawns: _eval?.centipawns,
-              mateIn: _eval?.mateIn,
-              orientationWhiteBottom: _orientation == Side.white,
-              width: evalWidth,
-              height: size,
-            ),
-            if (evalGap > 0) SizedBox(width: evalGap),
-            ChessBoardWrapper(
-              size: size,
-              edgeToEdge: edgeToEdge,
-              gameData: gd,
-              orientation: _orientation,
-              boardTheme: settings.boardTheme,
-              pieceSet: settings.pieceSet,
-              showCoordinates: settings.showCoordinates,
-              shapes: shapes,
-              onMove: (m, {viaDragAndDrop}) => _onMove(m),
-            ),
-          ],
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ChessEvalBar(
+                centipawns: _eval?.centipawns,
+                mateIn: _eval?.mateIn,
+                orientationWhiteBottom: _orientation == Side.white,
+                width: evalWidth,
+                height: size,
+              ),
+              if (evalGap > 0) SizedBox(width: evalGap),
+              ChessBoardWrapper(
+                size: size,
+                edgeToEdge: edgeToEdge,
+                gameData: gd,
+                orientation: _orientation,
+                boardTheme: settings.boardTheme,
+                pieceSet: settings.pieceSet,
+                showCoordinates: settings.showCoordinates,
+                shapes: shapes,
+                onMove: (m, {viaDragAndDrop}) => _onMove(m),
+              ),
+            ],
+          ),
         );
 
     Widget buildTelemetryPanel() => Column(
@@ -694,7 +744,9 @@ class _PositionAnalyzerScreenState
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Text(
-                    'Syzygy 7-piece: ${_syzygy!.category.toUpperCase()} • DTZ ${_syzygy!.dtz ?? '-'} • Best ${_syzygy!.bestMoveUci ?? '-'}',
+                    isAr
+                        ? 'طاولة نهايات 7 قطع (Syzygy): ${_syzygy!.category} • DTZ ${_syzygy!.dtz ?? '-'} • الأفضل ${_syzygy!.bestMoveUci ?? '-'}'
+                        : 'Syzygy 7-piece: ${_syzygy!.category.toUpperCase()} • DTZ ${_syzygy!.dtz ?? '-'} • Best ${_syzygy!.bestMoveUci ?? '-'}',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),

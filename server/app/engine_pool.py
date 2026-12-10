@@ -36,6 +36,7 @@ class StockfishPool:
         self._max_queue = settings.max_engine_queue
         self._sem = asyncio.Semaphore(self._max_workers)
         self._workers: asyncio.Queue[chess.engine.UciProtocol | None] = asyncio.Queue()
+        self._live_workers: set[chess.engine.UciProtocol] = set()
         self._active_count = 0
         self._pending_waiters = 0
         self._stockfish_version = "Stockfish 17 NNUE"
@@ -62,10 +63,17 @@ class StockfishPool:
 
     async def stop(self) -> None:
         self._ready = False
+        seen: list[chess.engine.UciProtocol] = []
         while not self._workers.empty():
             eng = await self._workers.get()
             if eng is not None:
-                await self._terminate_worker(eng)
+                seen.append(eng)
+        for eng in list(self._live_workers):
+            if eng not in seen:
+                seen.append(eng)
+        for eng in seen:
+            await self._terminate_worker(eng)
+        self._live_workers.clear()
 
     @staticmethod
     def _is_worker_dead(worker: chess.engine.UciProtocol) -> bool:
@@ -81,21 +89,24 @@ class StockfishPool:
         return False
 
     async def _terminate_worker(self, worker: chess.engine.UciProtocol) -> None:
+        self._live_workers.discard(worker)
         try:
             await asyncio.wait_for(worker.quit(), timeout=1.5)
         except Exception:
             pass
-        transport = getattr(worker, "transport", None)
-        if transport is not None:
-            try:
-                if not transport.is_closing():
-                    transport.kill()
-                transport.close()
-            except Exception:
-                pass
+        finally:
+            transport = getattr(worker, "transport", None)
+            if transport is not None:
+                try:
+                    if not transport.is_closing():
+                        transport.kill()
+                    transport.close()
+                except Exception:
+                    pass
 
     async def _spawn_engine(self) -> chess.engine.UciProtocol:
         _, engine = await chess.engine.popen_uci(self._settings.stockfish_path)
+        self._live_workers.add(engine)
         if engine.id.get("name"):
             self._stockfish_version = str(engine.id["name"])
         try:
@@ -122,15 +133,25 @@ class StockfishPool:
             self._pending_waiters -= 1
         self._active_count += 1
         slot: chess.engine.UciProtocol | None = None
+        popped = False
         try:
             slot = await self._workers.get()
+            popped = True
             if slot is None or self._is_worker_dead(slot):
                 if slot is not None:
                     await self._terminate_worker(slot)
+                    slot = None
                 slot = await self._spawn_engine()
+            self._live_workers.add(slot)
             return slot
-        except Exception:
-            self._workers.put_nowait(None)
+        except BaseException:
+            if slot is not None:
+                try:
+                    await self._terminate_worker(slot)
+                except Exception:
+                    pass
+            if popped:
+                self._workers.put_nowait(None)
             self._active_count = max(0, self._active_count - 1)
             self._sem.release()
             raise
@@ -155,7 +176,9 @@ class StockfishPool:
         return validate_board_fen(fen)
 
     @staticmethod
-    def _extract_white_score(score_obj: chess.engine.PovScore) -> tuple[int | None, int | None]:
+    def _extract_white_score(score_obj: chess.engine.PovScore | None) -> tuple[int | None, int | None]:
+        if score_obj is None:
+            return None, None
         ws = score_obj.white()
         if ws.is_mate():
             return None, ws.mate()
@@ -165,7 +188,7 @@ class StockfishPool:
     def _effective_cp(cp: int | None, mate: int | None) -> int:
         if mate is not None:
             if mate == 0:
-                return 0
+                return cp if cp is not None else 0
             return (10000 - min(99, abs(mate)) * 10) if mate > 0 else (-10000 + min(99, abs(mate)) * 10)
         return cp if cp is not None else 0
 
@@ -237,10 +260,15 @@ class StockfishPool:
                 infos = [infos]
             lines: list[EnginePvLine] = []
             for rank_idx, info in enumerate(infos, start=1):
+                if not isinstance(info, dict):
+                    continue
                 pv_moves = [m.uci() for m in info.get("pv", [])]
-                cp, mate = self._extract_white_score(info["score"])
+                cp, mate = self._extract_white_score(info.get("score"))
                 d = int(info.get("depth", depth))
                 lines.append(EnginePvLine(rank=rank_idx, eval_cp=cp, mate_in=mate, pv=pv_moves, depth=d))
+            if not lines:
+                mv_fallback = next(iter(board.legal_moves))
+                lines.append(EnginePvLine(rank=1, eval_cp=0, mate_in=None, pv=[mv_fallback.uci()], depth=0))
             top = lines[0]
             resp = EngineAnalyzeResponse(
                 fen=norm_fen,
@@ -267,6 +295,9 @@ class StockfishPool:
         except chess.engine.EngineTerminatedError as exc:
             crashed = True
             raise ApiError(503, "ENGINE_BUSY", "Engine worker restarted.", retry_after_ms=1500) from exc
+        except BaseException:
+            crashed = True
+            raise
         finally:
             await self._release_worker(worker, crashed=crashed)
 
@@ -283,14 +314,15 @@ class StockfishPool:
         try:
             await worker.configure({"UCI_LimitStrength": False, "Skill Level": skill_level})
             limit = chess.engine.Limit(time=movetime_ms / 1000.0, depth=14)
-            info = await asyncio.wait_for(worker.analyse(board, limit), timeout=7.5)
-            pv_objs = list(info.get("pv", []))
-            if not pv_objs:
-                mv = next(iter(board.legal_moves))
-                pv_objs = [mv]
-            chosen = pv_objs[0]
+            play_res = await asyncio.wait_for(
+                worker.play(board, limit, info=chess.engine.INFO_SCORE | chess.engine.INFO_PV),
+                timeout=7.5,
+            )
+            info = play_res.info if isinstance(play_res.info, dict) else {}
+            chosen = play_res.move if (play_res.move is not None and play_res.move in board.legal_moves) else next(iter(board.legal_moves))
+            pv_objs = list(info.get("pv", [])) or [chosen]
             san = board.san(chosen)
-            cp, mate = self._extract_white_score(info["score"])
+            cp, mate = self._extract_white_score(info.get("score"))
             pv_ucis = [m.uci() for m in pv_objs]
 
             exp_key: str | None = None
@@ -314,6 +346,9 @@ class StockfishPool:
         except chess.engine.EngineTerminatedError as exc:
             crashed = True
             raise ApiError(503, "ENGINE_BUSY", "Engine worker restarted.", retry_after_ms=1500) from exc
+        except BaseException:
+            crashed = True
+            raise
         finally:
             await self._release_worker(worker, crashed=crashed)
 
@@ -397,7 +432,7 @@ class StockfishPool:
                     pv = info.get("pv", [])
                     if not pv:
                         continue
-                    cp, mate = self._extract_white_score(info["score"])
+                    cp, mate = self._extract_white_score(info.get("score"))
                     eff = self._effective_cp(cp, mate) * turn_sign
                     scored.append((pv[0], eff, cp, mate))
                 if not scored:
@@ -430,10 +465,13 @@ class StockfishPool:
                 }
                 await worker.configure(cfg)
                 limit = chess.engine.Limit(time=movetime_ms / 1000.0, depth=15)
-                info = await asyncio.wait_for(worker.analyse(board, limit), timeout=7.5)
-                pv = info.get("pv", [])
-                chosen = pv[0] if pv else next(iter(board.legal_moves))
-                chosen_cp, chosen_mate = self._extract_white_score(info["score"])
+                play_res = await asyncio.wait_for(
+                    worker.play(board, limit, info=chess.engine.INFO_SCORE | chess.engine.INFO_PV),
+                    timeout=7.5,
+                )
+                info = play_res.info if isinstance(play_res.info, dict) else {}
+                chosen = play_res.move if (play_res.move is not None and play_res.move in board.legal_moves) else next(iter(board.legal_moves))
+                chosen_cp, chosen_mate = self._extract_white_score(info.get("score"))
 
             san = board.san(chosen)
             return EngineBotResponse(
@@ -450,6 +488,9 @@ class StockfishPool:
         except chess.engine.EngineTerminatedError as exc:
             crashed = True
             raise ApiError(503, "ENGINE_BUSY", "Engine worker restarted.", retry_after_ms=1500) from exc
+        except BaseException:
+            crashed = True
+            raise
         finally:
             await self._release_worker(worker, crashed=crashed)
 
@@ -508,7 +549,7 @@ class StockfishPool:
             replay_board = chess.Board(norm_init_fen)
             limit = chess.engine.Limit(depth=depth, time=movetime_ms / 1000.0)
             init_info = await asyncio.wait_for(worker.analyse(replay_board, limit), timeout=6.0)
-            init_cp, init_mate = self._extract_white_score(init_info["score"])
+            init_cp, init_mate = self._extract_white_score(init_info.get("score"))
             init_pv = init_info.get("pv", [])
             initial_eval = InitialEval(
                 eval_cp=init_cp,
@@ -552,14 +593,18 @@ class StockfishPool:
                 sampled = (idx % sample_rate == 0) or (idx == len(move_objs))
                 if sampled and idx > 1 and not plies_out[-1].sampled:
                     info_b = await asyncio.wait_for(worker.analyse(replay_board, limit), timeout=5.0)
-                    prev_cp, prev_mate = self._extract_white_score(info_b["score"])
+                    prev_cp, prev_mate = self._extract_white_score(info_b.get("score"))
                     bpv = info_b.get("pv", [])
                     prev_best_uci = bpv[0].uci() if bpv else None
                 replay_board.push(mv)
                 fen_after = replay_board.fen()
                 if replay_board.legal_moves.count() == 0:
-                    after_mate = 0 if replay_board.is_check() else None
-                    after_cp = None if after_mate is not None else 0
+                    if replay_board.is_check():
+                        after_mate = 0
+                        after_cp = 10000 if replay_board.turn == chess.BLACK else -10000
+                    else:
+                        after_mate = None
+                        after_cp = 0
                     next_best_uci = None
                 elif sampled:
                     cached_after = self._db.get_cached_eval(fen_after, depth, 1)
@@ -569,7 +614,7 @@ class StockfishPool:
                         next_best_uci = cached_after.get("best_move_uci")  # type: ignore[assignment]
                     else:
                         info = await asyncio.wait_for(worker.analyse(replay_board, limit), timeout=5.0)
-                        after_cp, after_mate = self._extract_white_score(info["score"])
+                        after_cp, after_mate = self._extract_white_score(info.get("score"))
                         npv = info.get("pv", [])
                         npv_uci = [m.uci() for m in npv]
                         next_best_uci = npv_uci[0] if npv_uci else None
@@ -659,6 +704,9 @@ class StockfishPool:
             def avg(xs: list[float], default: float | None = None) -> float | None:
                 return round(sum(xs) / len(xs), 1) if xs else default
 
+            acc_white = avg(w_acc_list, 100.0)
+            acc_black = avg(b_acc_list, 100.0)
+
             return EngineGameResponse(
                 white_name=white_name,
                 black_name=black_name,
@@ -666,8 +714,8 @@ class StockfishPool:
                 initial_fen=norm_init_fen,
                 initial_eval=initial_eval,
                 plies=plies_out,
-                accuracy_white=avg(w_acc_list, 100.0) or 100.0,
-                accuracy_black=avg(b_acc_list, 100.0) or 100.0,
+                accuracy_white=acc_white if acc_white is not None else 100.0,
+                accuracy_black=acc_black if acc_black is not None else 100.0,
                 white_opening_accuracy=avg(phase_scores[("w", "op")]),
                 white_middlegame_accuracy=avg(phase_scores[("w", "mg")]),
                 white_endgame_accuracy=avg(phase_scores[("w", "eg")]),
@@ -685,5 +733,8 @@ class StockfishPool:
         except chess.engine.EngineTerminatedError as exc:
             crashed = True
             raise ApiError(503, "ENGINE_BUSY", "Engine worker restarted.", retry_after_ms=1500) from exc
+        except BaseException:
+            crashed = True
+            raise
         finally:
             await self._release_worker(worker, crashed=crashed)

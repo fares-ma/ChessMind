@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 from pathlib import Path
 import sys
 
@@ -27,7 +28,7 @@ EN_FALLBACK_VOICE = "en-US-GuyNeural"
 CLIPS: dict[str, tuple[str, str]] = {
     # --- Core 24 ---
     "brilliant": (
-        "أَحْسَنْتَ يَا بَطَلْ! نَقْلَةٌ عَبْقَرِيَّةٌ تُغَيِّرُ مَسَارَ الْمُبَارَاةِ.",
+        "أَحْسَنْتَ يَا بَطَلُ! نَقْلَةٌ عَبْقَرِيَّةٌ تُغَيِّرُ مَسَارَ الْمُبَارَاةِ.",
         "Brilliant move! What a find!",
     ),
     "great": (
@@ -51,7 +52,7 @@ CLIPS: dict[str, tuple[str, str]] = {
         "Careful, that is a slight inaccuracy.",
     ),
     "mistake": (
-        "خَطَأٌ وَاضِحٌ، كَانَ فِي الْمَوْقِفِ نَقْلَةٌ أَقْوَى بِكَثِيرٍ.",
+        "خَطَأٌ وَاضِحٌ، كَانَتْ فِي الْمَوْقِفِ نَقْلَةٌ أَقْوَى بِكَثِيرٍ.",
         "That is a mistake. There was a stronger continuation.",
     ),
     "blunder": (
@@ -76,26 +77,26 @@ CLIPS: dict[str, tuple[str, str]] = {
     ),
     "back_rank": (
         "تَهْدِيدٌ خَطِيرٌ عَلَى الصَّفِّ الْأَخِيرِ، رَاقِبْ حِمَايَةَ الْمَلِكِ.",
-        "Back-rank danger! Keep an eye on the first rank.",
+        "Back-rank danger! Keep an eye on the back rank.",
     ),
     "sacrifice": (
         "تَضْحِيَةٌ جَرِيئَةٌ، لِنَرَ كَيْفَ سَتُتَابِعُ هَذَا الْهُجُومَ.",
         "Bold sacrifice! Let us see the follow-up.",
     ),
     "hanging_piece": (
-        "هُنَاكَ قِطْعَةٌ مُعَلَّقَةٌ بِلَا حِمَايَةٍ، لَا تُفَوِّتْ هَذِهِ الْفُرْصَةَ.",
-        "There is a hanging piece waiting to be captured.",
+        "انْتَبِهْ! تَرَكْتَ قِطْعَةً مُعَلَّقَةً بِلَا حِمَايَةٍ.",
+        "Careful! That leaves a piece hanging undefended.",
     ),
     "promotion": (
         "مُبَارَكٌ! لَقَدْ تَرَقَّى الْبَيْدَقُ وَأَصْبَحَ قُوَّةً ضَارِبَةً فِي الرُّقْعَةِ.",
         "Promotion! Your pawn becomes a powerhouse.",
     ),
     "checkmate": (
-        "كِشُّ مَلِكٍ حَاسِمَةٌ! نِهَايَةٌ رَائِعَةٌ يَا بَطَلْ.",
+        "كِشٌّ مَاتٌ حَاسِمٌ! نِهَايَةٌ رَائِعَةٌ يَا بَطَلُ.",
         "Checkmate! What a finish!",
     ),
     "welcome_coach": (
-        "أَهْلًا بِكَ فِي عَقْلِ الشَّطْرَنْجِ، لِنَرْتَقِ بِمُسْتَوَاكَ مَعًا خُطْوَةً بِخُطْوَةٍ.",
+        "أَهْلًا بِكَ فِي تِشِيس مَاينْد، لِنَرْتَقِ بِمُسْتَوَاكَ مَعًا خُطْوَةً بِخُطْوَةٍ.",
         "Welcome to ChessMind! Let us level up your chess together.",
     ),
     "puzzle_correct": (
@@ -120,7 +121,7 @@ CLIPS: dict[str, tuple[str, str]] = {
     ),
     "flash_go": (
         "هَلْ أَنْتَ مُسْتَعِدٌّ؟ أَمَامَكَ ثَوَانٍ مَعْدُودَةٌ لِإِيجَادِ أَقْوَى نَقْلَةٍ.",
-        "Ready? Spots on the clock, find the sharpest move!",
+        "Ready? Seconds on the clock — find the sharpest move!",
     ),
     # --- Expanded 36 ---
     "missed_win": (
@@ -136,11 +137,11 @@ CLIPS: dict[str, tuple[str, str]] = {
         "Double check! The king has no choice but to move.",
     ),
     "smothered_mate": (
-        "كِشُّ مَلِكٍ خَانِقَةٌ بِالْحِصَانِ، لَوْحَةٌ فَنِّيَّةٌ مَذْهِلَةٌ.",
+        "كِشٌّ مَاتٌ خَانِقٌ بِالْحِصَانِ! لَوْحَةٌ فَنِّيَّةٌ مُذْهِلَةٌ.",
         "Smothered mate with the knight! Pure poetry.",
     ),
     "deflection": (
-        "تَشْتِيتٌ ذَكِيٌّ لِلْمُدَافِعِ عَنْ النُّقْطَةِ الْحَسَّاسَةِ فِي الدِّفَاعِ.",
+        "تَشْتِيتٌ ذَكِيٌّ لِلْمُدَافِعِ عَنِ النُّقْطَةِ الْحَسَّاسَةِ فِي الدِّفَاعِ.",
         "Clean deflection! Pulling the defender away from its duty.",
     ),
     "trapped_piece": (
@@ -148,7 +149,7 @@ CLIPS: dict[str, tuple[str, str]] = {
         "That piece is completely trapped with nowhere to run.",
     ),
     "clearance": (
-        "إِخْلَاءُ مَرْبَعٍ مُمْتَازٌ لِفَتْحِ الطَّرِيقِ أَمَامَ هُجُومِكَ.",
+        "إِخْلَاءُ مُرَبَّعٍ مُمْتَازٌ لِفَتْحِ الطَّرِيقِ أَمَامَ هُجُومِكَ.",
         "Smart clearance! Opening the path for your attack.",
     ),
     "zugzwang": (
@@ -188,7 +189,7 @@ CLIPS: dict[str, tuple[str, str]] = {
         "The game ends in a draw.",
     ),
     "win": (
-        "مُبَارَكٌ الْفَوْزُ يَا بَطَلْ! أَدَاءٌ رَائِعٌ مِنَ الْبِدَايَةِ حَتَّى النِّهَايَةِ.",
+        "مُبَارَكٌ الْفَوْزُ يَا بَطَلُ! أَدَاءٌ رَائِعٌ مِنَ الْبِدَايَةِ حَتَّى النِّهَايَةِ.",
         "Victory! Well played from start to finish.",
     ),
     "loss": (
@@ -204,7 +205,7 @@ CLIPS: dict[str, tuple[str, str]] = {
         "Rematch accepted! Ready for round two?",
     ),
     "chess960_start": (
-        "شَطْرَنْجُ فِيشرَ الْعَشْوَائِيُّ! فَكِّرْ بِحُرِّيَّةٍ وَأَطْلِقْ إِبْدَاعَكَ عَلَى الرُّقْعَةِ.",
+        "شَطْرَنْجُ فِيشَرَ الْعَشْوَائِيُّ! فَكِّرْ بِحُرِّيَّةٍ وَأَطْلِقْ إِبْدَاعَكَ عَلَى الرُّقْعَةِ.",
         "Chess960! Fresh starting setup, rely on pure chess sense.",
     ),
     "puzzle_hint": (
@@ -292,9 +293,30 @@ async def synth_one(text: str, voices: list[str], out_paths: list[Path], rate: s
     raise RuntimeError(f"Failed all voices {voices}: {last_err}")
 
 
+def write_manifests(dirs: list[Path]) -> None:
+    payload = {
+        "clips": [
+            {
+                "key": key,
+                "ar_text": ar_text,
+                "en_text": en_text,
+                "ar_asset": f"voice/ar/{key}.mp3",
+                "en_asset": f"voice/en/{key}.mp3",
+            }
+            for key, (ar_text, en_text) in CLIPS.items()
+        ]
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    for d in dirs:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "manifest.json").write_text(encoded, encoding="utf-8")
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ar-only", action="store_true", help="Regenerate only Arabic clips")
+    parser.add_argument("--keys", default="", help="Comma-separated subset of clip keys to regenerate")
+    parser.add_argument("--manifest-only", action="store_true", help="Sync manifest.json files without synthesizing audio")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[2]
@@ -302,6 +324,20 @@ async def main() -> int:
         root / "chessmind" / "assets" / "audio" / "voice",
         root / "shared" / "audio" / "voice",
     ]
+    write_manifests(dirs)
+    if args.manifest_only:
+        print(f"Synced manifest.json ({len(CLIPS)} clips) cleanly.")
+        return 0
+
+    selected = {k.strip() for k in args.keys.split(",") if k.strip()}
+    items = [
+        (k, ar, en)
+        for k, (ar, en) in CLIPS.items()
+        if not selected or k in selected
+    ]
+    if not items:
+        raise ValueError(f"No matching keys in --keys={args.keys!r}")
+
     sem = asyncio.Semaphore(4)
 
     async def worker(key: str, ar_text: str, en_text: str) -> None:
@@ -320,11 +356,11 @@ async def main() -> int:
                     rate="+0%",
                 )
 
-    tasks = [worker(k, ar, en) for k, (ar, en) in CLIPS.items()]
+    tasks = [worker(k, ar, en) for k, ar, en in items]
     await asyncio.gather(*tasks)
     print(
-        f"Generated {len(CLIPS)} AR clips"
-        + ("" if args.ar_only else f" + {len(CLIPS)} EN clips")
+        f"Generated {len(items)} AR clips"
+        + ("" if args.ar_only else f" + {len(items)} EN clips")
         + " cleanly."
     )
     return 0

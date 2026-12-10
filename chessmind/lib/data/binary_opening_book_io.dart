@@ -78,7 +78,22 @@ class BinaryOpeningBook {
         : fen.trim();
   }
 
-  Future<bool> open() => _openFuture ??= _doOpen();
+  Future<bool> open() {
+    final existing = _openFuture;
+    if (existing != null) return existing;
+    final future = _doOpen();
+    _openFuture = future;
+    future.then((ok) {
+      if (!ok && identical(_openFuture, future)) {
+        _openFuture = null;
+      }
+    }, onError: (_) {
+      if (identical(_openFuture, future)) {
+        _openFuture = null;
+      }
+    });
+    return future;
+  }
 
   /// Opens an arbitrary local `CMBOOK1` file (useful for unit tests & desktop).
   Future<bool> openFilePath(String path) async {
@@ -110,8 +125,18 @@ class BinaryOpeningBook {
         final rawBytes = await Isolate.run(() => gzip.decode(gzBytes));
         await f.parent.create(recursive: true);
         final tmp = File('$outPath.tmp');
-        await tmp.writeAsBytes(rawBytes, flush: true);
-        await tmp.rename(outPath);
+        try {
+          await tmp.writeAsBytes(rawBytes, flush: true);
+          if (await f.exists()) {
+            await f.delete();
+          }
+          await tmp.rename(outPath);
+        } catch (e) {
+          try {
+            if (await tmp.exists()) await tmp.delete();
+          } catch (_) {}
+          rethrow;
+        }
       }
       return await _openExistingFile(f);
     } catch (_) {
@@ -120,9 +145,10 @@ class BinaryOpeningBook {
   }
 
   Future<bool> _openExistingFile(File file) async {
+    RandomAccessFile? raf;
     try {
       if (!await file.exists()) return false;
-      final raf = await file.open(mode: FileMode.read);
+      raf = await file.open(mode: FileMode.read);
       final hdr = Uint8List(_headerBytes);
       final read = await raf.readInto(hdr);
       if (read != _headerBytes) {
@@ -135,12 +161,21 @@ class BinaryOpeningBook {
         return false;
       }
       final bd = ByteData.sublistView(hdr);
-      _numPositions = bd.getUint32(8, Endian.little);
-      _moveStride = bd.getUint32(12, Endian.little);
+      final numPositions = bd.getUint32(8, Endian.little);
+      final moveStride = bd.getUint32(12, Endian.little);
+      if (numPositions == 0 || moveStride < 34) {
+        await raf.close();
+        return false;
+      }
+      _numPositions = numPositions;
+      _moveStride = moveStride;
       _movesOffset = _headerBytes + (_numPositions * _indexEntryBytes);
       _raf = raf;
-      return _numPositions > 0 && _moveStride >= 34;
+      return true;
     } catch (_) {
+      try {
+        await raf?.close();
+      } catch (_) {}
       return false;
     }
   }

@@ -246,7 +246,7 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          'Live Elo $rating',
+                          isAr ? 'تقييم الأونلاين: $rating' : 'Live Elo $rating',
                           style: const TextStyle(
                             color: AppColors.emerald,
                             fontWeight: FontWeight.w700,
@@ -517,8 +517,10 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                 children: mp.history!.games.take(6).map((g) {
                   return LotusListRow(
                     icon: Icons.public_rounded,
-                    title: '${g.whiteName} vs ${g.blackName}',
-                    subtitle: '${g.result} • ${g.movesUci.length} plies',
+                    title: '${g.whiteName} ${isAr ? 'ضد' : 'vs'} ${g.blackName}',
+                    subtitle: isAr
+                        ? '${g.result} • ${g.movesUci.length} نقلة'
+                        : '${g.result} • ${g.movesUci.length} plies',
                     trailingText: isAr ? 'تحليل' : 'Review',
                     onTap: () {
                       if (g.pgn.trim().isNotEmpty) {
@@ -653,8 +655,6 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
     final bottomName = topIsBlack
         ? '${g.whiteName} (${g.whiteElo})'
         : '${g.blackName} (${g.blackElo})';
-    final topMs = topIsBlack ? mp.displayBlackMs : mp.displayWhiteMs;
-    final bottomMs = topIsBlack ? mp.displayWhiteMs : mp.displayBlackMs;
     final mySideStr = g.mySide;
     final hasIncomingDraw =
         g.drawOfferBy != null && mySideStr != null && g.drawOfferBy != mySideStr;
@@ -732,14 +732,7 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
-                  Text(
-                    _formatClock(topMs),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 16,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                  _IsolatedMpClock(isBlackSide: topIsBlack),
                 ],
               ),
             ),
@@ -773,14 +766,7 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
-                  Text(
-                    _formatClock(bottomMs),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 16,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                  _IsolatedMpClock(isBlackSide: !topIsBlack),
                 ],
               ),
             ),
@@ -793,7 +779,7 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                   child: Column(
                     children: [
                       Text(
-                        '${g.result} • ${g.termination ?? 'finished'}',
+                        '${g.result} • ${_formatTermination(g.termination, isAr)}',
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 16,
@@ -841,7 +827,26 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                               ),
                             ),
                           if (g.pgn.trim().isNotEmpty)
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 8),
+                          if (g.mySide != null && g.status == 'finished')
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: g.rematchOfferBy == g.mySide
+                                    ? null
+                                    : (g.rematchOfferBy != null
+                                          ? ctrl.acceptRematch
+                                          : ctrl.offerRematch),
+                                child: Text(
+                                  g.rematchOfferBy == g.mySide
+                                      ? (isAr ? 'بانتظار الخصم' : 'Sent...')
+                                      : (g.rematchOfferBy != null
+                                            ? (isAr ? 'قبول الإعادة' : 'Accept Rematch')
+                                            : (isAr ? 'إعادة' : 'Rematch')),
+                                ),
+                              ),
+                            ),
+                          if (g.mySide != null && g.status == 'finished')
+                            const SizedBox(width: 8),
                           Expanded(
                             child: FilledButton(
                               onPressed: ctrl.backToLobby,
@@ -863,7 +868,7 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                     IconButton(
                       tooltip: isAr ? 'عكس الرقعة' : 'Flip board',
                       onPressed: ctrl.flipBoard,
-                      icon: const Icon(Icons.flip_camera_android_rounded),
+                      icon: const Icon(Icons.swap_vert_rounded),
                     ),
                     TextButton.icon(
                       onPressed: ctrl.offerDraw,
@@ -871,7 +876,9 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                       label: Text(isAr ? 'تعادل' : 'Draw'),
                     ),
                     TextButton.icon(
-                      onPressed: g.movesUci.length < 2 ? ctrl.abort : ctrl.resign,
+                      onPressed: g.movesUci.length < 2
+                          ? ctrl.abort
+                          : () => _confirmResign(context, ctrl, isAr),
                       icon: const Icon(Icons.flag_outlined, size: 18),
                       label: Text(
                         g.movesUci.length < 2
@@ -885,6 +892,74 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
           ],
         );
       },
+    );
+  }
+
+  static String _formatTermination(String? raw, bool isAr) {
+    final t = (raw ?? 'finished').trim().toLowerCase();
+    if (!isAr) return t;
+    return switch (t) {
+      'checkmate' => 'كش مات',
+      'resign' => 'استسلام',
+      'timeout' => 'انتهاء الوقت',
+      'stalemate' => 'تعادل بالخنق',
+      'draw' || 'agreement' => 'تعادل',
+      'insufficient' => 'مادة غير كافية',
+      'threefold' => 'تكرار ثلاثي',
+      'aborted' => 'مباراة ملغاة',
+      _ => 'انتهت المباراة',
+    };
+  }
+
+  Future<void> _confirmResign(
+    BuildContext context,
+    MultiplayerController ctrl,
+    bool isAr,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isAr ? 'تأكيد الاستسلام' : 'Confirm Resignation'),
+        content: Text(
+          isAr
+              ? 'هل أنت متأكد من الاستسلام وإنهاء هذه المباراة؟'
+              : 'Are you sure you want to resign this rated game?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'إلغاء' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isAr ? 'استسلام' : 'Resign'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) ctrl.resign();
+  }
+}
+
+class _IsolatedMpClock extends ConsumerWidget {
+  const _IsolatedMpClock({required this.isBlackSide});
+
+  final bool isBlackSide;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ms = ref.watch(
+      mpClockProvider.select(
+        (c) => isBlackSide ? c.blackRemainingMs : c.whiteRemainingMs,
+      ),
+    );
+    return Text(
+      _MultiplayerScreenState._formatClock(ms),
+      style: const TextStyle(
+        fontWeight: FontWeight.w800,
+        fontSize: 16,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
     );
   }
 }

@@ -56,6 +56,8 @@ class ChessMindRustBridge {
 
   bool get isAvailable => false;
 
+  bool get isBossAvailable => false;
+
   int openPositionCache(String filePath) => -1;
 
   RustCachedEval? getCachedEval(String fen) => null;
@@ -85,4 +87,16 @@ class ChessMindRustBridge {
   }) => null;
 
   Map<String, dynamic>? analyzeGamesTsv(String tsv, String username) => null;
+
+  Map<String, dynamic>? bossInitStage(String stageId, String difficulty) => null;
+
+  Map<String, dynamic>? bossLegalActions(String stateJson) => null;
+
+  Map<String, dynamic>? bossApplyAction(String stateJson, String actionJson) => null;
+
+  Map<String, dynamic>? bossBestMove(
+    String stateJson,
+    String difficulty, {
+    int budgetMs = 180,
+  }) => null;
 }

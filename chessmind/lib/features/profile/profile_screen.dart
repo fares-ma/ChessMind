@@ -10,6 +10,7 @@ import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../../core/widgets/responsive_layout.dart';
+import '../account/connect_accounts_sheet.dart';
 import '../review/online_analytics_service.dart';
 import 'player_rarity.dart';
 import 'ranks_and_badges.dart';
@@ -37,7 +38,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final isAr = settings.isArabic;
     final name = settings.displayName.trim().isNotEmpty
         ? settings.displayName.trim()
-        : 'ChessMind Player';
+        : (isAr ? 'لاعب تشيس مايند' : 'ChessMind Player');
     final fallbackText = isAr
         ? '$name • ${currentRank.title(true)} • Elo ${stats.effectiveElo} • سلسلة ${stats.effectiveForgivingStreak} يوم • ${stats.xp} XP'
         : '$name • ${currentRank.title(false)} • Elo ${stats.effectiveElo} • ${stats.effectiveForgivingStreak}-day streak • ${stats.xp} XP';
@@ -178,6 +179,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     progress: progress,
                     displayName: settings.displayName,
                     effectiveElo: stats.effectiveElo,
+                    bossStars: stats.totalBossStars,
                     rarity: rarity,
                     s: s,
                     isAr: isAr,
@@ -515,7 +517,7 @@ class _OnlineAccountAnalyticsCard extends ConsumerWidget {
             style: const TextStyle(fontSize: 12),
           ),
           trailing: FilledButton.tonal(
-            onPressed: () => context.push('/onboarding'),
+            onPressed: () => ConnectAccountsSheet.show(context),
             child: Text(isAr ? 'ربط' : 'Link'),
           ),
         ),
@@ -585,7 +587,9 @@ class _OnlineAccountAnalyticsCard extends ConsumerWidget {
                     if (an != null)
                       Chip(
                         label: Text(
-                          '${an.wins}W / ${an.draws}D / ${an.losses}L (${an.winRatePct.round()}%)',
+                          isAr
+                              ? '${an.wins} فوز / ${an.draws} تعادل / ${an.losses} خسارة (${an.winRatePct.round()}%)'
+                              : '${an.wins}W / ${an.draws}D / ${an.losses}L (${an.winRatePct.round()}%)',
                         ),
                       ),
                   ],
@@ -629,7 +633,9 @@ class _OnlineAccountAnalyticsCard extends ConsumerWidget {
                   if (an.rivals.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '${isAr ? 'أكثر خصم متكرر' : 'Top Rival'}: ${an.rivals.first['opponent']} (${an.rivals.first['wins']}W-${an.rivals.first['losses']}L)',
+                      isAr
+                          ? 'أكثر خصم متكرر: ${an.rivals.first['opponent']} (${an.rivals.first['wins']} فوز - ${an.rivals.first['losses']} خسارة)'
+                          : 'Top Rival: ${an.rivals.first['opponent']} (${an.rivals.first['wins']}W-${an.rivals.first['losses']}L)',
                       style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
                     ),
                   ],
@@ -721,6 +727,7 @@ class _RankHeroCard extends StatelessWidget {
     required this.progress,
     required this.displayName,
     required this.effectiveElo,
+    this.bossStars = 0,
     required this.rarity,
     required this.s,
     required this.isAr,
@@ -732,6 +739,7 @@ class _RankHeroCard extends StatelessWidget {
   final double progress;
   final String displayName;
   final int effectiveElo;
+  final int bossStars;
   final PlayerRarityInfo rarity;
   final AppStrings s;
   final bool isAr;
@@ -910,6 +918,60 @@ class _RankHeroCard extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  Builder(
+                    builder: (context) {
+                      final isDarkCard =
+                          Theme.of(context).brightness == Brightness.dark;
+                      final surfaceElevated = isDarkCard
+                          ? AppColors.darkSurfaceElevated
+                          : AppColors.lightSurfaceElevated;
+                      final border = isDarkCard
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: surfaceElevated,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: border.withValues(alpha: 0.75),
+                            width: 0.75,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.star_rounded,
+                              size: 15,
+                              color: AppColors.amber,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                isAr
+                                    ? 'نجوم الزعماء: $bossStars/15'
+                                    : 'Boss Stars: $bossStars/15',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 16),
                   ClipRRect(
@@ -1395,7 +1457,7 @@ class _SkillBreakdownGrid extends StatelessWidget {
         color: AppColors.amber,
       ),
       _SkillMetric(
-        label: isAr ? 'دروس مكتملة' : 'Courses Completed',
+        label: isAr ? 'دروس مكتملة' : 'Lessons Completed',
         value: '${stats.completedLessonIds.length}',
         icon: Icons.menu_book_rounded,
         color: AppColors.sky,
@@ -1416,7 +1478,7 @@ class _SkillBreakdownGrid extends StatelessWidget {
         label: isAr ? 'مباريات محللة' : 'Games Reviewed',
         value: '${stats.gamesReviewedCount}',
         icon: Icons.analytics_rounded,
-        color: const Color(0xFFA855F7),
+        color: Theme.of(context).colorScheme.primary,
       ),
     ];
 

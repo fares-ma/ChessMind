@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:dartchess/dartchess.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -72,7 +73,12 @@ class SyzygyTablebaseService {
         'https://tablebase.lichess.ovh/standard?fen=${Uri.encodeQueryComponent(fen)}',
       );
       final resp = await http
-          .get(uri, headers: const {'User-Agent': 'ChessMind-Flutter/6.0'})
+          .get(
+            uri,
+            headers: {
+              if (!kIsWeb) 'User-Agent': 'ChessMind-Flutter/8.9',
+            },
+          )
           .timeout(const Duration(seconds: 5));
       if (resp.statusCode != 200) return null;
       final decoded = jsonDecode(resp.body);

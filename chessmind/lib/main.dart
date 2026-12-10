@@ -6,18 +6,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/l10n/app_strings.dart';
 import 'core/native/chessmind_rust_bridge.dart';
 import 'core/network/chessmind_api_client.dart';
+import 'core/platform/app_support_dir.dart';
 import 'core/platform/platform_compat.dart';
 import 'core/router/app_router.dart';
 import 'core/services/app_update_service.dart';
 import 'core/services/daily_reminder_service.dart';
 import 'core/storage/app_storage.dart';
 import 'core/storage/local_chess_db.dart';
+import 'core/storage/secure_secrets_store.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/live_preview_frame.dart';
 import 'data/binary_opening_book.dart';
@@ -28,11 +29,13 @@ import 'features/puzzles/daily_puzzle_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
+  final secrets = await SecureSecretsStore.loadAndMigrate(prefs);
 
   runApp(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        secureSecretsProvider.overrideWithValue(secrets),
       ],
       child: const ChessMindApp(),
     ),
@@ -93,9 +96,11 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
 
     if (!kIsWeb && (isAndroidPlatform || isIosPlatform || isWindowsPlatform)) {
       try {
-        final dir = await getApplicationSupportDirectory();
-        final cacheFile = p.join(dir.path, 'chessmind_pos_cache.bin');
-        ChessMindRustBridge.instance.openPositionCache(cacheFile);
+        final dirPath = await getAppSupportDirPath();
+        if (dirPath != null && dirPath.isNotEmpty) {
+          final cacheFile = p.join(dirPath, 'chessmind_pos_cache.bin');
+          ChessMindRustBridge.instance.openPositionCache(cacheFile);
+        }
       } catch (_) {}
       LocalChessDb.instance.open().ignore();
       BinaryOpeningBook.instance.open().ignore();
@@ -106,7 +111,9 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
     if (!isFlutterTestEnv && mounted) {
       ref.read(lotusCoursesDatabaseProvider.future).ignore();
       ref.read(dailyPuzzleProvider.future).ignore();
-      ref.read(availableUpdateProvider.notifier).checkSilentlyIfDue().ignore();
+      if (!kIsWeb) {
+        ref.read(availableUpdateProvider.notifier).checkSilentlyIfDue().ignore();
+      }
     }
 
     // Automatic smart sync of linked Lichess / Chess.com games on cold launch

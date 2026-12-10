@@ -13,6 +13,8 @@ class LocalChessDb {
     int maxElo = 3000,
     int limit = 25,
     int offset = 0,
+    Set<String> excludeIds = const {},
+    bool randomize = true,
   }) async => const [];
 
   Future<Map<String, dynamic>?> lookupOpeningByFen(String fen) async => null;
@@ -29,4 +31,11 @@ class LocalChessDb {
     String query, {
     int limit = 40,
   }) async => const [];
+
+  Future<List<Map<String, dynamic>>> loadChapterSummaries() async => const [];
+
+  Future<List<Map<String, dynamic>>> loadLessonSnippets(String lessonId) async =>
+      const [];
+
+  Future<void> close() async {}
 }

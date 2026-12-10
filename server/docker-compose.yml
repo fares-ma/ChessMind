@@ -21,6 +21,8 @@ services:
       - MAX_CONCURRENT_ANALYSES=2
       - MAX_ENGINE_QUEUE=12
       - STOCKFISH_HASH_MB=64
+      - CHESSMIND_TRUSTED_PROXIES=127.0.0.1,::1,172.28.0.0/24
+      - CHESSMIND_TRUST_CLOUDFLARE_HEADERS=true
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
@@ -38,3 +40,6 @@ networks:
   chessmind_default:
     name: chessmind_default
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

@@ -1,3 +1,4 @@
+mod boss_engine;
 mod move_coach;
 mod pgn_analytics;
 mod pos_cache;
@@ -122,6 +123,48 @@ pub extern "C" fn cm_analyze_games_tsv(
         str_from_ptr(username_utf8),
     );
     into_c_ptr(json)
+}
+
+#[no_mangle]
+pub extern "C" fn cm_boss_init_stage(
+    stage_utf8: *const c_char,
+    difficulty_utf8: *const c_char,
+) -> *mut c_char {
+    into_c_ptr(boss_engine::init_stage_json(
+        str_from_ptr(stage_utf8),
+        str_from_ptr(difficulty_utf8),
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn cm_boss_legal_actions(state_json_utf8: *const c_char) -> *mut c_char {
+    into_c_ptr(boss_engine::legal_actions_json(str_from_ptr(
+        state_json_utf8,
+    )))
+}
+
+#[no_mangle]
+pub extern "C" fn cm_boss_apply_action(
+    state_json_utf8: *const c_char,
+    action_json_utf8: *const c_char,
+) -> *mut c_char {
+    into_c_ptr(boss_engine::apply_action_json(
+        str_from_ptr(state_json_utf8),
+        str_from_ptr(action_json_utf8),
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn cm_boss_best_move(
+    state_json_utf8: *const c_char,
+    difficulty_utf8: *const c_char,
+    time_budget_ms: i32,
+) -> *mut c_char {
+    into_c_ptr(boss_engine::best_move_json(
+        str_from_ptr(state_json_utf8),
+        str_from_ptr(difficulty_utf8),
+        time_budget_ms,
+    ))
 }
 
 #[cfg(test)]
