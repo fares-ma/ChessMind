@@ -12,8 +12,8 @@ class AppEditionConfig {
     defaultValue: 'full',
   );
 
-  static const String appVersionName = '8.9.0';
-  static const int appVersionCode = 17;
+  static const String appVersionName = '9.0.0';
+  static const int appVersionCode = 18;
 
   static AppEdition parse(String raw) {
     final normalized = raw.trim().toLowerCase();

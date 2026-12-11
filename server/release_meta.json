@@ -1,20 +1,20 @@
 {
-  "version": "8.9.0",
-  "version_code": 17,
-  "updated_at": "2026-12-09",
-  "filename": "ChessMind-v8.9-Full-arm64.apk",
-  "notes_ar": "نسخة ChessMind v8.9 الكاملة: باقة صوتية عربية فصحى مشكّلة وإنجليزية أمريكية (120 مقطعاً أوفلاين)، لوبي متصلين الآن + تحدٍ مباشر، الأصدقاء والأندية ولوحة المتصدرين، شطرنج فيشر العشوائي (Chess960)، تقييم مبتدئين من الصفر، وثيم/لوجو أزرق كامل.",
-  "notes_en": "ChessMind v8.9: Expanded offline Studio Arabic (MSA) & US English voice pack (120 clips), live Who's Online lobby + direct challenges, Friends/Clubs/Leaderboards, Chess960 (offline & online), Start-from-Zero calibration, and full Blue theme & app icon.",
+  "version": "9.0.0",
+  "version_code": 18,
+  "updated_at": "2026-12-11",
+  "filename": "ChessMind-v9.0-Full-arm64.apk",
+  "notes_ar": "نسخة ChessMind v9.0: شريط تنقّل سفلي جديد بـ 4 تبويبات ونظام حركة موحّد، معارك زعماء بقطع Staunton كلاسيكية وألقاب موحّدة، تعليق صوتي أوفلاين بالفصحى والعامية المصرية (+18%)، موجة دروس ومحتوى Lotus، اللعب مع الأصدقاء، وإصلاح استقرار Android 8.1+ R8.",
+  "notes_en": "ChessMind v9.0: 4-tab morphing navigation & unified motion system, Classic Staunton Boss Battles with noble titles, offline Arabic MSA & Egyptian (+18%) voiced game review, Lotus content wave, Friend Play, and Android 8.1+ R8 startup fix.",
   "editions": {
     "full": {
-      "filename": "ChessMind-v8.9-Full-arm64.apk",
+      "filename": "ChessMind-v9.0-Full-arm64.apk",
       "abi": "arm64-v8a",
       "download_path": "/download/chessmind-full.apk",
       "summary_ar": "Stockfish 19 Full Big NNUE + جميع الافتتاحيات والألغاز (للأجهزة القوية)",
       "summary_en": "Stockfish 19 Full Big NNUE + complete offline databases (for modern 64-bit phones)"
     },
     "lite": {
-      "filename": "ChessMind-v8.9-Lite.apk",
+      "filename": "ChessMind-v9.0-Lite.apk",
       "abi": "arm64-v8a / armeabi-v7a",
       "download_path": "/download/chessmind-lite.apk",
       "summary_ar": "حجم خفيف بـ Stockfish Light للأجهزة والتابلت الضعيفة مع خيار تنزيل NNUE من السيرفر",

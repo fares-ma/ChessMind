@@ -52,12 +52,12 @@ def load_release_metadata(
 ) -> dict[str, Any]:
     """Reads live APK metadata dynamically so every new APK upload auto-updates the site."""
     meta: dict[str, Any] = {
-        "version": "8.9.0",
-        "version_code": 17,
+        "version": "9.0.0",
+        "version_code": 18,
         "updated_at": "",
-        "filename": "ChessMind-v8.9-Full-arm64.apk",
-        "notes_ar": "نسخة ChessMind v8.9 الكاملة: باقة صوتية عربية فصحى مشكّلة وإنجليزية أمريكية (120 مقطعاً أوفلاين)، لوبي متصلين الآن، الأصدقاء والأندية ولوحة المتصدرين، شطرنج فيشر العشوائي (Chess960)، وثيم/لوجو أزرق كامل.",
-        "notes_en": "ChessMind v8.9: Expanded Studio Arabic (MSA) & US English offline voice pack (120 clips), live Who's Online lobby, Friends/Clubs/Leaderboards, Chess960, and full Blue theme & app icon.",
+        "filename": "ChessMind-v9.0-Full-arm64.apk",
+        "notes_ar": "نسخة ChessMind v9.0: شريط تنقّل سفلي جديد بـ 4 تبويبات ونظام حركة موحّد، معارك زعماء بقطع Staunton كلاسيكية، وتعليق صوتي أوفلاين بالفصحى والعامية المصرية (+18%).",
+        "notes_en": "ChessMind v9.0: 4-tab morphing navigation & unified motion system, Classic Staunton Boss Battles, and offline Arabic MSA & Egyptian (+18%) voiced game review.",
     }
     raw_editions: dict[str, Any] = {}
     resolved_meta_path = meta_path
@@ -118,7 +118,7 @@ def render_landing_html(
     openings_count: int,
     release: dict[str, Any],
 ) -> str:
-    version = html.escape(str(release.get("version", "8.9.0")))
+    version = html.escape(str(release.get("version", "9.0.0")))
     size_mb = html.escape(str(release.get("size_mb", "")))
     updated_at = html.escape(str(release.get("updated_at", "")))
     notes_ar = html.escape(str(release.get("notes_ar", "")))
