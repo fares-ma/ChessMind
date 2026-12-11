@@ -28,6 +28,9 @@ class OAuthDeepLinkBridge {
         if (call.method == 'onCallback' && call.arguments is String) {
           final uri = (call.arguments as String).trim();
           if (uri.isNotEmpty) {
+            if (isIosPlatform) {
+              closeInAppWebView().ignore();
+            }
             _controller.add(uri);
           }
         }
@@ -47,7 +50,13 @@ class OAuthDeepLinkBridge {
     if (kIsWeb) return null;
     try {
       final uri = await _channel.invokeMethod<String>('consumePendingCallback');
-      return (uri != null && uri.trim().isNotEmpty) ? uri.trim() : null;
+      if (uri != null && uri.trim().isNotEmpty) {
+        if (isIosPlatform) {
+          closeInAppWebView().ignore();
+        }
+        return uri.trim();
+      }
+      return null;
     } catch (_) {
       return null;
     }
@@ -193,7 +202,7 @@ class ChessAccountsService {
   static const String lichessClientId = 'chessmind.digitbox.tech';
   static const String mobileRedirectUri = 'chessmind://auth/lichess';
   static const Duration _timeout = Duration(seconds: 12);
-  static const String _ua = 'ChessMind/8.3 (+https://chess.digitbox.tech)';
+  static const String _ua = 'ChessMind/9.0 (+https://chess.digitbox.tech)';
 
   static final Uri chessComLoginUri = Uri.parse(
     'https://www.chess.com/login_and_go?returnUrl=https%3A%2F%2Fwww.chess.com%2Fhome',

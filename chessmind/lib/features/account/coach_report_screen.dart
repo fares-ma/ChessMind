@@ -42,8 +42,12 @@ class CoachReportScreen extends ConsumerWidget {
         final theme = step.puzzleTheme;
         if (theme != null && theme.isNotEmpty) {
           ref.read(puzzlesControllerProvider.notifier).selectTheme(theme);
+          if (context.mounted) {
+            context.push('/puzzles/theme/${Uri.encodeComponent(theme)}');
+          }
+        } else if (context.mounted) {
+          context.go('/puzzles');
         }
-        if (context.mounted) context.push('/puzzles');
       case 'guided_lesson':
         if (context.mounted) context.go('/train');
       case 'weak_opening':

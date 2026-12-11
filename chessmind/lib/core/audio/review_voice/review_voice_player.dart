@@ -164,6 +164,10 @@ class ReviewVoicePlayer {
         }
       }
 
+      if (isIosPlatform) {
+        return await _playSequential(pack, items, volume, token, finish);
+      }
+
       // One concatenated MP3 stream.
       final parts = <Uint8List>[];
       Uint8List? pauseBytes;

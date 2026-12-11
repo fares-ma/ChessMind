@@ -99,6 +99,10 @@ class SettingsNotifier extends Notifier<AppSettings> {
     api.onSessionAutoProvisioned = (auth) {
       applyAuthSession(auth);
     };
+    api.onDeviceIdRotated = (newDeviceId) {
+      prefs.setString(_kDeviceId, newDeviceId);
+      secrets.remove(SecureSecretsStore.kDeviceSecret);
+    };
     api.onUnauthorized = () {
       clearAuthToGuest();
     };

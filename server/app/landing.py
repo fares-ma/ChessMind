@@ -134,26 +134,30 @@ def render_landing_html(
     has_lite = bool(lite_ed.get("available"))
     lite_size = html.escape(str(lite_ed.get("size_mb", "")))
     lite_href = html.escape(str(lite_ed.get("download_path") or "/download/chessmind-lite.apk"))
+    full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 Big NNUE للأجهزة الحديثة"))
+    full_summary_en = html.escape(str(full_ed.get("summary_en") or "Stockfish 19 Big NNUE for modern 64-bit devices"))
+    lite_summary_ar = html.escape(str(lite_ed.get("summary_ar") or "نسخة أخف للأجهزة والتابلت الاقتصادية"))
+    lite_summary_en = html.escape(str(lite_ed.get("summary_en") or "Compact edition for older phones & tablets"))
 
     dl_label_ar = (
-        f"تحميل النسخة الكاملة (Full) · v{version} ({size_mb} MB)"
+        f"تحميل النسخة الكاملة · v{version} ({size_mb} MB)"
         if has_apk and size_mb
-        else f"تحميل النسخة الكاملة (Full) · v{version}"
+        else f"تحميل النسخة الكاملة · v{version}"
     )
     dl_label_en = (
-        f"Download Full Edition · v{version} ({size_mb} MB)"
+        f"Download Full · v{version} ({size_mb} MB)"
         if has_apk and size_mb
-        else f"Download Full Edition · v{version}"
+        else f"Download Full · v{version}"
     )
     lite_label_ar = (
         f"النسخة الخفيفة (Lite) · {lite_size} MB"
         if lite_size
-        else "النسخة الخفيفة (Lite · للأجهزة الضعيفة)"
+        else "النسخة الخفيفة (Lite)"
     )
     lite_label_en = (
-        f"Download Lite Edition · {lite_size} MB"
+        f"Lite Edition · {lite_size} MB"
         if lite_size
-        else "Download Lite Edition (Low-RAM)"
+        else "Lite Edition"
     )
     dl_href = "/download/chessmind-latest.apk" if has_apk else "#download"
     dl_btn_style = "" if has_apk else ' style="opacity:0.65;" aria-disabled="true"'
@@ -197,9 +201,9 @@ def render_landing_html(
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="theme-color" content="#0B0C0F" />
 <meta name="author" content="Fares Mohamed — فارس محمد" />
-<meta name="description" content="ChessMind — تطبيق تدريب الشطرنج الهادئ للهاتف والتابلت. معايرة ومزامنة تلقائية مع Chess.com وLichess، سلم تفاعلي من 14 مرحلة، ومحرك Stockfish NNUE + Rust يعمل أوفلاين بالكامل. تصميم وتطوير م. فارس محمد." />
+<meta name="description" content="ChessMind — تطبيق تدريب الشطرنج الهادئ للهاتف والتابلت. معايرة ومزامنة مع Chess.com وLichess، {puzzles_fmt} لغز أوفلاين، وStockfish 19 NNUE + Rust. تصميم وتطوير م. فارس محمد." />
 <meta property="og:title" content="ChessMind — عقل الشطرنج | م. فارس محمد" />
-<meta property="og:description" content="تدرّب من مستواك الحقيقي، لا من الصفر. 162 درساً تفاعلياً، {puzzles_fmt} لغزاً أوفلاين، {openings_fmt} وضعية افتتاح، ومحرك Stockfish 19 Full Big NNUE." />
+<meta property="og:description" content="تدرّب من مستواك الحقيقي، بلا زحام. 178 درساً، 268 نهاية، {puzzles_fmt} لغزاً أوفلاين، {openings_fmt} وضعية افتتاح، ومحرك Stockfish 19 NNUE." />
 <meta property="og:image" content="https://chess.digitbox.tech/static/hero_chess.jpg" />
 <meta property="og:type" content="website" />
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='60' fill='%23121418'/%3E%3Cpath d='M113,34L99.5,52L103,71L113,62.5ZM143,34L156.5,52L153,71L143,62.5ZM98,84L116,102L121.5,148L115,148L115,141L98,110ZM158,84L140,102L134.5,148L141,148L141,141L158,110ZM115,155L141,155L136,166.5L120,166.5ZM103.5,129L85,179L100,194L84,206.5L84,211L172,211L172,206.5L156,194L171,179L152.5,129L146.5,141L146.5,159L133.5,172L131.5,198L124.5,198L122.5,172L109.5,159L109.5,141Z' fill='%23F5F6F8'/%3E%3Cpath d='M128,29Q129.5,74.5 146.5,78Q129.5,81.5 128,127Q126.5,81.5 109.5,78Q126.5,74.5 128,29Z' fill='%23E0A614'/%3E%3Cpath d='M82,217.5L174,217.5L178,226.5L78,226.5Z' fill='%23E0A614'/%3E%3C/svg%3E" />
@@ -211,16 +215,16 @@ def render_landing_html(
   :root {{
     color-scheme: dark;
     --bg: #0B0C0F;
-    --surface: #12141A;
-    --surface-2: #191C24;
-    --line: #232732;
-    --line-strong: #343A49;
-    --ink: #F4F5F8;
-    --body: #C8CDD8;
-    --muted: #8E95A5;
+    --surface: #12151C;
+    --surface-2: #181C26;
+    --line: #232836;
+    --line-strong: #343C4F;
+    --ink: #F5F6F9;
+    --body: #CBD1DC;
+    --muted: #8E96A8;
     --on-ink: #0B0C0F;
+    --gold: #E0A614;
     --emerald: #34D399;
-    --amber: #E0B263;
     --coral: #FB7185;
   }}
 
@@ -231,56 +235,46 @@ def render_landing_html(
     scrollbar-color: #2B303D #0B0C0F;
     scrollbar-width: thin;
   }}
+  @media (prefers-reduced-motion: reduce) {{
+    html {{ scroll-behavior: auto; }}
+    *, *::before, *::after {{ transition: none !important; animation: none !important; }}
+  }}
   ::-webkit-scrollbar {{ width: 8px; height: 8px; }}
   ::-webkit-scrollbar-track {{ background: var(--bg); }}
   ::-webkit-scrollbar-thumb {{ background: #2B303D; border-radius: 99px; }}
-  ::selection {{ background: #F4F5F8; color: #0B0C0F; }}
+  ::selection {{ background: var(--gold); color: #0B0C0F; }}
 
   body {{
     font-family: "Readex Pro", "Geist", sans-serif;
-    background: var(--bg);
+    background:
+      radial-gradient(900px 480px at 50% -120px, rgba(224, 166, 20, 0.08), transparent 65%),
+      var(--bg);
     color: var(--body);
     font-size: 16px;
-    line-height: 1.7;
+    line-height: 1.72;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overflow-x: hidden;
   }}
-  html[lang="en"] body {{
-    font-family: "Geist", "Readex Pro", sans-serif;
-  }}
+  html[lang="en"] body {{ font-family: "Geist", "Readex Pro", sans-serif; }}
   html[lang="en"] h1,
   html[lang="en"] h2,
   html[lang="en"] .brand-title {{
     font-family: "Bricolage Grotesque", "Geist", sans-serif;
   }}
 
-  a {{
-    color: inherit;
-    text-decoration: none;
-    text-underline-offset: 4px;
-  }}
-  button {{
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: 0;
-    cursor: pointer;
-  }}
-  :focus-visible {{
-    outline: 2px solid var(--ink);
-    outline-offset: 3px;
-    border-radius: 8px;
-  }}
+  a {{ color: inherit; text-decoration: none; }}
+  button {{ font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }}
+  :focus-visible {{ outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 8px; }}
 
   .wrap {{
     width: 100%;
     max-width: 1120px;
     margin: 0 auto;
-    padding: 0 28px;
+    padding: 0 24px;
   }}
 
-  /* Top Navigation */
+  /* Sticky Top Navigation */
   .topbar {{
     position: sticky;
     top: 0;
@@ -291,39 +285,39 @@ def render_landing_html(
     border-bottom: 1px solid var(--line);
   }}
   .topbar-inner {{
-    height: 68px;
+    height: 66px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 20px;
+    gap: 18px;
   }}
   .brand {{
     display: inline-flex;
     align-items: center;
-    gap: 11px;
+    gap: 10px;
     color: var(--ink);
   }}
   .brand-mark {{
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
     border-radius: 10px;
-    background: #121418;
-    color: #F5F6F8;
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: #12151C;
+    color: #F5F6F9;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     display: grid;
     place-items: center;
     flex-shrink: 0;
   }}
   .brand-title {{
     font-weight: 700;
-    font-size: 17px;
+    font-size: 16.5px;
     letter-spacing: -0.02em;
     white-space: nowrap;
   }}
   .nav-links {{
     display: flex;
     align-items: center;
-    gap: 28px;
+    gap: 26px;
     font-size: 14px;
     color: var(--muted);
   }}
@@ -332,7 +326,7 @@ def render_landing_html(
   .nav-actions {{
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
   }}
   .lang-switch {{
     padding: 7px 14px;
@@ -361,84 +355,28 @@ def render_landing_html(
   }}
   .top-dl:hover {{ opacity: 0.9; }}
 
-  /* First Viewport: Asymmetric Editorial Split */
+  /* Hero */
   .hero {{
-    padding: 76px 0 72px;
+    padding: 68px 0 44px;
   }}
   .hero-grid {{
     display: grid;
     grid-template-columns: 1.02fr 0.98fr;
-    gap: 52px;
+    gap: 48px;
     align-items: center;
   }}
-  .hero h1 {{
-    color: var(--ink);
-    font-size: clamp(2.25rem, 4.4vw, 3.55rem);
-    font-weight: 700;
-    line-height: 1.14;
-    letter-spacing: -0.03em;
-    text-wrap: balance;
-    max-width: 15ch;
-    margin-bottom: 20px;
-  }}
-  .hero-lead {{
-    font-size: 1.06rem;
-    line-height: 1.75;
-    color: var(--body);
-    max-width: 54ch;
-    margin-bottom: 30px;
-  }}
-  .cta-group {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 22px;
-  }}
-  .btn-download {{
+  .hero-badge {{
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    padding: 15px 28px;
-    border-radius: 999px;
-    background: var(--ink);
-    color: var(--on-ink);
-    font-size: 15px;
-    font-weight: 700;
-    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
-    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease;
-  }}
-  .btn-download:hover {{
-    transform: translateY(-2px);
-    opacity: 0.94;
-  }}
-  .btn-secondary {{
-    display: inline-flex;
-    align-items: center;
-    padding: 14px 22px;
+    gap: 8px;
+    padding: 6px 13px;
     border-radius: 999px;
     border: 1px solid var(--line);
-    color: var(--ink);
-    font-size: 14.5px;
-    font-weight: 500;
-    transition: border-color 0.16s ease, background 0.16s ease;
-  }}
-  .btn-secondary:hover {{
-    border-color: var(--line-strong);
     background: var(--surface);
-  }}
-  .hero-meta {{
-    font-size: 13px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-  }}
-  .hero-meta span {{
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
+    color: var(--body);
+    font-size: 12.5px;
+    font-weight: 500;
+    margin-bottom: 18px;
   }}
   .status-dot {{
     width: 7px;
@@ -447,14 +385,75 @@ def render_landing_html(
     background: var(--emerald);
     display: inline-block;
   }}
+  .hero h1 {{
+    color: var(--ink);
+    font-size: clamp(2.15rem, 4.2vw, 3.35rem);
+    font-weight: 700;
+    line-height: 1.16;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+    max-width: 16ch;
+    margin-bottom: 16px;
+  }}
+  .hero-lead {{
+    font-size: 1.04rem;
+    line-height: 1.75;
+    color: var(--body);
+    max-width: 50ch;
+    margin-bottom: 26px;
+  }}
+  .cta-group {{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 11px;
+    margin-bottom: 18px;
+  }}
+  .btn-download {{
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 14px 26px;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--on-ink);
+    font-size: 14.5px;
+    font-weight: 700;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease;
+  }}
+  .btn-download:hover {{
+    transform: translateY(-2px);
+    opacity: 0.94;
+  }}
+  .btn-secondary {{
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 13px 20px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 500;
+    transition: border-color 0.16s ease, background 0.16s ease;
+  }}
+  .btn-secondary:hover {{
+    border-color: var(--line-strong);
+    background: var(--surface);
+  }}
+  .hero-subnote {{
+    font-size: 13px;
+    color: var(--muted);
+  }}
 
-  /* Hero Visual Plate: Studio Photograph + Live Coach Strip */
+  /* Hero Visual Plate */
   .hero-plate {{
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 22px;
+    border-radius: 20px;
     overflow: hidden;
-    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.62);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.56);
   }}
   .hero-photo {{
     width: 100%;
@@ -465,7 +464,7 @@ def render_landing_html(
     background: #050608;
   }}
   .coach-workbench {{
-    padding: 20px 22px 22px;
+    padding: 18px 20px 20px;
     border-top: 1px solid var(--line);
   }}
   .workbench-bar {{
@@ -474,15 +473,15 @@ def render_landing_html(
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }}
   .move-tabs {{
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 7px;
   }}
   .move-tab {{
-    padding: 6px 13px;
+    padding: 5px 12px;
     border-radius: 999px;
     border: 1px solid var(--line);
     background: var(--bg);
@@ -494,187 +493,202 @@ def render_landing_html(
     unicode-bidi: isolate;
     transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
   }}
-  .move-tab:hover {{
-    color: var(--ink);
-    border-color: var(--line-strong);
-  }}
-  .move-tab.active {{
-    background: var(--ink);
-    color: var(--on-ink);
-    border-color: var(--ink);
-  }}
+  .move-tab:hover {{ color: var(--ink); border-color: var(--line-strong); }}
+  .move-tab.active {{ background: var(--ink); color: var(--on-ink); border-color: var(--ink); }}
   .workbench-note {{
     font-size: 14px;
-    line-height: 1.68;
+    line-height: 1.65;
     color: var(--body);
-    min-height: 74px;
+    min-height: 68px;
   }}
-  .workbench-verdict {{
-    display: inline-block;
-    font-weight: 700;
-    margin-bottom: 4px;
-  }}
+  .workbench-verdict {{ display: inline-block; font-weight: 700; margin-bottom: 4px; }}
   .workbench-verdict.good {{ color: var(--emerald); }}
   .workbench-verdict.warn {{ color: var(--coral); }}
-  .workbench-verdict.calm {{ color: var(--amber); }}
+  .workbench-verdict.calm {{ color: var(--gold); }}
 
-  /* Passage 2: Editorial Ruled Architecture Ledger (No Bento Cards) */
-  .ledger-section {{
-    padding: 84px 0 72px;
-    border-top: 1px solid var(--line);
+  /* Stats Strip */
+  .stats-band {{
+    padding: 10px 0 64px;
   }}
-  .ledger-intro {{
-    max-width: 62ch;
-    margin-bottom: 44px;
-  }}
-  .ledger-intro h2 {{
-    color: var(--ink);
-    font-size: clamp(1.75rem, 3.2vw, 2.5rem);
-    font-weight: 700;
-    line-height: 1.2;
-    letter-spacing: -0.025em;
-    text-wrap: balance;
-    margin-bottom: 14px;
-  }}
-  .ledger-intro p {{
-    color: var(--muted);
-    font-size: 1rem;
-    max-width: 60ch;
-  }}
-  .ledger {{
-    border-top: 1px solid var(--line);
-  }}
-  .ledger-row {{
+  .stats-grid {{
     display: grid;
-    grid-template-columns: 270px 1fr 170px;
-    gap: 28px;
-    padding: 28px 0;
-    border-bottom: 1px solid var(--line);
-    align-items: baseline;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
   }}
-  .ledger-row h3 {{
+  .stat-card {{
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px 20px;
+  }}
+  .stat-num {{
     color: var(--ink);
-    font-size: 1.08rem;
-    font-weight: 600;
-    line-height: 1.4;
-  }}
-  .ledger-row p {{
-    color: var(--body);
-    font-size: 0.96rem;
-    line-height: 1.72;
-    max-width: 64ch;
-  }}
-  .ledger-spec {{
-    text-align: end;
-    font-size: 13px;
-    color: var(--muted);
+    font-size: 1.55rem;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
-    font-weight: 500;
+    letter-spacing: -0.02em;
+    margin-bottom: 3px;
+  }}
+  .stat-label {{
+    color: var(--muted);
+    font-size: 13px;
   }}
 
-  /* Passage 3: Creator Portrait & Craft Note (Full Natural 5:4 Composition — Zero Cropping!) */
+  /* Features Grid */
+  .features-section {{
+    padding: 72px 0;
+    border-top: 1px solid var(--line);
+  }}
+  .section-head {{
+    max-width: 58ch;
+    margin-bottom: 36px;
+  }}
+  .section-head h2 {{
+    color: var(--ink);
+    font-size: clamp(1.65rem, 3vw, 2.3rem);
+    font-weight: 700;
+    line-height: 1.22;
+    letter-spacing: -0.025em;
+    margin-bottom: 10px;
+  }}
+  .section-head p {{
+    color: var(--muted);
+    font-size: 0.98rem;
+  }}
+  .feature-grid {{
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }}
+  .feature-card {{
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 24px;
+    transition: border-color 0.18s ease;
+  }}
+  .feature-card:hover {{
+    border-color: var(--line-strong);
+  }}
+  .feature-tag {{
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--gold);
+    margin-bottom: 10px;
+  }}
+  .feature-card h3 {{
+    color: var(--ink);
+    font-size: 1.1rem;
+    font-weight: 600;
+    margin-bottom: 8px;
+  }}
+  .feature-card p {{
+    color: var(--body);
+    font-size: 0.94rem;
+    line-height: 1.7;
+  }}
+
+  /* Creator Section */
   .creator-section {{
-    padding: 88px 0;
+    padding: 76px 0;
     border-top: 1px solid var(--line);
   }}
   .creator-grid {{
     display: grid;
-    grid-template-columns: 1.08fr 0.92fr;
-    gap: 54px;
+    grid-template-columns: 1.04fr 0.96fr;
+    gap: 48px;
     align-items: center;
   }}
   .portrait-frame {{
-    border-radius: 20px;
+    border-radius: 18px;
     overflow: hidden;
     border: 1px solid rgba(255, 255, 255, 0.11);
     background: #08090C;
-    box-shadow: 0 26px 64px rgba(0, 0, 0, 0.62);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.56);
   }}
-  .portrait-frame img {{
-    width: 100%;
-    height: auto;
-    display: block;
-  }}
+  .portrait-frame img {{ width: 100%; height: auto; display: block; }}
   .creator-copy h2 {{
     color: var(--ink);
-    font-size: clamp(1.85rem, 3.2vw, 2.55rem);
+    font-size: clamp(1.75rem, 3vw, 2.4rem);
     font-weight: 700;
-    line-height: 1.18;
+    line-height: 1.2;
     letter-spacing: -0.025em;
     margin-bottom: 6px;
   }}
   .creator-sub {{
-    font-size: 14.5px;
-    color: var(--amber);
+    font-size: 14px;
+    color: var(--gold);
     font-weight: 500;
-    margin-bottom: 20px;
+    margin-bottom: 16px;
   }}
   .creator-copy p {{
-    font-size: 1rem;
-    line-height: 1.8;
+    font-size: 0.98rem;
+    line-height: 1.78;
     color: var(--body);
-    max-width: 56ch;
-    margin-bottom: 22px;
+    max-width: 54ch;
+    margin-bottom: 18px;
   }}
   .colophon {{
-    padding-top: 18px;
+    padding-top: 14px;
     border-top: 1px solid var(--line);
     font-size: 13px;
     color: var(--muted);
-    letter-spacing: 0.01em;
   }}
 
-  /* Passage 4: Anchored Download Close */
+  /* Download Section */
   .download-close {{
-    padding: 88px 0 92px;
+    padding: 76px 0 84px;
     border-top: 1px solid var(--line);
     background: var(--surface);
   }}
   .download-inner {{
     display: grid;
-    grid-template-columns: 1.1fr 0.9fr;
-    gap: 48px;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 40px;
     align-items: start;
   }}
   .download-inner h2 {{
     color: var(--ink);
-    font-size: clamp(1.8rem, 3.3vw, 2.6rem);
+    font-size: clamp(1.7rem, 3vw, 2.35rem);
     font-weight: 700;
-    line-height: 1.18;
+    line-height: 1.2;
     letter-spacing: -0.025em;
-    text-wrap: balance;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }}
   .download-notes {{
-    font-size: 0.98rem;
+    font-size: 0.96rem;
     color: var(--body);
-    max-width: 56ch;
-    margin-bottom: 26px;
+    max-width: 54ch;
+    margin-bottom: 22px;
     line-height: 1.72;
   }}
-  .install-steps {{
-    list-style: none;
-    border-top: 1px solid var(--line);
+  .edition-cards {{
+    display: grid;
+    gap: 12px;
   }}
-  .install-steps li {{
-    padding: 16px 0;
-    border-bottom: 1px solid var(--line);
-    font-size: 14px;
-    color: var(--body);
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
+  .edition-box {{
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px 20px;
   }}
-  .install-steps strong {{
+  .edition-box strong {{
+    display: block;
     color: var(--ink);
-    font-weight: 600;
-    flex-shrink: 0;
+    font-size: 15px;
+    margin-bottom: 4px;
+  }}
+  .edition-box p {{
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.6;
   }}
 
   /* Footer */
   .footer {{
     border-top: 1px solid var(--line);
-    padding: 28px 0 36px;
+    padding: 26px 0 34px;
     font-size: 13px;
     color: var(--muted);
   }}
@@ -688,7 +702,7 @@ def render_landing_html(
   .footer-author {{
     display: inline-flex;
     align-items: center;
-    gap: 11px;
+    gap: 10px;
   }}
   .footer-avatar {{
     width: 34px;
@@ -704,31 +718,26 @@ def render_landing_html(
 
   @media (max-width: 880px) {{
     .nav-links {{ display: none; }}
-    .hero {{ padding: 48px 0 52px; }}
+    .hero {{ padding: 44px 0 32px; }}
     .hero-grid,
     .creator-grid,
     .download-inner {{
       grid-template-columns: 1fr;
-      gap: 34px;
+      gap: 30px;
     }}
-    .ledger-row {{
-      grid-template-columns: 1fr;
-      gap: 8px;
-      padding: 22px 0;
-    }}
-    .ledger-spec {{ text-align: start; }}
-    .install-steps li {{
-      flex-direction: column;
-      gap: 4px;
+    .stats-grid,
+    .feature-grid {{
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }}
   }}
-  @media (max-width: 520px) {{
+  @media (max-width: 560px) {{
     .wrap {{ padding: 0 18px; }}
-    .topbar-inner {{ gap: 10px; }}
-    .brand {{ gap: 8px; }}
-    .brand-mark {{ width: 30px; height: 30px; }}
+    .stats-grid,
+    .feature-grid {{
+      grid-template-columns: 1fr;
+    }}
+    .brand-mark {{ width: 32px; height: 32px; }}
     .brand-title {{ font-size: 15px; }}
-    .nav-actions {{ gap: 7px; }}
     .lang-switch {{ padding: 6px 11px; font-size: 12px; }}
     .top-dl {{ padding: 7px 13px; font-size: 12px; }}
   }}
@@ -745,15 +754,15 @@ def render_landing_html(
         </span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#system"><span class="ar">كيف يعمل</span><span class="en">How It Works</span></a>
-        <a href="#creator"><span class="ar">المصمّم والمطوّر</span><span class="en">Creator</span></a>
+        <a href="#features"><span class="ar">المميزات</span><span class="en">Features</span></a>
+        <a href="#creator"><span class="ar">عن المطوّر</span><span class="en">Creator</span></a>
         <a href="#download"><span class="ar">التحميل</span><span class="en">Download</span></a>
       </nav>
       <div class="nav-actions">
         <button class="lang-switch" id="langToggle" type="button">English</button>
         <a class="top-dl" href="{dl_href}">
-          <span class="ar">تحميل APK</span>
-          <span class="en">Get APK</span>
+          <span class="ar">تحميل</span>
+          <span class="en">Download</span>
         </a>
       </div>
     </div>
@@ -763,13 +772,18 @@ def render_landing_html(
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
+          <div class="hero-badge">
+            <i class="status-dot"></i>
+            <span class="ar">الإصدار v{version} · Android · iOS · Web</span>
+            <span class="en">v{version} · Android · iOS · Web</span>
+          </div>
           <h1>
-            <span class="ar">مدربك التلقائي المتكامل للشطرنج، من مستواك الحقيقي.</span>
-            <span class="en">Your connected auto-coach, calibrated to your true level.</span>
+            <span class="ar">تدرّب على الشطرنج بصفاء ذهن، أوفلاين بالكامل.</span>
+            <span class="en">Calm, offline-first chess training at your true level.</span>
           </h1>
           <p class="hero-lead">
-            <span class="ar">اربط حسابك على Chess.com أو Lichess أو خُض اختبار المستوى والأسلوب (8 مواقف شاملة): يقرأ التطبيق تقييمك وآخر 50 مباراة تلقائياً، يحدّد مزاياك وعيوبك، ويبني لك سلسلة تدريب يومية متكاملة مع محرك Stockfish 19 Full NNUE و{openings_fmt} وضعية افتتاح و{puzzles_fmt} لغزاً — كل ذلك يعمل أوفلاين بالكامل.</span>
-            <span class="en">Link Chess.com/Lichess or take the 8-position level &amp; style diagnostic test: ChessMind reads your last 50 games, diagnoses your strengths and weaknesses, and builds an automated 4-step daily plan backed 100% offline by Stockfish 19 Full NNUE, {openings_fmt} opening positions, and {puzzles_fmt} puzzles.</span>
+            <span class="ar">اربط حسابك على Chess.com أو Lichess (أو ابدأ باختبار المستوى السريع) ليقرأ التطبيق مستواك ويبني لك خطة تدريب يومية مع Stockfish 19 NNUE وتعليق صوتي بالعربية والإنجليزية — بلا اشتراكات وبلا إنترنت.</span>
+            <span class="en">Connect Chess.com or Lichess—or take a quick 8-position test—for a personalized training path powered 100% offline by Stockfish 19 NNUE, Rust analytics, and voiced game reviews.</span>
           </p>
 
           <div class="cta-group">
@@ -778,30 +792,14 @@ def render_landing_html(
               <span class="ar">{dl_label_ar}</span>
               <span class="en">{dl_label_en}</span>
             </a>{lite_cta_html}
-            <a class="btn-secondary" href="#system">
-              <span class="ar">تفاصيل المعمارية</span>
-              <span class="en">Read Specifications</span>
+            <a class="btn-secondary" href="#features">
+              <span class="ar">استكشف المميزات</span>
+              <span class="en">Explore Features</span>
             </a>
           </div>
-
-          <div class="hero-meta">
-            <span>
-              <i class="status-dot"></i>
-              <span class="ar">الإصدار v{version} · أندرويد للهاتف والتابلت</span>
-              <span class="en">Release v{version} · Android Phone &amp; Tablet</span>
-            </span>
-            <span>
-              <span class="ar">{puzzles_fmt} لغز أوفلاين بالكامل</span>
-              <span class="en">{puzzles_fmt} offline puzzles</span>
-            </span>
-            <span>
-              <span class="ar">162 درساً · 64 نهاية</span>
-              <span class="en">162 lessons · 64 endgames</span>
-            </span>
-            <span>
-              <span class="ar">{openings_fmt} وضعية افتتاح</span>
-              <span class="en">{openings_fmt} opening positions</span>
-            </span>
+          <div class="hero-subnote">
+            <span class="ar">يعمل 100% أوفلاين على الهاتف والتابلت · بدون إعلانات</span>
+            <span class="en">100% offline on phone &amp; tablet · zero ads</span>
           </div>
         </div>
 
@@ -822,8 +820,8 @@ def render_landing_html(
                 <button class="move-tab" data-idx="2" type="button">4. Nf3</button>
               </div>
               <span style="font-size:12px;color:var(--muted);">
-                <span class="ar">نموذج من الشرح العربي داخل التطبيق</span>
-                <span class="en">Live coach explanation sample</span>
+                <span class="ar">معاينة شرح المدرب</span>
+                <span class="en">Live Coach Preview</span>
               </span>
             </div>
             <div class="workbench-note" id="coachSample"></div>
@@ -832,43 +830,64 @@ def render_landing_html(
       </div>
     </section>
 
-    <section class="ledger-section" id="system">
+    <section class="stats-band" aria-label="Key Numbers">
+      <div class="wrap stats-grid">
+        <div class="stat-card">
+          <div class="stat-num">{puzzles_fmt}+</div>
+          <div class="stat-label"><span class="ar">لغز تكتيكي أوفلاين</span><span class="en">Offline Tactical Puzzles</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">{openings_fmt}+</div>
+          <div class="stat-label"><span class="ar">وضعية افتتاحية فورية</span><span class="en">Instant Opening Positions</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">178</div>
+          <div class="stat-label"><span class="ar">درساً تفاعلياً بالتدرّج</span><span class="en">Structured Interactive Lessons</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">268</div>
+          <div class="stat-label"><span class="ar">تدريباً على النهايات</span><span class="en">Endgame Drills &amp; Endings</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="features-section" id="features">
       <div class="wrap">
-        <div class="ledger-intro">
+        <div class="section-head">
           <h2>
-            <span class="ar">سلسلة تدريب تلقائية مترابطة، أو وضع يدوي متى شئت.</span>
-            <span class="en">One connected auto-coach chain, with manual freedom anytime.</span>
+            <span class="ar">كل ما تحتاجه لتطوّر مستواك في مكان واحد هادئ.</span>
+            <span class="en">Everything you need to improve, without interface clutter.</span>
           </h2>
           <p>
-            <span class="ar">لا تبحث عن ماذا تتدرب اليوم: يشخّص التطبيق مستواك وأخطاءك ويقرّر لك خطواتك الأربع بالترتيب، مع إمكانية التبديل للوضع اليدوي من الإعدادات بضغطة واحدة.</span>
-            <span class="en">Stop guessing what to study: ChessMind diagnoses your games, pinpoints strengths and leaks, and guides you through a linked 4-step daily plan (or switch to Manual Mode in Settings anytime).</span>
+            <span class="ar">تصميم بسيط بـ 4 تبويبات واضحة يجمع التعلّم، الألغاز، اللعب، ومراجعة المباريات.</span>
+            <span class="en">A clean 4-tab workspace uniting structured study, puzzles, play, and game review.</span>
           </p>
         </div>
 
-        <div class="ledger">
-          <div class="ledger-row">
-            <h3><span class="ar">مزامنة تلقائية + تقرير المدرب بعد كل 3 مباريات</span><span class="en">Auto Sync, Deep Scan &amp; Coach Report</span></h3>
-            <p><span class="ar">يجلب أول 50 مباراة لمعايرة مستواك، ثم آخر 10 مباريات تلقائياً عند كل فتح. ومع تراكم 3 مباريات جديدة يحللها بـ Stockfish 19 ويرسل لك إشعاراً يفتح تقرير «مزاياك وعيوبك» وأهم اللحظات الحاسمة فوراً.</span><span class="en">Pulls your first 50 games for instant placement, then auto-syncs latest 10 games on launch. Every 3 new games trigger background Stockfish 19 analysis and open your Strengths/Weaknesses Coach Report.</span></p>
-            <div class="ledger-spec"><span class="ar">50 ← 10 ← إشعار كل 3 مباريات</span><span class="en">50 · 10 · Auto 3-Game Alert</span></div>
-          </div>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-tag"><span class="ar">التحليل والصوت</span><span class="en">Coach &amp; Audio</span></span>
+            <h3><span class="ar">مدرب تلقائي ومراجعة صوتية عربية</span><span class="en">Auto-Coach &amp; Voiced Game Review</span></h3>
+            <p><span class="ar">يسحب آخر مبارياتك من Chess.com وLichess، يشرح أخطاءك بميزة «أظهر السبب»، ويقدّم التعليق الصوتي بالفصحى والعامية المصرية والإنجليزية أوفلاين.</span><span class="en">Syncs your Chess.com &amp; Lichess games, shows interactive refutations with Show Why, and narrates reviews offline in Arabic (MSA &amp; Egyptian) and English.</span></p>
+          </article>
 
-          <div class="ledger-row">
-            <h3><span class="ar">سلم 14 مرحلة + اختبار مستوى وأسلوب شامل</span><span class="en">14-Stage Ladder + Diagnostic Assessment</span></h3>
-            <p><span class="ar">162 درساً بالتعليق الصوتي + 64 تدريباً للنهايات (مع الصمود لـ 25 نقلة). وإذا لم تربط حساباً، يحدّد الاختبار المتكامل (خبرتك وأسلوبك + 8 مواقف شاملة) مرحلتك ونقاط ضعفك ويدخلك مباشرة لخطتك.</span><span class="en">162 voice-narrated lessons + 64 endgame drills (including 25-move draw survival). No online handle? Our multi-domain diagnostic test calibrates your Elo, style, and starting plan immediately.</span></p>
-            <div class="ledger-spec"><span class="ar">162 درساً · 64 نهاية</span><span class="en">162 lessons · 64 endgames</span></div>
-          </div>
+          <article class="feature-card">
+            <span class="feature-tag"><span class="ar">المنهج والتحدي</span><span class="en">Path &amp; Bosses</span></span>
+            <h3><span class="ar">سلم الدروس ومعارك الزعماء</span><span class="en">14-Stage Path &amp; Boss Battles</span></h3>
+            <p><span class="ar">178 درساً و268 نهاية متدرّجة الصعوبة، مع معارك زعماء بقطع Staunton الكلاسيكية وقدرات تكتيكية وتحديات أصدقاء.</span><span class="en">178 lessons and 268 endgame drills paired with Classic Staunton Boss Battles, tactical focus abilities, and friend score challenges.</span></p>
+          </article>
 
-          <div class="ledger-row">
-            <h3><span class="ar">مراجعة المباريات مع «أظهر السبب» و«الخطأ التالي»</span><span class="en">Game Review with “Show Why” &amp; Key Moments</span></h3>
-            <p><span class="ar">دقة كل مرحلة (الافتتاحية / وسط اللعب / النهاية)، تنبيه فوري عند الخروج عن «نظريتك»، وقفز مباشر للأخطاء الحاسمة مع تفنيد تفاعلي نقلة بنقلة — وبضغطة تظهر خطوط Stockfish ومختبر FEN.</span><span class="en">Phase-by-phase accuracy, instant “Your Theory” opening deviation alerts, 1-tap Next Mistake jumps, and step-by-step interactive Show Why refutations on the board.</span></p>
-            <div class="ledger-spec"><span class="ar">تفنيد تفاعلي · أوفلاين</span><span class="en">Interactive Show Why</span></div>
-          </div>
+          <article class="feature-card">
+            <span class="feature-tag"><span class="ar">الأداء الأوفلاين</span><span class="en">Offline Core</span></span>
+            <h3><span class="ar">محرك Stockfish 19 + نواة Rust</span><span class="en">100% Offline Stockfish 19 + Rust</span></h3>
+            <p><span class="ar">تحليل فائق السرعة بـ Stockfish 19 Full Big NNUE ونواة Rust أصلية مع قاعدة ألغاز وافتتاحيات تعمل بالكامل دون إنترنت.</span><span class="en">Multi-core Stockfish 19 Big NNUE analysis and a native Rust Zobrist/bitboard core backed by local SQLite puzzles and binary opening books.</span></p>
+          </article>
 
-          <div class="ledger-row">
-            <h3><span class="ar">Stockfish 19 Big NNUE + نواة أوفلاين 100%</span><span class="en">100% Offline Stockfish 19 Full NNUE Core</span></h3>
-            <p><span class="ar">محرك Stockfish 19 بالشبكة العصبية الكاملة (+3600 Elo) ونواة Rust السريعة مع {openings_fmt} وضعية افتتاح ببحث O(log N) من القرص و{puzzles_fmt} لغزاً في SQLite — يعمل بالكامل أوفلاين بلا اشتراك أو سيرفر.</span><span class="en">Multi-core Stockfish 19 Full Big NNUE (~3600+ Elo), native Rust Zobrist cache, {openings_fmt} binary opening positions in &lt;0.2ms, and {puzzles_fmt} indexed SQLite puzzles — 100% offline with zero servers required.</span></p>
-            <div class="ledger-spec">Stockfish 19 NNUE + Rust</div>
-          </div>
+          <article class="feature-card">
+            <span class="feature-tag"><span class="ar">اللعب الأونلاين</span><span class="en">Live &amp; Social</span></span>
+            <h3><span class="ar">غرف خاصة، Chess960 والأصدقاء</span><span class="en">Online Play, Chess960 &amp; Clubs</span></h3>
+            <p><span class="ar">العب أونلاين بساعات دقيقة، أنشئ غرفاً خاصة للأصدقاء، نافس في لوحة الصدارة والأندية، وشارك مبارياتك برابط ويب تفاعلي.</span><span class="en">Play rated or private matches with authoritative clocks and Chess960 support, join clubs, climb leaderboards, and share web game replays.</span></p>
+          </article>
         </div>
       </div>
     </section>
@@ -895,11 +914,11 @@ def render_landing_html(
             <span class="en">Designer &amp; Creator of ChessMind · Software Engineer</span>
           </div>
           <p>
-            <span class="ar">بُني <strong>ChessMind</strong> عن قناعة بأن تطبيقات الشطرنج يجب أن تمنح اللاعب صفاء الذهن لا زحام الأزرار. صُمّمت كل تفصيلة (من استجابة القطع على الرقعة وأصوات الخشب الطبيعي إلى نواة Rust والمزامنة الصامتة) لتعمل بانسيابية واحدة على الهاتف والتابلت.</span>
-            <span class="en"><strong>ChessMind</strong> was built on a simple conviction: chess software should bring clarity of mind, not interface clutter. Every layer, from tactile board physics and studio wood audio to the native Rust core and silent sync, was crafted to feel effortless on both phone and tablet.</span>
+            <span class="ar">بُني <strong>ChessMind</strong> ليمنح لاعب الشطرنج أداة تدريب واضحة وبلا تشويش. كل تفصيلة — من سلاسة الرقعة والصوتيات إلى نواة Rust ومحرك Stockfish — صُمّمت لتعمل بسرعة وثبات على الهاتف والتابلت.</span>
+            <span class="en"><strong>ChessMind</strong> was crafted to give chess players clarity instead of visual noise. Every layer—from board feel and offline voice packs to the Rust core and Stockfish engine—is built to feel fast and effortless.</span>
           </p>
           <div class="colophon">
-            Flutter &amp; Dart &nbsp;·&nbsp; Rust Native FFI &nbsp;·&nbsp; Stockfish NNUE &nbsp;·&nbsp; FastAPI &amp; Qwen AI
+            Flutter &amp; Dart &nbsp;·&nbsp; Rust Native FFI &nbsp;·&nbsp; Stockfish 19 NNUE &nbsp;·&nbsp; FastAPI
           </div>
         </div>
       </div>
@@ -909,12 +928,12 @@ def render_landing_html(
       <div class="wrap download-inner">
         <div>
           <h2>
-            <span class="ar">حمّل ChessMind لهاتفك أو التابلت.</span>
-            <span class="en">Install ChessMind on your phone or tablet.</span>
+            <span class="ar">حمّل الإصدار v{version} الآن.</span>
+            <span class="en">Get ChessMind v{version}.</span>
           </h2>
           <p class="download-notes">
-            <span class="ar">الإصدار <strong>v{version}</strong>{(' · ' + updated_at) if updated_at else ''}: {notes_ar}</span>
-            <span class="en">Version <strong>v{version}</strong>{(' · ' + updated_at) if updated_at else ''}: {notes_en}</span>
+            <span class="ar">{notes_ar}{(' · ' + updated_at) if updated_at else ''}</span>
+            <span class="en">{notes_en}{(' · ' + updated_at) if updated_at else ''}</span>
           </p>
           <div class="cta-group">
             <a class="btn-download" href="{dl_href}"{dl_btn_style}>
@@ -925,20 +944,20 @@ def render_landing_html(
           </div>
         </div>
 
-        <ol class="install-steps">
-          <li>
-            <strong><span class="ar">1. اختر النسخة المناسبة لجهازك</span><span class="en">1. Choose Full or Lite Edition</span></strong>
-            <span><span class="ar">النسخة الكاملة (Full · arm64-v8a) تضم Stockfish 19 Big NNUE بالكامل، والنسخة الخفيفة (Lite · ARM64 + ARMv7a) أصغر حجماً للأجهزة الضعيفة مع تنزيل NNUE عند الطلب.</span><span class="en">Full Edition (arm64-v8a) bundles Stockfish 19 Big NNUE out of the box; Lite Edition (ARM64 + ARMv7a) stays compact for older devices with optional NNUE download.</span></span>
-          </li>
-          <li>
-            <strong><span class="ar">2. تشخيص تلقائي لمرة واحدة</span><span class="en">2. Instant Auto-Diagnosis</span></strong>
-            <span><span class="ar">اربط Chess.com أو Lichess أو خُض اختبار المستوى والأسلوب لتجهيز سلسلتك اليومية فوراً.</span><span class="en">Link Chess.com/Lichess or run the diagnostic test to auto-build your daily plan.</span></span>
-          </li>
-          <li>
-            <strong><span class="ar">3. تدريب متكامل 100% أوفلاين</span><span class="en">3. 100% Offline Auto-Coach</span></strong>
-            <span><span class="ar">جميع الـ {puzzles_fmt} لغز والـ {openings_fmt} افتتاح و162 درساً وStockfish 19 NNUE تعمل بلا إنترنت.</span><span class="en">All {puzzles_fmt} puzzles, {openings_fmt} openings, 162 lessons &amp; Stockfish 19 NNUE run fully offline.</span></span>
-          </li>
-        </ol>
+        <div class="edition-cards">
+          <div class="edition-box">
+            <strong><span class="ar">النسخة الكاملة (Full · arm64-v8a)</span><span class="en">Full Edition (arm64-v8a)</span></strong>
+            <p><span class="ar">{full_summary_ar} — جاهزة أوفلاين بالكامل فور التثبيت.</span><span class="en">{full_summary_en} — ready 100% offline right after install.</span></p>
+          </div>
+          <div class="edition-box">
+            <strong><span class="ar">النسخة الخفيفة (Lite · ARM64 + ARMv7)</span><span class="en">Lite Edition (ARM64 + ARMv7)</span></strong>
+            <p><span class="ar">{lite_summary_ar} — حجم أصغر مع إمكانية تنزيل الشبكة العصبية لاحقاً.</span><span class="en">{lite_summary_en} — smaller download with optional on-demand NNUE.</span></p>
+          </div>
+          <div class="edition-box">
+            <strong><span class="ar">نسخة الآيفون (iOS)</span><span class="en">iPhone &amp; iPad (iOS)</span></strong>
+            <p><span class="ar">متوفرة للبناء والتشغيل المباشر عبر Xcode / Mac أو ملف IPA من GitHub Actions.</span><span class="en">Supported via Xcode / Mac direct build or unsigned IPA via GitHub Actions.</span></p>
+          </div>
+        </div>
       </div>
     </section>
   </main>

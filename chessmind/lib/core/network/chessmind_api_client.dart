@@ -1198,6 +1198,7 @@ class ChessMindApiClient {
   DateTime? _offlineUntil;
   Future<bool>? _guestProvisionFuture;
   void Function(ApiAuthResponse auth)? onSessionAutoProvisioned;
+  void Function(String newDeviceId)? onDeviceIdRotated;
   void Function()? onUnauthorized;
 
   static const Duration offlineCooldownDuration = Duration(seconds: 30);
@@ -1328,7 +1329,7 @@ class ChessMindApiClient {
         ..headers['Content-Type'] = 'application/json; charset=utf-8'
         ..headers['Authorization'] = 'Bearer $_apiKey';
       if (!kIsWeb) {
-        req.headers['User-Agent'] = 'ChessMind-Flutter/8.9';
+        req.headers['User-Agent'] = 'ChessMind-Flutter/9.0';
       }
       req.body = jsonEncode({
           'fen': fen,
@@ -1460,7 +1461,13 @@ class ChessMindApiClient {
   }
 
   Future<bool> _provisionGuestOnce() async {
-    final res = await provisionGuest(deviceId: _deviceId);
+    var res = await provisionGuest(deviceId: _deviceId);
+    if (!res.success && res.error?.code == 'DEVICE_SECRET_MISMATCH') {
+      _deviceId = 'fl_${DateTime.now().microsecondsSinceEpoch}';
+      _deviceSecret = '';
+      onDeviceIdRotated?.call(_deviceId);
+      res = await provisionGuest(deviceId: _deviceId);
+    }
     if (res.success && res.data != null) {
       _apiKey = res.data!.sessionToken;
       if (res.data!.deviceSecret != null && res.data!.deviceSecret!.isNotEmpty) {
@@ -2907,7 +2914,7 @@ class ChessMindApiClient {
       attempt++;
       try {
         final headers = <String, String>{
-          if (!kIsWeb) 'User-Agent': 'ChessMind-Flutter/8.9',
+          if (!kIsWeb) 'User-Agent': 'ChessMind-Flutter/9.0',
           'Accept': 'application/json',
         };
         final usedApiKey = _apiKey;

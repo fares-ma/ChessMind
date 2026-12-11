@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -301,7 +302,7 @@ def get_auth_dependency(auth_manager: AuthManager):
         x_chessmind_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None),
     ) -> str:
-        return auth_manager.authenticate(x_chessmind_key, authorization)
+        return await asyncio.to_thread(auth_manager.authenticate, x_chessmind_key, authorization)
 
     return _require_user
 
@@ -311,6 +312,6 @@ def get_auth_details_dependency(auth_manager: AuthManager):
         x_chessmind_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None),
     ) -> dict[str, str | None]:
-        return auth_manager.authenticate_details(x_chessmind_key, authorization)
+        return await asyncio.to_thread(auth_manager.authenticate_details, x_chessmind_key, authorization)
 
     return _require_user_details

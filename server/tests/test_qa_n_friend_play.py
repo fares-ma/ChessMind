@@ -330,3 +330,23 @@ def test_account_deletion_removes_friend_play_rows(env):
     finally:
         conn.close()
     assert client.get("/v1/social/puzzle-shares", headers=b[1]).json() == {"received": [], "sent": []}
+
+
+def test_boss_challenge_zero_stars_clears_best_turns(env):
+    client, _ = env
+    a, b = _pair(client)
+    first = client.post(
+        "/v1/social/boss-challenges",
+        headers=a[1],
+        json={"to_user_id": b[0], "stage_id": "hex_king", "stars": 0, "best_turns": 15},
+    )
+    assert first.status_code == 201
+    assert first.json()["me"] == {"stars": 0, "best_turns": 0}
+    # Re-sending with 0 stars and non-zero turns still does not record bogus turns.
+    second = client.post(
+        "/v1/social/boss-challenges",
+        headers=a[1],
+        json={"to_user_id": b[0], "stage_id": "hex_king", "stars": 0, "best_turns": 9},
+    )
+    assert second.status_code == 201
+    assert second.json()["me"] == {"stars": 0, "best_turns": 0}

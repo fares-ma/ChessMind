@@ -1,8 +1,8 @@
 # ChessMind Unified Backend API Contract (`v1`)
 
-**Contract Status:** Frozen (`M1.1`)  
-**OpenAPI Authority:** [`openapi.json`](./openapi.json) (`OpenAPI 3.1.0`, API version `1.0.0`)  
-**Consumers:** `server/` (FastAPI + Stockfish 17 NNUE + SQLite/FTS5), `ChessMindMaui` (V10 .NET 10 MAUI), `chessmind` (Flutter v6.0), `shared/etl/` (M1.3), and `e2e_tests/`.
+**Contract Status:** Active (`v9.0.0`)  
+**OpenAPI Authority:** [`openapi.json`](./openapi.json) (`OpenAPI 3.1.0`, FastAPI `2.2.0`)  
+**Consumers:** `server/` (FastAPI + Stockfish + SQLite/FTS5), `chessmind/` (Flutter v9.0 — Android / iOS / Web), and `shared/etl/`.
 
 ---
 
@@ -552,14 +552,13 @@ All non-2xx responses return `Content-Type: application/json` with this exact st
 | `"king_safety"` | `"king_safety_castle"` | Timely castling / king safety |
 | `"endgame_technique"` | `"endgame_opposition"` | Endgame king activity & opposition |
 | `"positional_control"` | `"positional_control"` | Solid coordination & key squares |
-| `POST /v1/auth/guest`, `/register`, `/login`, `/oauth/*` | `401` / `403` / `409` / `422` | Guest provision returns & verifies per-device `device_secret` (`403` on spoofed collision); passwords require `min_length=8`; OAuth email collision with unverified account returns `409 EMAIL_REQUIRES_LOGIN`; `/sync` malformed containers return `422 INVALID_SYNC_STATE`. |
 
 ---
 
 ## 6. Post-Audit Security & Parity Updates (`2026-12`)
 
 - **Authentication & Secrets:**
-  - `POST /v1/auth/guest` issues `device_secret` on first device registration and verifies `device_secret` on repeat idempotent lookups.
+  - `POST /v1/auth/guest` issues `device_secret` on first device registration and verifies `device_secret` on repeat idempotent lookups (`403 DEVICE_SECRET_MISMATCH` on spoofed/mismatched collision). Passwords require `min_length=8`; OAuth email collision with an unverified account returns `409 EMAIL_REQUIRES_LOGIN`; `/v1/sync` malformed containers return `422 INVALID_SYNC_STATE`.
   - WebSocket `/v1/mp/ws/{game_id}` and `/v1/mp/lobby/ws` authenticate via **`Authorization: Bearer`** or first-frame `{"type":"auth","token":"<session_token>"}` (never `?token=` in query parameters), enforcing Origin checks, 5s handshake timeout, 16 KB max frame size, and 30 msg / 10s rate limits.
   - Recovery codes (`CM-XXXX-XXXX-XXXX`) use salted SHA-256 hashes (`s256$...`) with 5-attempt / 15-minute lockout; password reset emails dispatch non-blocking in `BackgroundTasks` with 60s cooldown.
 - **Multiplayer & Engine:**

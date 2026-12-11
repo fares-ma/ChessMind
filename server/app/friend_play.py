@@ -234,6 +234,7 @@ class FriendPlayMixin:
                     """,
                     (user_id, to_user_id, stage_id),
                 ).fetchone()
+                clean_turns = best_turns if stars > 0 else 0
                 if existing is not None:
                     challenge_id = str(existing["challenge_id"])
                     conn.execute(
@@ -245,7 +246,7 @@ class FriendPlayMixin:
                                 ELSE from_best_turns END
                         WHERE challenge_id = ?
                         """,
-                        (stars, best_turns, best_turns, best_turns, challenge_id),
+                        (stars, clean_turns, clean_turns, clean_turns, challenge_id),
                     )
                 else:
                     open_count = conn.execute(
@@ -261,7 +262,7 @@ class FriendPlayMixin:
                             (challenge_id, from_user_id, to_user_id, stage_id, created_at, from_stars, from_best_turns)
                         VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (challenge_id, user_id, to_user_id, stage_id, now, stars, best_turns if stars > 0 else 0),
+                        (challenge_id, user_id, to_user_id, stage_id, now, stars, clean_turns),
                     )
                 conn.commit()
             except Exception:

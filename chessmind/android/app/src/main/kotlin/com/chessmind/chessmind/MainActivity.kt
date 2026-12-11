@@ -262,7 +262,10 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                         val rate = (call.argument<Double>("rate") ?: 0.96)
                             .toFloat()
                             .coerceIn(0.25f, 2.0f)
-                        result.success(speakText(text, lang, rate))
+                        val volume = (call.argument<Double>("volume") ?: 1.0)
+                            .toFloat()
+                            .coerceIn(0.0f, 1.0f)
+                        result.success(speakText(text, lang, rate, volume))
                     }
                     "stop" -> {
                         activeUtteranceId = null
@@ -453,7 +456,12 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun speakText(text: String, lang: String, rate: Float): Boolean {
+    private fun speakText(
+        text: String,
+        lang: String,
+        rate: Float,
+        volume: Float = 1.0f,
+    ): Boolean {
         val engine = tts
         if (!ttsReady || engine == null || text.isBlank()) {
             return false
@@ -505,10 +513,13 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             engine.setSpeechRate(effectiveRate)
             val uttId = "chessmind_coach_${System.nanoTime()}"
             activeUtteranceId = uttId
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume.coerceIn(0.0f, 1.0f))
+            }
             val status = engine.speak(
                 text,
                 TextToSpeech.QUEUE_FLUSH,
-                null,
+                params,
                 uttId
             )
             if (status != TextToSpeech.SUCCESS) {

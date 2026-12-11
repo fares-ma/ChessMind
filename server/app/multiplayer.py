@@ -995,10 +995,21 @@ class MultiplayerHub:
             await self.broadcast_online_list()
         return {"status": "idle"}
 
+    def _refresh_disconnect_grace_locked(self, game_id: str, user_id: str | None) -> None:
+        if not user_id:
+            return
+        key = (game_id, user_id)
+        if key not in self._disconnect_grace_until:
+            return
+        game = self._games.get(game_id)
+        if game is not None and game.status == "playing" and game.side_for_user(user_id):
+            self._disconnect_grace_until[key] = time.monotonic() + DISCONNECT_GRACE_SEC
+
     async def get_game_state(self, game_id: str, viewer_user_id: str | None = None) -> dict[str, object] | None:
         async with self._lock:
             game = self._games.get(game_id)
             if game is not None:
+                self._refresh_disconnect_grace_locked(game_id, viewer_user_id)
                 return game.to_dict(viewer_user_id)
         db_row = await asyncio.to_thread(self._db.get_mp_game, game_id)
         if db_row is not None and viewer_user_id:
@@ -1176,6 +1187,7 @@ class MultiplayerHub:
             my_side = game.side_for_user(user_id)
             if my_side is None:
                 return {"type": "error", "code": "FORBIDDEN", "message": "Spectators cannot perform actions."}
+            self._refresh_disconnect_grace_locked(game_id, user_id)
 
             if action == "claim_timeout":
                 if game.status != "playing":
@@ -1362,7 +1374,6 @@ class MultiplayerHub:
                     return {"type": "error", "code": "PLAYER_BUSY", "message": "One of the players is already in another game."}
                 new_gid = f"mp_{uuid.uuid4().hex[:12]}"
                 game.rematch_offer_by = None
-                game.rematch_game_id = new_gid
                 rematch_pair = (
                     new_gid,
                     game.black_user_id,
@@ -1373,8 +1384,6 @@ class MultiplayerHub:
                     game.increment_ms,
                     game.variant,
                 )
-                broadcast_target = game
-                status_changed = True
 
             else:
                 direct_error = {"type": "error", "code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}
@@ -1388,45 +1397,64 @@ class MultiplayerHub:
             new_b_rat = int((await asyncio.to_thread(self._db.get_mp_rating, new_b_uid))["rating"])
             board, norm_var, sp_num, init_fen = _create_initial_board(g_var, None)
             async with self._lock:
-                rematch_game = LiveGame(
-                    game_id=new_gid,
-                    room_code=None,
-                    status="playing",
-                    white_user_id=new_w_uid,
-                    black_user_id=new_b_uid,
-                    white_name=new_w_name,
-                    black_name=new_b_name,
-                    white_elo=new_w_rat,
-                    black_elo=new_b_rat,
-                    time_control_ms=tc_ms,
-                    increment_ms=inc_ms,
-                    white_ms=tc_ms,
-                    black_ms=tc_ms,
-                    preferred_side="random",
-                    variant=norm_var,
-                    chess960_pos=sp_num,
-                    initial_fen=init_fen,
-                    board=board,
-                    turn_started_mono=time.monotonic(),
-                )
-                self._games[new_gid] = rematch_game
-                self._refresh_online_statuses_locked()
-                old_socks = list(self._sockets.get(game_id, {}).items())
-                base_rematch = rematch_game.to_dict(None)
-                for ws, uid in old_socks:
-                    snap = dict(base_rematch)
-                    snap["my_side"] = rematch_game.side_for_user(uid)
-                    rematch_payloads.append(
-                        (ws, json.dumps({"type": "rematch_started", "game": snap}, ensure_ascii=False))
+                if game.rematch_game_id is not None:
+                    direct_error = {
+                        "type": "error",
+                        "code": "REMATCH_ALREADY_STARTED",
+                        "message": "A rematch was already started.",
+                    }
+                elif (
+                    self._compute_user_status_locked(new_w_uid) == "playing"
+                    or self._compute_user_status_locked(new_b_uid) == "playing"
+                ):
+                    direct_error = {
+                        "type": "error",
+                        "code": "PLAYER_BUSY",
+                        "message": "One of the players is already in another game.",
+                    }
+                else:
+                    rematch_game = LiveGame(
+                        game_id=new_gid,
+                        room_code=None,
+                        status="playing",
+                        white_user_id=new_w_uid,
+                        black_user_id=new_b_uid,
+                        white_name=new_w_name,
+                        black_name=new_b_name,
+                        white_elo=new_w_rat,
+                        black_elo=new_b_rat,
+                        time_control_ms=tc_ms,
+                        increment_ms=inc_ms,
+                        white_ms=tc_ms,
+                        black_ms=tc_ms,
+                        preferred_side="random",
+                        variant=norm_var,
+                        chess960_pos=sp_num,
+                        initial_fen=init_fen,
+                        board=board,
+                        turn_started_mono=time.monotonic(),
                     )
-                if new_w_uid:
-                    snap_w = dict(base_rematch)
-                    snap_w["my_side"] = rematch_game.side_for_user(new_w_uid)
-                    rematch_lobby_msgs.append((new_w_uid, {"type": "rematch_started", "game": snap_w}))
-                if new_b_uid and new_b_uid != new_w_uid:
-                    snap_b = dict(base_rematch)
-                    snap_b["my_side"] = rematch_game.side_for_user(new_b_uid)
-                    rematch_lobby_msgs.append((new_b_uid, {"type": "rematch_started", "game": snap_b}))
+                    self._games[new_gid] = rematch_game
+                    game.rematch_game_id = new_gid
+                    broadcast_target = game
+                    status_changed = True
+                    self._refresh_online_statuses_locked()
+                    old_socks = list(self._sockets.get(game_id, {}).items())
+                    base_rematch = rematch_game.to_dict(None)
+                    for ws, uid in old_socks:
+                        snap = dict(base_rematch)
+                        snap["my_side"] = rematch_game.side_for_user(uid)
+                        rematch_payloads.append(
+                            (ws, json.dumps({"type": "rematch_started", "game": snap}, ensure_ascii=False))
+                        )
+                    if new_w_uid:
+                        snap_w = dict(base_rematch)
+                        snap_w["my_side"] = rematch_game.side_for_user(new_w_uid)
+                        rematch_lobby_msgs.append((new_w_uid, {"type": "rematch_started", "game": snap_w}))
+                    if new_b_uid and new_b_uid != new_w_uid:
+                        snap_b = dict(base_rematch)
+                        snap_b["my_side"] = rematch_game.side_for_user(new_b_uid)
+                        rematch_lobby_msgs.append((new_b_uid, {"type": "rematch_started", "game": snap_b}))
 
         if broadcast_target is not None:
             await self.broadcast_state(broadcast_target)

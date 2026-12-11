@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/config/app_edition.dart';
 import '../../core/network/chessmind_api_client.dart';
+import '../../core/platform/platform_compat.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
@@ -135,7 +136,9 @@ class AccountHubScreen extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.only(top: 10, bottom: 36),
             children: [
-              if (availableUpdate != null && availableUpdate.hasUpdate) ...[
+              if (!isIosPlatform &&
+                  availableUpdate != null &&
+                  availableUpdate.hasUpdate) ...[
                 LotusElevatedCard(
                   onTap: () => context.push('/diagnostics'),
                   padding: const EdgeInsets.symmetric(

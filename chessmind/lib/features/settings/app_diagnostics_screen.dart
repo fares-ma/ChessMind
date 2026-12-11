@@ -301,7 +301,7 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                             style: TextStyle(fontSize: 12, color: muted),
                           ),
                         ],
-                        if (_updateResult!.hasUpdate) ...[
+                        if (_updateResult!.hasUpdate && !isIosPlatform) ...[
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
                             onPressed: () {

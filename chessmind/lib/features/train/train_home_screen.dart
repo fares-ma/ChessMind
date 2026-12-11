@@ -1241,15 +1241,16 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
           isAr: isAr,
         ),
         const SizedBox(height: 14),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 10,
+          runSpacing: 8,
           children: [
             OutlinedButton.icon(
               onPressed: () => context.push('/opening-tree'),
               icon: const Icon(Icons.account_tree_outlined, size: 17),
               label: Text(isAr ? 'شجرة الافتتاحيات' : 'Explorer Tree'),
             ),
-            const SizedBox(width: 10),
             OutlinedButton.icon(
               onPressed: () => context.push('/flash-positions'),
               icon: const Icon(Icons.flash_on_outlined, size: 17),

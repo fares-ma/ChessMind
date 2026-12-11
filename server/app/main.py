@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint implementing all 11 /v1 endpoints."""
+"""ChessMind unified FastAPI backend (Auth, Sync, Stockfish Engine, Puzzles, Openings, Syzygy, AI Coach, Multiplayer, Social, Friend Play, Releases & Landing)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -85,6 +86,8 @@ from .share_viewer import render_shared_game_html
 from .syzygy import SyzygyService
 from .sync_merge import default_sync_state, merge_sync_state
 
+logger = logging.getLogger("chessmind.server")
+
 
 def _error_response(
     status_code: int,
@@ -142,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await pool.stop()
 
     app = FastAPI(title="ChessMind Unified Backend", version="2.2.0", lifespan=lifespan)
+    app.state.mp_hub = mp_hub
 
     static_dir = os.path.join(os.path.dirname(__file__), "static")
     if os.path.isdir(static_dir):
@@ -256,7 +260,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/v1/health")
     async def get_health(request: Request):
         try:
-            c = db.counts()
+            c = await asyncio.to_thread(db.counts)
         except Exception:
             req_id = getattr(request.state, "request_id", f"req_{uuid.uuid4().hex[:12]}")
             return _error_response(503, "INTERNAL_ERROR", "Database temporarily unavailable.", req_id, retry_after_ms=2000)
@@ -286,7 +290,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/v1/auth/guest", response_model=AuthResponse)
     async def post_auth_guest(req: GuestAuthRequest, request: Request):
         auth.check_ip_rate_limit(request)
-        user, token, new_secret = db.provision_guest(
+        user, token, new_secret = await asyncio.to_thread(
+            db.provision_guest,
             device_id=req.device_id,
             client_app=req.client_app,
             platform=req.platform,
@@ -310,7 +315,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         recovery_code = generate_recovery_code()
         rec_hash = hash_recovery_code(recovery_code)
 
-        user, token, merged_ts, merged_state = db.register_user_with_merge(
+        user, token, merged_ts, merged_state = await asyncio.to_thread(
+            db.register_user_with_merge,
             email=email,
             password_hash=pw_hash,
             recovery_code_hash=rec_hash,
@@ -339,7 +345,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_auth_login(req: LoginRequest, request: Request):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
-        user = db.get_user_auth_by_email(email)
+        user = await asyncio.to_thread(db.get_user_auth_by_email, email)
         stored_pw = user.get("password_hash") if user is not None else None
         ok = await asyncio.to_thread(verify_password, req.password, stored_pw)
         if user is None or not ok:
@@ -348,11 +354,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         guest_uid: str | None = None
         guest_raw = req.guest_token.strip() if req.guest_token and req.guest_token.strip() else None
         if guest_raw:
-            g_user = db.lookup_session_user(guest_raw)
+            g_user = await asyncio.to_thread(db.lookup_session_user, guest_raw)
             if g_user is not None and g_user.get("account_type") == "guest":
                 guest_uid = str(g_user["user_id"])
 
-        merged_ts, merged_state = db.merge_guest_and_client_into_account(
+        merged_ts, merged_state = await asyncio.to_thread(
+            db.merge_guest_and_client_into_account,
             target_user_id=str(user["user_id"]),
             guest_user_id=guest_uid,
             client_updated_at=req.client_updated_at,
@@ -360,9 +367,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             merge_fn=merge_sync_state,
         )
         if guest_raw and guest_uid is not None:
-            db.revoke_session(guest_raw)
+            await asyncio.to_thread(db.revoke_session, guest_raw)
 
-        token = db.create_session(
+        token = await asyncio.to_thread(
+            db.create_session,
             user_id=str(user["user_id"]),
             device_id=req.device_id,
             client_app=req.client_app,
@@ -399,13 +407,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if user_info.get("account_type") != "registered":
             raise ApiError(400, "VALIDATION_ERROR", "Password change requires a registered account.")
         uid = str(user_info["user_id"])
-        full_user = db.get_user_auth_by_id(uid)
+        full_user = await asyncio.to_thread(db.get_user_auth_by_id, uid)
         stored_pw = full_user.get("password_hash") if full_user is not None else None
         ok = await asyncio.to_thread(verify_password, req.current_password, stored_pw)
         if full_user is None or not ok:
             raise ApiError(401, "INVALID_CREDENTIALS", "Current password is incorrect.")
         new_hash = await asyncio.to_thread(hash_password, req.new_password)
-        db.update_user_credentials(
+        await asyncio.to_thread(
+            db.update_user_credentials,
             user_id=uid,
             new_password_hash=new_hash,
             revoke_other_sessions=True,
@@ -420,14 +429,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         new_pw_hash = await asyncio.to_thread(hash_password, req.new_password)
         next_recovery_code = generate_recovery_code()
         next_recovery_hash = hash_recovery_code(next_recovery_code)
-        user = db.verify_and_consume_recovery_code(
+        user = await asyncio.to_thread(
+            db.verify_and_consume_recovery_code,
             email=email,
             recovery_code=req.recovery_code,
             new_password_hash=new_pw_hash,
             next_recovery_code_hash=next_recovery_hash,
         )
         uid = str(user["user_id"])
-        token = db.create_session(
+        token = await asyncio.to_thread(
+            db.create_session,
             user_id=uid,
             device_id=req.device_id,
             client_app=req.client_app,
@@ -447,7 +458,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_auth_logout(user_info: dict = Depends(require_user_details)):
         raw_tok = user_info.get("raw_token")
         if raw_tok and user_info.get("account_type") in ("guest", "registered"):
-            db.revoke_session(str(raw_tok))
+            await asyncio.to_thread(db.revoke_session, str(raw_tok))
         return {"status": "ok"}
 
     @app.delete("/v1/account")
@@ -460,7 +471,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # End live games first so their results are persisted (and the
         # opponent is notified) before the account rows are anonymised.
         await mp_hub.forfeit_user(uid)
-        db.delete_user_account(uid)
+        await asyncio.to_thread(db.delete_user_account, uid)
         return {"status": "deleted"}
 
     @app.get("/v1/auth/providers")
@@ -535,9 +546,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.get(
+                resp = await client.post(
                     "https://oauth2.googleapis.com/tokeninfo",
-                    params={"id_token": req.id_token},
+                    data={"id_token": req.id_token},
                 )
         except Exception as exc:
             raise ApiError(502, "UPSTREAM_ERROR", "Google token verification unavailable.") from exc
@@ -572,7 +583,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         email_verified = str(info.get("email_verified") or "").strip().lower() == "true" or info.get("email_verified") is True
         if not email_verified:
             raise ApiError(401, "INVALID_CREDENTIALS", "Google email is not verified.")
-        user, token = db.oauth_login_or_register(
+        user, token = await asyncio.to_thread(
+            db.oauth_login_or_register,
             provider="google",
             sub=sub,
             email=info.get("email"),
@@ -582,7 +594,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             client_app=req.client_app,
             platform=req.platform,
         )
-        merged_ts, merged_state = _merge_oauth_guest(
+        merged_ts, merged_state = await asyncio.to_thread(
+            _merge_oauth_guest,
             target_user_id=str(user["user_id"]),
             guest_token=req.guest_token,
             client_updated_at=req.client_updated_at,
@@ -704,7 +717,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             or str(claims.get("email_verified") or "").strip().lower() == "true"
         )
 
-        user, token = db.oauth_login_or_register(
+        user, token = await asyncio.to_thread(
+            db.oauth_login_or_register,
             provider="apple",
             sub=sub,
             email=claims.get("email") if apple_email_verified else None,
@@ -714,7 +728,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             client_app=req.client_app,
             platform=req.platform,
         )
-        merged_ts, merged_state = _merge_oauth_guest(
+        merged_ts, merged_state = await asyncio.to_thread(
+            _merge_oauth_guest,
             target_user_id=str(user["user_id"]),
             guest_token=req.guest_token,
             client_updated_at=req.client_updated_at,
@@ -744,13 +759,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "كود استعادة كلمة المرور في تشيس مايند: "
                 f"{code}\n"
             )
-            with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=10) as smtp:
-                smtp.starttls(context=ssl.create_default_context())
-                if cfg.smtp_user and cfg.smtp_password:
-                    smtp.login(cfg.smtp_user, cfg.smtp_password)
-                smtp.send_message(msg)
+            tls_ctx = ssl.create_default_context()
+            if cfg.smtp_port == 465:
+                with smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, timeout=10, context=tls_ctx) as smtp:
+                    if cfg.smtp_user and cfg.smtp_password:
+                        smtp.login(cfg.smtp_user, cfg.smtp_password)
+                    smtp.send_message(msg)
+            else:
+                with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=10) as smtp:
+                    smtp.starttls(context=tls_ctx)
+                    if cfg.smtp_user and cfg.smtp_password:
+                        smtp.login(cfg.smtp_user, cfg.smtp_password)
+                    smtp.send_message(msg)
             return True
-        except Exception:
+        except Exception as exc:
+            logger.warning("Password reset email delivery failed (%s)", type(exc).__name__)
             return False
 
     @app.post("/v1/auth/password/forgot")
@@ -761,7 +784,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
-        created = db.create_password_reset_code(email)
+        created = await asyncio.to_thread(db.create_password_reset_code, email)
         smtp_ready = bool(cfg.smtp_host)
         dev_code: str | None = None
         if created is not None:
@@ -785,9 +808,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
         new_pw_hash = await asyncio.to_thread(hash_password, req.new_password)
-        user = db.consume_password_reset_code(email, req.code, new_pw_hash)
+        user = await asyncio.to_thread(db.consume_password_reset_code, email, req.code, new_pw_hash)
         uid = str(user["user_id"])
-        token = db.create_session(
+        token = await asyncio.to_thread(
+            db.create_session,
             user_id=uid,
             device_id=req.device_id,
             client_app=req.client_app,
@@ -847,7 +871,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         offset: int = Query(default=0, ge=0, le=250000),
         seed: int | None = Query(default=None, ge=-2147483648, le=2147483647),
     ):
-        return db.query_puzzles(
+        return await asyncio.to_thread(
+            db.query_puzzles,
             theme=theme,
             min_elo=min_elo,
             max_elo=max_elo,
@@ -871,7 +896,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(default=25, ge=1, le=100),
         offset: int = Query(default=0, ge=0, le=1000000),
     ):
-        return db.search_openings(
+        return await asyncio.to_thread(
+            db.search_openings,
             q=q,
             fen=fen,
             moves_uci=moves_uci,
@@ -911,7 +937,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def get_landing():
-        counts = db.counts()
+        counts = await asyncio.to_thread(db.counts)
         release = _current_release()
         return HTMLResponse(
             content=render_landing_html(
@@ -1051,7 +1077,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 cached=True,
             )
 
-        db_hit = db.get_cached_ai_coach(cache_key)
+        db_hit = await asyncio.to_thread(db.get_cached_ai_coach, cache_key)
         if db_hit is not None:
             ans_cached, model_cached = db_hit
             ai_coach_cache[cache_key] = ans_cached
@@ -1073,7 +1099,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 else "Default AI Coach is currently unavailable — you can switch the model or add your own AI API key in Settings.",
             )
 
-        user_id, ip_key = _consume_ai_quotas(user_info, request, req.locale)
+        user_id, ip_key = await asyncio.to_thread(_consume_ai_quotas, user_info, request, req.locale)
 
         try:
             async with httpx.AsyncClient(timeout=32.0) as client:
@@ -1095,7 +1121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                 )
         except Exception:
-            _refund_ai_quotas(user_id, ip_key)
+            await asyncio.to_thread(_refund_ai_quotas, user_id, ip_key)
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
@@ -1105,7 +1131,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         if resp.status_code < 200 or resp.status_code >= 300:
-            _refund_ai_quotas(user_id, ip_key)
+            await asyncio.to_thread(_refund_ai_quotas, user_id, ip_key)
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
@@ -1123,7 +1149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             answer = ""
 
         if not answer:
-            _refund_ai_quotas(user_id, ip_key)
+            await asyncio.to_thread(_refund_ai_quotas, user_id, ip_key)
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
@@ -1136,7 +1162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if len(ai_coach_cache) > 512:
             ai_coach_cache.popitem(last=False)
         try:
-            db.put_cached_ai_coach(cache_key, answer, cfg.ai_model)
+            await asyncio.to_thread(db.put_cached_ai_coach, cache_key, answer, cfg.ai_model)
         except Exception:
             pass
 
@@ -1157,7 +1183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cached_ans = ai_coach_cache.get(cache_key)
         cached_model = cfg.ai_model
         if cached_ans is None:
-            db_hit = db.get_cached_ai_coach(cache_key)
+            db_hit = await asyncio.to_thread(db.get_cached_ai_coach, cache_key)
             if db_hit is not None:
                 cached_ans, cached_model = db_hit
                 ai_coach_cache[cache_key] = cached_ans
@@ -1173,7 +1199,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not cfg.ai_api_key:
             raise ApiError(503, "AI_SERVICE_UNAVAILABLE", "AI Coach unavailable.")
 
-        user_id, ip_key = _consume_ai_quotas(user_info, request, req.locale)
+        user_id, ip_key = await asyncio.to_thread(_consume_ai_quotas, user_info, request, req.locale)
 
         async def _upstream_sse():
             buf: list[str] = []
@@ -1260,7 +1286,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     yield f"data: {json.dumps({'delta': pending, 'model': cfg.ai_model}, ensure_ascii=False)}\n\n"
             except BaseException as exc:
                 if not emitted_any:
-                    _refund_ai_quotas(user_id, ip_key)
+                    await asyncio.to_thread(_refund_ai_quotas, user_id, ip_key)
                 if isinstance(exc, Exception):
                     yield f"data: {json.dumps({'error': type(exc).__name__, 'done': True})}\n\n"
                     return
@@ -1272,18 +1298,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if len(ai_coach_cache) > 512:
                     ai_coach_cache.popitem(last=False)
                 try:
-                    db.put_cached_ai_coach(cache_key, full_answer, cfg.ai_model)
+                    await asyncio.to_thread(db.put_cached_ai_coach, cache_key, full_answer, cfg.ai_model)
                 except Exception:
                     pass
             else:
-                _refund_ai_quotas(user_id, ip_key)
+                await asyncio.to_thread(_refund_ai_quotas, user_id, ip_key)
             yield f"data: {json.dumps({'done': True, 'cached': False, 'model': cfg.ai_model}, ensure_ascii=False)}\n\n"
 
         return StreamingResponse(_upstream_sse(), media_type="text/event-stream")
 
     @app.get("/v1/sync")
     async def get_sync(user_id: str = Depends(require_user)):
-        initialized, server_ts, state = db.read_sync_state(user_id)
+        initialized, server_ts, state = await asyncio.to_thread(db.read_sync_state, user_id)
         return {
             "schema_version": 1,
             "initialized": initialized,
@@ -1293,7 +1319,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/v1/sync")
     async def post_sync(req: SyncPushRequest, user_id: str = Depends(require_user)):
-        new_ts, merged_state, conflicts = db.transactional_merge_sync(
+        new_ts, merged_state, conflicts = await asyncio.to_thread(
+            db.transactional_merge_sync,
             user_id,
             lambda s_ts, s_state: merge_sync_state(s_ts, s_state, req.client_updated_at, req.state),
         )
@@ -1597,7 +1624,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         today = datetime.now(timezone.utc).date()
         if abs((datetime.strptime(day_utc, "%Y-%m-%d").date() - today).days) > 1:
             raise ApiError(422, "VALIDATION_ERROR", "Attempts are only accepted for the current daily puzzle.")
-        return db.record_daily_attempt(
+        return await asyncio.to_thread(
+            db.record_daily_attempt,
             day_utc=day_utc,
             user_id=user_id,
             solved=req.solved,
@@ -1608,7 +1636,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/v1/daily/stats")
     async def get_daily_stats_endpoint(day_utc: str | None = None, user_id: str = Depends(require_user)):
         day = _validate_day_utc(day_utc)
-        return db.get_daily_stats(day, user_id)
+        return await asyncio.to_thread(db.get_daily_stats, day, user_id)
 
     @app.get("/auth/lichess", response_class=HTMLResponse)
     async def get_lichess_oauth_callback(
@@ -1669,7 +1697,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if mv not in b.legal_moves:
                 raise ApiError(422, "VALIDATION_ERROR", "PGN contains illegal moves.")
             b.push(mv)
-        created = db.create_shared_game(
+        created = await asyncio.to_thread(
+            db.create_shared_game,
             user_id=user_id,
             title=req.title,
             white=req.white,
@@ -1691,14 +1720,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/v1/games/share/{share_id}")
     async def get_shared_game_json(share_id: str):
-        row = db.get_shared_game(share_id)
+        row = await asyncio.to_thread(db.get_shared_game, share_id)
         if row is None:
             raise ApiError(404, "NOT_FOUND", "Shared game not found.")
         return row
 
     @app.get("/g/{share_id}", response_class=HTMLResponse)
     async def get_shared_game_page(share_id: str):
-        row = db.get_shared_game(share_id)
+        row = await asyncio.to_thread(db.get_shared_game, share_id)
         if row is None:
             return HTMLResponse("<h1>404 - Shared game not found</h1>", status_code=404)
         return HTMLResponse(render_shared_game_html(row), status_code=200)
@@ -1711,7 +1740,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(default=20, ge=1, le=30),
         user_id: str = Depends(require_user),
     ):
-        items = db.search_users(q, user_id, limit=limit)
+        items = await asyncio.to_thread(db.search_users, q, user_id, limit=limit)
         status_map = await mp_hub.get_online_status_map()
         for it in items:
             it["presence"] = status_map.get(str(it["user_id"]), "offline")
@@ -1720,19 +1749,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/v1/social/friends")
     async def get_social_friends(user_id: str = Depends(require_user)):
         status_map = await mp_hub.get_online_status_map()
-        return db.list_friends_and_requests(user_id, online_status_map=status_map)
+        return await asyncio.to_thread(db.list_friends_and_requests, user_id, online_status_map=status_map)
 
     @app.post("/v1/social/friends/request")
     async def post_social_friend_request(req: FriendRequestBody, user_id: str = Depends(require_user)):
-        return db.send_friend_request(user_id, req.to_user_id)
+        return await asyncio.to_thread(db.send_friend_request, user_id, req.to_user_id)
 
     @app.post("/v1/social/friends/respond")
     async def post_social_friend_respond(req: FriendRespondBody, user_id: str = Depends(require_user)):
-        return db.respond_friend_request(user_id, req.requester_user_id, req.accept)
+        return await asyncio.to_thread(db.respond_friend_request, user_id, req.requester_user_id, req.accept)
 
     @app.delete("/v1/social/friends/{friend_user_id}")
     async def delete_social_friend(friend_user_id: str, user_id: str = Depends(require_user)):
-        return db.remove_friend(user_id, friend_user_id)
+        return await asyncio.to_thread(db.remove_friend, user_id, friend_user_id)
 
     @app.get("/v1/social/leaderboard")
     async def get_social_leaderboard(
@@ -1754,11 +1783,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(default=40, ge=1, le=80),
         user_id: str = Depends(require_user),
     ):
-        return {"items": db.list_clubs(user_id, q=q, limit=limit)}
+        items = await asyncio.to_thread(db.list_clubs, user_id, q=q, limit=limit)
+        return {"items": items}
 
     @app.post("/v1/social/clubs", status_code=201)
     async def post_social_create_club(req: CreateClubRequest, user_id: str = Depends(require_user)):
-        return db.create_club(
+        return await asyncio.to_thread(
+            db.create_club,
             owner_user_id=user_id,
             name=req.name,
             description=req.description,
@@ -1768,18 +1799,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/v1/social/clubs/{club_id}")
     async def get_social_club_detail(club_id: str, user_id: str = Depends(require_user)):
-        detail = db.get_club_detail(club_id, viewer_user_id=user_id)
+        detail = await asyncio.to_thread(db.get_club_detail, club_id, viewer_user_id=user_id)
         if detail is None:
             raise ApiError(404, "CLUB_NOT_FOUND", "Club not found.")
         return detail
 
     @app.post("/v1/social/clubs/{club_id}/join")
     async def post_social_join_club(club_id: str, user_id: str = Depends(require_user)):
-        return db.join_club(club_id, user_id)
+        return await asyncio.to_thread(db.join_club, club_id, user_id)
 
     @app.post("/v1/social/clubs/{club_id}/leave")
     async def post_social_leave_club(club_id: str, user_id: str = Depends(require_user)):
-        return db.leave_club(club_id, user_id)
+        return await asyncio.to_thread(db.leave_club, club_id, user_id)
 
     @app.post("/v1/social/clubs/{club_id}/messages", status_code=201)
     async def post_social_club_message(
@@ -1798,7 +1829,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if len(club_msg_times) > 5000:
             club_msg_times.clear()
-        return db.post_club_message(club_id, user_id, req.body)
+        return await asyncio.to_thread(db.post_club_message, club_id, user_id, req.body)
 
     # --- Friends play: "beat my boss result" + puzzles sent to a friend ---
 

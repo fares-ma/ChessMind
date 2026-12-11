@@ -49,7 +49,7 @@ jobs:
 
       - name: Build iOS Release (ARM64, No Codesign)
         working-directory: chessmind
-        run: flutter build ios --release --no-codesign --build-name=8.9.0 --build-number=17
+        run: flutter build ios --release --no-codesign --build-name=9.0.0 --build-number=18
 
       - name: Verify Offline Assets, Native Rust Symbols & Package Unsigned IPA
         working-directory: chessmind/build/ios/iphoneos
@@ -58,15 +58,15 @@ jobs:
           test -f Runner.app/Frameworks/App.framework/flutter_assets/assets/data/chessmind_opening_book.bin.gz
           test -f Runner.app/Frameworks/App.framework/flutter_assets/assets/engine/nn-1a298aa575a0.nnue
           nm Runner.app/Runner | grep -E "cm_abi_version|cm_analyze_move|cm_boss_init_stage"
-          rm -rf Payload ChessMind-v8.9-iPhone-unsigned.ipa
+          rm -rf Payload ChessMind-v9.0-iPhone-unsigned.ipa
           mkdir -p Payload
           cp -r Runner.app Payload/Runner.app
-          zip -r -9 ChessMind-v8.9-iPhone-unsigned.ipa Payload
-          ls -lh ChessMind-v8.9-iPhone-unsigned.ipa
+          zip -r -9 ChessMind-v9.0-iPhone-unsigned.ipa Payload
+          ls -lh ChessMind-v9.0-iPhone-unsigned.ipa
 
       - name: Upload Personal iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChessMind-v8.9-iPhone-unsigned-ipa
-          path: chessmind/build/ios/iphoneos/ChessMind-v8.9-iPhone-unsigned.ipa
+          name: ChessMind-v9.0-iPhone-unsigned-ipa
+          path: chessmind/build/ios/iphoneos/ChessMind-v9.0-iPhone-unsigned.ipa
           retention-days: 30

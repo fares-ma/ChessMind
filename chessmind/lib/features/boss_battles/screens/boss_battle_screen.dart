@@ -340,9 +340,16 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
       _ => null,
     };
     final nextStageMeta = nextId != null ? BossCatalog.byId(nextId) : null;
+    final nextUnlocked = nextStageMeta != null &&
+        ((ref.read(sharedPreferencesProvider).getBool(kBossFreePlayKey) ??
+                false) ||
+            ref
+                .read(userStatsProvider)
+                .isBossStageUnlocked(nextStageMeta.id.wire));
     final canAdvance = ui.state.outcome == BossOutcome.whiteWin &&
         nextStageMeta != null &&
-        nextStageMeta.isPlayableInCurrentBuild;
+        nextStageMeta.isPlayableInCurrentBuild &&
+        nextUnlocked;
 
     showDialog<void>(
       context: context,

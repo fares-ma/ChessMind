@@ -1605,12 +1605,18 @@ class Database(FriendPlayMixin):
         prefix: str = "cm_usr_",
     ) -> str:
         now = self._now_utc_iso()
+        now_ts = int(time.time())
         exp_ts = self._session_expiry_ts()
         raw_token = f"{prefix}{secrets.token_hex(24)}"
         tok_hash = self._hash_token(raw_token)
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "DELETE FROM auth_sessions WHERE expires_at IS NOT NULL AND expires_at < ?",
+                    (now_ts - 86400 * 7,),
+                )
                 conn.execute(
                     """
                     INSERT INTO auth_sessions (
@@ -1622,6 +1628,9 @@ class Database(FriendPlayMixin):
                 )
                 conn.commit()
                 return raw_token
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -2103,6 +2112,7 @@ class Database(FriendPlayMixin):
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 existing = conn.execute(
                     "SELECT solved FROM daily_puzzle_attempts WHERE day_utc = ? AND user_id = ?",
                     (day_utc, user_id),
@@ -2115,7 +2125,10 @@ class Database(FriendPlayMixin):
                         """,
                         (day_utc, user_id, 1 if solved else 0, max(100, int(time_ms)), max(0, int(mistakes)), now),
                     )
-                    conn.commit()
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
         return self.get_daily_stats(day_utc, user_id)
@@ -2185,6 +2198,7 @@ class Database(FriendPlayMixin):
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 share_id = ""
                 for _ in range(8):
                     cand = re.sub(r"[^A-Za-z0-9]", "", secrets.token_urlsafe(9))[:10]
@@ -2214,6 +2228,9 @@ class Database(FriendPlayMixin):
                     "black_accuracy": black_accuracy,
                     "created_at": now,
                 }
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -2310,6 +2327,7 @@ class Database(FriendPlayMixin):
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 target = conn.execute("SELECT user_id, display_name FROM users WHERE user_id = ?", (to_id,)).fetchone()
                 if target is None:
                     raise ApiError(404, "USER_NOT_FOUND", "Player account not found.")
@@ -2326,6 +2344,7 @@ class Database(FriendPlayMixin):
                 if (existing_direct and existing_direct["status"] == "accepted") or (
                     existing_rev and existing_rev["status"] == "accepted"
                 ):
+                    conn.commit()
                     return {"status": "accepted", "user_id": to_id}
 
                 if existing_rev and existing_rev["status"] == "pending":
@@ -2337,6 +2356,7 @@ class Database(FriendPlayMixin):
                     return {"status": "accepted", "user_id": to_id}
 
                 if existing_direct and existing_direct["status"] == "pending":
+                    conn.commit()
                     return {"status": "pending", "user_id": to_id}
 
                 pending_out = conn.execute(
@@ -2360,6 +2380,9 @@ class Database(FriendPlayMixin):
                 )
                 conn.commit()
                 return {"status": "pending", "user_id": to_id}
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -2368,6 +2391,7 @@ class Database(FriendPlayMixin):
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
                     "SELECT id FROM friendships WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'",
                     (requester_id, user_id),
@@ -2383,6 +2407,9 @@ class Database(FriendPlayMixin):
                     conn.execute("DELETE FROM friendships WHERE id = ?", (row["id"],))
                 conn.commit()
                 return {"status": "accepted" if accept else "declined", "user_id": requester_id}
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -2390,6 +2417,7 @@ class Database(FriendPlayMixin):
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     """
                     DELETE FROM friendships
@@ -2399,6 +2427,9 @@ class Database(FriendPlayMixin):
                 )
                 conn.commit()
                 return {"status": "removed", "user_id": other_id}
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -3035,6 +3066,7 @@ class Database(FriendPlayMixin):
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 club = conn.execute(
                     "SELECT club_id, is_public FROM clubs WHERE club_id = ?",
                     (club_id,),
@@ -3052,6 +3084,9 @@ class Database(FriendPlayMixin):
                     (club_id, user_id, now),
                 )
                 conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
         return self.get_club_detail(club_id, viewer_user_id=user_id)  # type: ignore[return-value]
@@ -3105,6 +3140,7 @@ class Database(FriendPlayMixin):
         with self._sync_lock:
             conn = self.connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 club = conn.execute("SELECT club_id FROM clubs WHERE club_id = ?", (club_id,)).fetchone()
                 if club is None:
                     raise ApiError(404, "CLUB_NOT_FOUND", "Club not found.")
@@ -3128,6 +3164,9 @@ class Database(FriendPlayMixin):
                     "body": clean[:400],
                     "created_at": now,
                 }
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 

@@ -1164,7 +1164,7 @@ class StockfishEngineService implements ChessEngineService {
     if (bot.elo < 1320) {
       final lines = await evaluateMultiPv(
         fen,
-        multiPv: 6,
+        multiPv: 5,
         depth: bot.depth.clamp(2, 6),
         moveTimeMs: bot.moveTimeMs,
         isChess960: isChess960,

@@ -794,6 +794,7 @@ class _LearningRoadmapScreenState
                       final route = kLearningRoadmapStages[i].actionRoute;
                       if (route == '/games' ||
                           route == '/review' ||
+                          route == '/puzzles' ||
                           route == '/play' ||
                           route == '/train') {
                         context.go(route == '/review' ? '/games' : route);

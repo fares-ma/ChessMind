@@ -246,6 +246,81 @@
         "title": "AuthResponse",
         "type": "object"
       },
+      "BossChallengeCreateRequest": {
+        "properties": {
+          "best_turns": {
+            "default": 0,
+            "maximum": 999.0,
+            "minimum": 0.0,
+            "title": "Best Turns",
+            "type": "integer"
+          },
+          "stage_id": {
+            "enum": [
+              "hex_king",
+              "alien_pawn",
+              "arcane_boss",
+              "alien_ufo",
+              "the_wall"
+            ],
+            "title": "Stage Id",
+            "type": "string"
+          },
+          "stars": {
+            "default": 0,
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Stars",
+            "type": "integer"
+          },
+          "to_user_id": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "To User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to_user_id",
+          "stage_id"
+        ],
+        "title": "BossChallengeCreateRequest",
+        "type": "object"
+      },
+      "BossRecordReport": {
+        "properties": {
+          "best_turns": {
+            "default": 0,
+            "maximum": 999.0,
+            "minimum": 0.0,
+            "title": "Best Turns",
+            "type": "integer"
+          },
+          "stage_id": {
+            "enum": [
+              "hex_king",
+              "alien_pawn",
+              "arcane_boss",
+              "alien_ufo",
+              "the_wall"
+            ],
+            "title": "Stage Id",
+            "type": "string"
+          },
+          "stars": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Stars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stage_id",
+          "stars"
+        ],
+        "title": "BossRecordReport",
+        "type": "object"
+      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -884,6 +959,45 @@
         "title": "MpCreateRoomRequest",
         "type": "object"
       },
+      "MpGameActionRequest": {
+        "description": "REST fallback for in-game actions when a WebSocket cannot be opened.",
+        "properties": {
+          "type": {
+            "enum": [
+              "move",
+              "resign",
+              "abort",
+              "offer_draw",
+              "accept_draw",
+              "decline_draw",
+              "claim_timeout",
+              "offer_rematch",
+              "accept_rematch"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "uci": {
+            "anyOf": [
+              {
+                "maxLength": 5,
+                "minLength": 4,
+                "pattern": "^[a-h][1-8][a-h][1-8][qrbn]?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uci"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "MpGameActionRequest",
+        "type": "object"
+      },
       "MpJoinRoomRequest": {
         "properties": {
           "display_name": {
@@ -1145,6 +1259,98 @@
           "id_token"
         ],
         "title": "OAuthGoogleRequest",
+        "type": "object"
+      },
+      "PuzzleShareCreateRequest": {
+        "properties": {
+          "fen": {
+            "maxLength": 100,
+            "minLength": 10,
+            "title": "Fen",
+            "type": "string"
+          },
+          "moves_uci": {
+            "items": {
+              "maxLength": 5,
+              "minLength": 4,
+              "pattern": "^[a-h][1-8][a-h][1-8][qrbnQRBN]?$",
+              "type": "string"
+            },
+            "maxItems": 40,
+            "minItems": 2,
+            "title": "Moves Uci",
+            "type": "array"
+          },
+          "puzzle_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_\\-:.]+$",
+            "title": "Puzzle Id",
+            "type": "string"
+          },
+          "rating": {
+            "default": 0,
+            "maximum": 4000.0,
+            "minimum": 0.0,
+            "title": "Rating",
+            "type": "integer"
+          },
+          "themes": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Themes",
+            "type": "array"
+          },
+          "to_user_id": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "To User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to_user_id",
+          "puzzle_id",
+          "fen",
+          "moves_uci"
+        ],
+        "title": "PuzzleShareCreateRequest",
+        "type": "object"
+      },
+      "PuzzleShareResultRequest": {
+        "properties": {
+          "revealed": {
+            "default": false,
+            "title": "Revealed",
+            "type": "boolean"
+          },
+          "solved": {
+            "title": "Solved",
+            "type": "boolean"
+          },
+          "time_ms": {
+            "default": 0,
+            "maximum": 3600000.0,
+            "minimum": 0.0,
+            "title": "Time Ms",
+            "type": "integer"
+          },
+          "wrong_moves": {
+            "default": 0,
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Wrong Moves",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "solved"
+        ],
+        "title": "PuzzleShareResultRequest",
         "type": "object"
       },
       "RecoverPasswordRequest": {
@@ -1738,6 +1944,67 @@
           }
         },
         "summary": "Get Shared Game Page"
+      }
+    },
+    "/v1/account": {
+      "delete": {
+        "description": "In-app account deletion (Apple 5.1.1(v) / Google Play policy):\nremoves the account, all sessions and all synced/social data.",
+        "operationId": "delete_account_v1_account_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Account"
       }
     },
     "/v1/ai/coach": {
@@ -3011,6 +3278,67 @@
         "summary": "Get Health"
       }
     },
+    "/v1/mp/active": {
+      "get": {
+        "description": "The caller's live game (or open waiting room), for resuming after a\npage refresh / app restart. ``game`` is null when there is none.",
+        "operationId": "get_mp_active_v1_mp_active_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mp Active"
+      }
+    },
     "/v1/mp/games/{game_id}": {
       "get": {
         "operationId": "get_mp_game_v1_mp_games__game_id__get",
@@ -3078,6 +3406,85 @@
           }
         },
         "summary": "Get Mp Game"
+      }
+    },
+    "/v1/mp/games/{game_id}/action": {
+      "post": {
+        "operationId": "post_mp_game_action_v1_mp_games__game_id__action_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MpGameActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Mp Game Action"
       }
     },
     "/v1/mp/history": {
@@ -3948,6 +4355,291 @@
         "summary": "Get Release Manifest"
       }
     },
+    "/v1/social/boss-challenges": {
+      "get": {
+        "operationId": "get_boss_challenges_v1_social_boss_challenges_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "friend_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 2,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Friend User Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Boss Challenges"
+      },
+      "post": {
+        "operationId": "post_boss_challenge_v1_social_boss_challenges_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BossChallengeCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Boss Challenge"
+      }
+    },
+    "/v1/social/boss-challenges/{challenge_id}": {
+      "delete": {
+        "operationId": "delete_boss_challenge_v1_social_boss_challenges__challenge_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "title": "Challenge Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Boss Challenge"
+      }
+    },
+    "/v1/social/boss-records": {
+      "post": {
+        "operationId": "post_boss_record_v1_social_boss_records_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BossRecordReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Boss Record"
+      }
+    },
     "/v1/social/clubs": {
       "get": {
         "operationId": "get_social_clubs_v1_social_clubs_get",
@@ -3959,6 +4651,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 64,
                   "type": "string"
                 },
                 {
@@ -4739,6 +5432,282 @@
           }
         },
         "summary": "Get Social Leaderboard"
+      }
+    },
+    "/v1/social/puzzle-shares": {
+      "get": {
+        "operationId": "get_puzzle_shares_v1_social_puzzle_shares_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Puzzle Shares"
+      },
+      "post": {
+        "operationId": "post_puzzle_share_v1_social_puzzle_shares_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PuzzleShareCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Puzzle Share"
+      }
+    },
+    "/v1/social/puzzle-shares/{share_id}/result": {
+      "post": {
+        "operationId": "post_puzzle_share_result_v1_social_puzzle_shares__share_id__result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PuzzleShareResultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Puzzle Share Result"
+      }
+    },
+    "/v1/social/rivalry/{friend_user_id}": {
+      "get": {
+        "operationId": "get_social_rivalry_v1_social_rivalry__friend_user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "friend_user_id",
+            "required": true,
+            "schema": {
+              "title": "Friend User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-chessmind-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Chessmind-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Social Rivalry"
       }
     },
     "/v1/social/users/search": {

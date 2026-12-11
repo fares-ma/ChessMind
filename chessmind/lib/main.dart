@@ -71,9 +71,19 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
   }
 
   void _navigateNotificationRoute(String route) {
-    if (!mounted || route.trim().isEmpty) return;
+    final normalized = route.trim();
+    if (!mounted || normalized.isEmpty) return;
     try {
-      ref.read(appRouterProvider).push(route.trim());
+      final router = ref.read(appRouterProvider);
+      if (normalized == '/train' ||
+          normalized == '/puzzles' ||
+          normalized == '/play' ||
+          normalized == '/games' ||
+          normalized == '/review') {
+        router.go(normalized == '/review' ? '/games' : normalized);
+      } else {
+        router.push(normalized);
+      }
     } catch (_) {}
   }
 
@@ -111,7 +121,7 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
     if (!isFlutterTestEnv && mounted) {
       ref.read(lotusCoursesDatabaseProvider.future).ignore();
       ref.read(dailyPuzzleProvider.future).ignore();
-      if (!kIsWeb) {
+      if (!kIsWeb && !isIosPlatform) {
         ref.read(availableUpdateProvider.notifier).checkSilentlyIfDue().ignore();
       }
     }
@@ -213,9 +223,18 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
       ),
       themeMode: settings.themeMode,
       routerConfig: router,
-      builder: (context, child) => LivePreviewFrame(
-        child: child ?? const SizedBox.shrink(),
-      ),
+      builder: (context, child) {
+        final body = LivePreviewFrame(
+          child: child ?? const SizedBox.shrink(),
+        );
+        if (!settings.reduceVisualEffects) return body;
+        final mq = MediaQuery.of(context);
+        if (mq.disableAnimations) return body;
+        return MediaQuery(
+          data: mq.copyWith(disableAnimations: true),
+          child: body,
+        );
+      },
     );
   }
 }

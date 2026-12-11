@@ -41,10 +41,16 @@ import UserNotifications
   func handleIncomingUrl(_ url: URL) -> Bool {
     let raw = url.absoluteString
     if raw.lowercased().hasPrefix("chessmind://auth") {
+      pendingOAuthCallbackUri = raw
       if let ch = oauthChannel {
-        ch.invokeMethod("onCallback", arguments: raw)
-      } else {
-        pendingOAuthCallbackUri = raw
+        ch.invokeMethod("onCallback", arguments: raw) { [weak self] response in
+          if !(response is FlutterError),
+             (response as AnyObject?) !== (FlutterMethodNotImplemented as AnyObject) {
+            if self?.pendingOAuthCallbackUri == raw {
+              self?.pendingOAuthCallbackUri = nil
+            }
+          }
+        }
       }
       return true
     }
@@ -70,10 +76,16 @@ import UserNotifications
   ) {
     let userInfo = response.notification.request.content.userInfo
     if let route = userInfo["route"] as? String, !route.isEmpty {
+      pendingNotificationRoute = route
       if let ch = reminderChannel {
-        ch.invokeMethod("onNotificationRoute", arguments: route)
-      } else {
-        pendingNotificationRoute = route
+        ch.invokeMethod("onNotificationRoute", arguments: route) { [weak self] response in
+          if !(response is FlutterError),
+             (response as AnyObject?) !== (FlutterMethodNotImplemented as AnyObject) {
+            if self?.pendingNotificationRoute == route {
+              self?.pendingNotificationRoute = nil
+            }
+          }
+        }
       }
     }
     completionHandler()
@@ -131,10 +143,12 @@ import UserNotifications
         }
         let lang = args["lang"] as? String ?? "en-US"
         let rate = args["rate"] as? Double ?? 0.96
+        let volume = args["volume"] as? Double ?? 1.0
 
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = self.bestVoice(for: lang)
         utterance.rate = self.clampedRate(rate)
+        utterance.volume = min(max(Float(volume), 0.0), 1.0)
         self.activeUtteranceId = ObjectIdentifier(utterance)
 
         _ = self.tts.stopSpeaking(at: .immediate)
@@ -296,7 +310,6 @@ import UserNotifications
       content.title = title
       content.body = body
       content.sound = .default
-      content.userInfo = ["route": "/puzzles"]
       content.userInfo = ["route": route]
 
       let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)

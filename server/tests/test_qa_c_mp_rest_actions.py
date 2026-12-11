@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
+import time
 
 from fastapi.testclient import TestClient
 
@@ -97,6 +99,53 @@ def test_mp_rest_actions_move_promotion_draw_and_resign() -> None:
             os.remove(db_file)
 
 
+def test_mp_rest_fallback_refreshes_disconnect_grace_timer() -> None:
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        _seed_test_db(db_file)
+        client = _client(db_file)
+        h1 = {"X-ChessMind-Key": "test-u1"}
+        h2 = {"X-ChessMind-Key": "test-u2"}
+
+        room = client.post(
+            "/v1/mp/rooms",
+            headers=h1,
+            json={"time_control_ms": 300000, "increment_ms": 0, "preferred_side": "white"},
+        ).json()
+        gid = room["game_id"]
+        assert client.post(f"/v1/mp/rooms/{room['room_code']}/join", headers=h2, json={}).status_code == 200
+
+        hub = client.app.state.mp_hub
+        # Simulate u1's WebSocket dropping with an almost-expired grace deadline.
+        hub._disconnect_grace_until[(gid, "u1")] = time.monotonic() - 1.0
+
+        # Polling over REST refreshes the grace deadline so the watchdog does NOT forfeit.
+        r_poll = client.get(f"/v1/mp/games/{gid}", headers=h1)
+        assert r_poll.status_code == 200
+        assert r_poll.json()["status"] == "playing"
+        asyncio.run(hub.run_watchdog_tick())
+        assert client.get(f"/v1/mp/games/{gid}", headers=h1).json()["status"] == "playing"
+
+        # Submitting a move over REST also keeps the grace deadline alive.
+        hub._disconnect_grace_until[(gid, "u1")] = time.monotonic() - 1.0
+        r_move = client.post(f"/v1/mp/games/{gid}/action", headers=h1, json={"type": "move", "uci": "e2e4"})
+        assert r_move.status_code == 200
+        assert r_move.json()["status"] == "playing"
+        asyncio.run(hub.run_watchdog_tick())
+        assert client.get(f"/v1/mp/games/{gid}", headers=h1).json()["status"] == "playing"
+
+        # Without any REST activity, an expired grace timer does mark the game abandoned.
+        hub._disconnect_grace_until[(gid, "u1")] = time.monotonic() - 1.0
+        asyncio.run(hub.run_watchdog_tick())
+        fin = client.get(f"/v1/mp/games/{gid}", headers=h1).json()
+        assert fin["status"] == "finished"
+        assert fin["termination"] == "abandoned"
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
 def test_mp_rest_abort_waiting_room() -> None:
     fd, db_file = tempfile.mkstemp(suffix=".db")
     os.close(fd)
@@ -111,6 +160,53 @@ def test_mp_rest_abort_waiting_room() -> None:
         assert client.post(
             "/v1/mp/games/mp_doesnotexist/action", headers=h1, json={"type": "resign"}
         ).status_code == 404
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
+def test_mp_rest_fallback_refreshes_disconnect_grace_timer() -> None:
+    fd, db_file = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        _seed_test_db(db_file)
+        client = _client(db_file)
+        h1 = {"X-ChessMind-Key": "test-u1"}
+        h2 = {"X-ChessMind-Key": "test-u2"}
+
+        room = client.post(
+            "/v1/mp/rooms",
+            headers=h1,
+            json={"time_control_ms": 300000, "increment_ms": 0, "preferred_side": "white"},
+        ).json()
+        gid = room["game_id"]
+        assert client.post(f"/v1/mp/rooms/{room['room_code']}/join", headers=h2, json={}).status_code == 200
+
+        hub = client.app.state.mp_hub
+        # Simulate u1's WebSocket dropping with an almost-expired grace deadline.
+        hub._disconnect_grace_until[(gid, "u1")] = time.monotonic() - 1.0
+
+        # Polling over REST refreshes the grace deadline so the watchdog does NOT forfeit.
+        r_poll = client.get(f"/v1/mp/games/{gid}", headers=h1)
+        assert r_poll.status_code == 200
+        assert r_poll.json()["status"] == "playing"
+        asyncio.run(hub.run_watchdog_tick())
+        assert client.get(f"/v1/mp/games/{gid}", headers=h1).json()["status"] == "playing"
+
+        # Submitting a move over REST also keeps the grace deadline alive.
+        hub._disconnect_grace_until[(gid, "u1")] = time.monotonic() - 1.0
+        r_move = client.post(f"/v1/mp/games/{gid}/action", headers=h1, json={"type": "move", "uci": "e2e4"})
+        assert r_move.status_code == 200
+        assert r_move.json()["status"] == "playing"
+        asyncio.run(hub.run_watchdog_tick())
+        assert client.get(f"/v1/mp/games/{gid}", headers=h1).json()["status"] == "playing"
+
+        # Without any REST activity, an expired grace timer does mark the game abandoned.
+        hub._disconnect_grace_until[(gid, "u1")] = time.monotonic() - 1.0
+        asyncio.run(hub.run_watchdog_tick())
+        fin = client.get(f"/v1/mp/games/{gid}", headers=h1).json()
+        assert fin["status"] == "finished"
+        assert fin["termination"] == "abandoned"
     finally:
         if os.path.exists(db_file):
             os.remove(db_file)

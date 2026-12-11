@@ -144,7 +144,7 @@ class AvailableUpdateNotifier extends Notifier<AppUpdateCheckResult?> {
     http.Client? client,
     bool force = false,
   }) async {
-    if (isFlutterTestEnv && client == null) return null;
+    if ((isFlutterTestEnv || isIosPlatform) && client == null) return null;
     final prefs = ref.read(sharedPreferencesProvider);
     if (!force) {
       final lastRaw = prefs.getString(_kLastUpdateCheckIso);
