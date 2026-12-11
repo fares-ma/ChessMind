@@ -133,7 +133,12 @@ def render_landing_html(
     lite_ed = editions.get("lite") if isinstance(editions.get("lite"), dict) else {}
     has_lite = bool(lite_ed.get("available"))
     lite_size = html.escape(str(lite_ed.get("size_mb", "")))
-    lite_href = html.escape(str(lite_ed.get("download_path") or "/download/chessmind-lite.apk"))
+    full_size_bytes = int(full_ed.get("size_bytes") or 0)
+    lite_size_bytes = int(lite_ed.get("size_bytes") or 0)
+    lite_base = str(lite_ed.get("download_path") or "/download/chessmind-lite.apk")
+    if has_lite and lite_size_bytes > 0 and "?" not in lite_base:
+        lite_base = f"{lite_base}?b={lite_size_bytes}"
+    lite_href = html.escape(lite_base)
     full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 Big NNUE للأجهزة الحديثة"))
     full_summary_en = html.escape(str(full_ed.get("summary_en") or "Stockfish 19 Big NNUE for modern 64-bit devices"))
     lite_summary_ar = html.escape(str(lite_ed.get("summary_ar") or "نسخة أخف للأجهزة والتابلت الاقتصادية"))
@@ -159,7 +164,11 @@ def render_landing_html(
         if lite_size
         else "Lite Edition"
     )
-    dl_href = "/download/chessmind-latest.apk" if has_apk else "#download"
+    dl_href = (
+        f"/download/chessmind-latest.apk?b={full_size_bytes}"
+        if has_apk and full_size_bytes > 0
+        else ("/download/chessmind-latest.apk" if has_apk else "#download")
+    )
     dl_btn_style = "" if has_apk else ' style="opacity:0.65;" aria-disabled="true"'
 
     knight_svg = (

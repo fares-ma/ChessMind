@@ -929,7 +929,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             filename=filename,
             media_type="application/vnd.android.package-archive",
             headers={
-                "Cache-Control": "public, max-age=86400",
+                "Cache-Control": "public, max-age=60, must-revalidate",
                 "Accept-Ranges": "bytes",
                 "X-Content-Type-Options": "nosniff",
             },
