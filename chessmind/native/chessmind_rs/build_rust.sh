@@ -13,6 +13,7 @@ cargo test --release
 cat > /usr/local/bin/ld-arm64 << 'EOF'
 #!/bin/sh
 exec clang --target=aarch64-linux-android24 -fuse-ld=lld -nostdlib \
+  -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
   -L/stubs/arm64 /stubs/arm64/crtbegin_so.o "$@" \
   -lc -lm -ldl /stubs/arm64/libunwind.a /stubs/arm64/libclang_rt.builtins-aarch64-android.a /stubs/arm64/crtend_so.o
 EOF

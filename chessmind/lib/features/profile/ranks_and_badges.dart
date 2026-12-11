@@ -23,6 +23,10 @@ class ChessRank {
   final int stars;
 
   String title(bool isArabic) => isArabic ? titleAr : titleEn;
+
+  /// Lotus Chess 4.0.6 achievement shield art (`assets/icons/achievements/`).
+  String badgeAsset({required bool active}) =>
+      'assets/icons/achievements/${id}_${active ? 'active' : 'inactive'}.webp';
 }
 
 const kChessRanks = <ChessRank>[
@@ -32,7 +36,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'البادئ',
     titleEn: 'Starter',
     icon: Icons.shield_outlined,
-    color: Color(0xFF94A3B8),
+    color: Color(0xFF6A87F0),
     stars: 1,
   ),
   ChessRank(
@@ -41,7 +45,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'مبتدئ',
     titleEn: 'Beginner',
     icon: Icons.shield_rounded,
-    color: Color(0xFF3B82F6),
+    color: Color(0xFF1F9D5A),
     stars: 1,
   ),
   ChessRank(
@@ -50,7 +54,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'هاوي',
     titleEn: 'Novice',
     icon: Icons.shield_rounded,
-    color: Color(0xFF10B981),
+    color: Color(0xFF1E88B8),
     stars: 2,
   ),
   ChessRank(
@@ -59,7 +63,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'متدرّب',
     titleEn: 'Apprentice',
     icon: Icons.shield_rounded,
-    color: Color(0xFF14B8A6),
+    color: Color(0xFFC2408F),
     stars: 2,
   ),
   ChessRank(
@@ -68,7 +72,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'متمكّن',
     titleEn: 'Graduate',
     icon: Icons.shield_rounded,
-    color: Color(0xFF06B6D4),
+    color: Color(0xFF8B5CC4),
     stars: 3,
   ),
   ChessRank(
@@ -77,7 +81,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'بارع',
     titleEn: 'Adept',
     icon: Icons.shield_rounded,
-    color: Color(0xFF8B5CF6),
+    color: Color(0xFF00876D),
     stars: 3,
   ),
   ChessRank(
@@ -86,7 +90,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'خبير',
     titleEn: 'Expert',
     icon: Icons.shield_rounded,
-    color: Color(0xFFC8143C),
+    color: Color(0xFFC9133B),
     stars: 3,
   ),
   ChessRank(
@@ -95,7 +99,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'أستاذ',
     titleEn: 'Master',
     icon: Icons.workspace_premium_rounded,
-    color: Color(0xFFFF6A00),
+    color: Color(0xFF0B5CAD),
     stars: 4,
   ),
   ChessRank(
@@ -104,7 +108,7 @@ const kChessRanks = <ChessRank>[
     titleAr: 'أستاذ كبير',
     titleEn: 'Grandmaster',
     icon: Icons.emoji_events_rounded,
-    color: Color(0xFFF59E0B),
+    color: Color(0xFF13803A),
     stars: 5,
   ),
   ChessRank(
@@ -113,26 +117,57 @@ const kChessRanks = <ChessRank>[
     titleAr: 'أسطورة',
     titleEn: 'Legend',
     icon: Icons.auto_awesome_rounded,
-    color: Color(0xFFE11D48),
+    color: Color(0xFFB8860B),
     stars: 5,
   ),
 ];
 
-/// Vector shield medallion emblem matching Lotus Chess's 10-rank badges.
+/// Rank shield emblem using the Lotus Chess 4.0.6 achievement art
+/// (`assets/icons/achievements/<rank>_<active|inactive>.webp`), with the
+/// original vector medallion as a fallback if the image cannot load.
 class RankShieldEmblem extends StatelessWidget {
   const RankShieldEmblem({
     super.key,
     required this.rank,
     this.size = 44,
     this.active = true,
+    this.useLotusArt = true,
   });
 
   final ChessRank rank;
   final double size;
   final bool active;
 
+  /// When false, always paints the vector medallion (used by share previews
+  /// that must not depend on image decoding).
+  final bool useLotusArt;
+
   @override
   Widget build(BuildContext context) {
+    final label = rank.title(Directionality.of(context) == TextDirection.rtl);
+    if (!useLotusArt) {
+      return Semantics(label: label, child: _buildVector(context));
+    }
+    return Semantics(
+      label: label,
+      image: true,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Image.asset(
+          rank.badgeAsset(active: active),
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+          gaplessPlayback: true,
+          errorBuilder: (context, _, _) => _buildVector(context),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVector(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final circleBg = active
         ? rank.color
@@ -309,6 +344,75 @@ class ChessAchievement {
 
   String title(bool isArabic) => isArabic ? titleAr : titleEn;
   String description(bool isArabic) => isArabic ? descAr : descEn;
+
+  /// Lotus Chess 4.0.6 badge art for this achievement (`assets/icons/badges/`).
+  String get artAsset =>
+      'assets/icons/badges/${(_kAchievementArt[id] ?? _kDefaultArt).$1}.webp';
+
+  /// Monochrome glyph art (tinted with the theme colour) vs full-colour art.
+  bool get tintArt => (_kAchievementArt[id] ?? _kDefaultArt).$2;
+}
+
+const _kDefaultArt = ('medal_bronze', false);
+
+/// achievement id -> (badge file, is a monochrome glyph to tint).
+const _kAchievementArt = <String, (String, bool)>{
+  'first_puzzle': ('medal_bronze', false),
+  'puzzles_25': ('medal_silver', false),
+  'puzzles_75': ('medal_gold', false),
+  'streak_3': ('flame_new', false),
+  'streak_7': ('flame_new', false),
+  'rush_10': ('post_sprinter', true),
+  'endgames_5': ('trophy_bronze', false),
+  'endgames_16': ('trophy_gold', false),
+  'courses_1': ('post_won', true),
+  'checkpoint_1': ('trophy_silver', false),
+  'repertoire_6': ('post_giant_slayer', true),
+  'games_reviewed_3': ('post_marathon', true),
+};
+
+/// Full-colour (unlocked) or greyed-out (locked) achievement badge art.
+class AchievementBadgeArt extends StatelessWidget {
+  const AchievementBadgeArt({
+    super.key,
+    required this.achievement,
+    required this.unlocked,
+    this.size = 40,
+  });
+
+  final ChessAchievement achievement;
+  final bool unlocked;
+  final double size;
+
+  static const _greyscale = ColorFilter.matrix(<double>[
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0, 0, 0, 0.55, 0,
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glyphColor = unlocked ? achievement.color : theme.hintColor;
+    Widget art = Image.asset(
+      achievement.artAsset,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      color: achievement.tintArt ? glyphColor : null,
+      colorBlendMode: achievement.tintArt ? BlendMode.srcIn : null,
+      errorBuilder: (context, _, _) =>
+          Icon(achievement.icon, color: glyphColor, size: size * 0.6),
+    );
+    if (!unlocked && !achievement.tintArt) {
+      art = ColorFiltered(colorFilter: _greyscale, child: art);
+    }
+    return ExcludeSemantics(
+      child: SizedBox(width: size, height: size, child: Center(child: art)),
+    );
+  }
 }
 
 final kChessAchievements = <ChessAchievement>[

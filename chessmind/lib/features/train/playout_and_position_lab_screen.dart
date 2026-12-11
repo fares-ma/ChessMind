@@ -327,8 +327,9 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final isPhonePortrait = constraints.maxWidth < 600;
+            // Portrait: full width, capped so the controls stay visible.
             final boardSize = isPhonePortrait
-                ? constraints.maxWidth
+                ? math.min(constraints.maxWidth, constraints.maxHeight * 0.62)
                 : math
                     .min(constraints.maxWidth - 24, constraints.maxHeight * 0.48)
                     .clamp(200.0, 440.0);
@@ -386,7 +387,8 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
                       Center(
                         child: ChessBoardWrapper(
                           size: boardSize,
-                          edgeToEdge: isPhonePortrait,
+                          edgeToEdge: isPhonePortrait &&
+                  boardSize >= constraints.maxWidth - 1,
                           gameData: gd,
                           orientation: _playerSide,
                           boardTheme: settings.boardTheme,

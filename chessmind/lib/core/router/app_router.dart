@@ -21,6 +21,8 @@ import '../../features/openings/openings_screen.dart';
 import '../../features/play/play_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/puzzles/puzzles_screen.dart';
+import '../../features/review/post_game_screen.dart';
+import '../../features/review/puzzle_theme_link.dart';
 import '../../features/review/review_screen.dart';
 import '../../features/settings/app_diagnostics_screen.dart';
 import '../../features/settings/settings_screen.dart';
@@ -34,6 +36,8 @@ import '../../features/train/train_home_screen.dart';
 import '../storage/app_storage.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_widgets.dart';
+import '../widgets/celebration_watcher.dart';
+import '../widgets/shell_transitions.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final settings = ref.read(settingsProvider);
@@ -92,11 +96,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/account-auth',
-        builder: (_, _) => const AccountAuthScreen(),
+        builder: (_, state) => AccountAuthScreen(
+          initialMode: switch (state.uri.queryParameters['mode']) {
+            'register' => 1,
+            'recover' => 2,
+            _ => 0,
+          },
+        ),
       ),
       GoRoute(
         path: '/puzzles',
         builder: (_, _) => const PuzzlesScreen(),
+      ),
+      GoRoute(
+        path: '/puzzles/theme/:theme',
+        builder: (_, state) => PuzzleThemeLinkScreen(
+          themeId: state.pathParameters['theme'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/post-game',
+        builder: (_, _) => const PostGameScreen(),
       ),
       GoRoute(
         path: '/flash-positions',
@@ -109,10 +129,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // True Lotus 3-Tab Navigation Shell:
       // 0: المسار (Learn / Snake Path) | 1: اللعب (Play) | 2: المباريات (Games)
       // Profile / Account sits cleanly as a circular avatar button in the top bar.
-      StatefulShellRoute.indexedStack(
+      StatefulShellRoute(
         builder: (context, state, navigationShell) {
           return _MainShell(navigationShell: navigationShell);
         },
+        // Same state preservation as `.indexedStack`, plus a short
+        // fade-through when switching tabs (instant under reduce motion).
+        navigatorContainerBuilder: (context, navigationShell, children) =>
+            FadeThroughBranchContainer(
+              currentIndex: navigationShell.currentIndex,
+              children: children,
+            ),
         branches: [
           StatefulShellBranch(
             routes: [
@@ -202,7 +229,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/boss-battles',
-        builder: (_, _) => const BossMapScreen(),
+        // Deep link: /boss-battles?stage=<stageId>[&difficulty=<tier>]
+        // opens that stage's sheet on the map (used by friend challenges).
+        builder: (_, state) {
+          final rawStage = state.uri.queryParameters['stage'];
+          final rawDiff = state.uri.queryParameters['difficulty'];
+          final stage = rawStage == null
+              ? null
+              : BossStageId.values
+                  .where((s) => s.wire == rawStage.trim())
+                  .firstOrNull;
+          final diff = rawDiff == null
+              ? null
+              : BossDifficulty.values
+                  .where((d) => d.wire == rawDiff.trim())
+                  .firstOrNull;
+          return BossMapScreen(
+            key: ValueKey('boss-map-${stage?.wire}-${diff?.wire}'),
+            initialStage: stage,
+            initialDifficulty: diff,
+          );
+        },
       ),
       GoRoute(
         path: '/boss-battles/play/:stageId',
@@ -297,56 +344,88 @@ class _MainShell extends ConsumerWidget {
         ? const ['تعلّم', 'العب', 'مباريات']
         : const ['Learn', 'Play', 'Games'];
 
+    // Lotus Chess 4.0.6 tab glyphs (assets/icons/tab_bar/*_solid.svg),
+    // tinted by the bar's selected / unselected icon theme.
     const tabIcons = [
-      (Icons.route_outlined, Icons.route_rounded),
-      (Icons.sports_esports_outlined, Icons.sports_esports_rounded),
-      (Icons.history_rounded, Icons.history_rounded),
+      ('assets/icons/tab_bar/learn_solid.svg', Icons.route_rounded),
+      ('assets/icons/tab_bar/play_solid.svg', Icons.sports_esports_rounded),
+      ('assets/icons/tab_bar/games_solid.svg', Icons.insert_chart_rounded),
     ];
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final glassAlpha = settings.reduceVisualEffects
-        ? 0.96
-        : (isDark ? 0.78 : 0.84);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     Widget? bottomBar;
     if (!useSlimRail) {
-      final barContent = DecoratedBox(
-        decoration: BoxDecoration(
-          color: (isDark ? AppColors.darkBg : AppColors.lightSurface)
-              .withValues(alpha: glassAlpha),
-          border: Border(
-            top: BorderSide(
-              color: (isDark ? AppColors.darkBorder : AppColors.lightBorder)
-                  .withValues(alpha: 0.75),
-              width: 0.6,
+      // Lotus-style floating pill: three calm items, the selected one sits
+      // on a soft grey capsule. No glass blur, no colour fills.
+      final onSurface = theme.colorScheme.onSurface;
+      bottomBar = SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(
+                color: onSurface.withValues(alpha: isDark ? 0.08 : 0.06),
+                width: 0.8,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
+                  blurRadius: 18,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(30),
+              child: NavigationBarTheme(
+                data: NavigationBarThemeData(
+                  height: 60,
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  indicatorColor: onSurface.withValues(alpha: 0.07),
+                  indicatorShape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  labelBehavior:
+                      NavigationDestinationLabelBehavior.alwaysShow,
+                  labelTextStyle: WidgetStateProperty.resolveWith(
+                    (states) => TextStyle(
+                      fontSize: 11,
+                      fontWeight: states.contains(WidgetState.selected)
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: states.contains(WidgetState.selected)
+                          ? onSurface
+                          : onSurface.withValues(alpha: 0.45),
+                    ),
+                  ),
+                ),
+                child: NavigationBar(
+                  elevation: 0,
+                  selectedIndex: navigationShell.currentIndex,
+                  onDestinationSelected: _onSelectBranch,
+                  destinations: List.generate(3, (i) {
+                    return NavigationDestination(
+                      icon: ShellTabIcon(
+                          asset: tabIcons[i].$1, fallback: tabIcons[i].$2),
+                      selectedIcon: ShellTabIcon(
+                        asset: tabIcons[i].$1,
+                        fallback: tabIcons[i].$2,
+                        selected: true,
+                      ),
+                      label: tabLabels[i],
+                    );
+                  }),
+                ),
+              ),
             ),
           ),
         ),
-        child: SafeArea(
-          top: false,
-          child: NavigationBar(
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            selectedIndex: navigationShell.currentIndex,
-            onDestinationSelected: _onSelectBranch,
-            destinations: List.generate(3, (i) {
-              return NavigationDestination(
-                icon: Icon(tabIcons[i].$1),
-                selectedIcon: Icon(tabIcons[i].$2),
-                label: tabLabels[i],
-              );
-            }),
-          ),
-        ),
       );
-      bottomBar = settings.reduceVisualEffects
-          ? barContent
-          : ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: barContent,
-              ),
-            );
     }
 
     return Scaffold(
@@ -399,8 +478,15 @@ class _MainShell extends ConsumerWidget {
                 ),
                 destinations: List.generate(3, (i) {
                   return NavigationRailDestination(
-                    icon: Icon(tabIcons[i].$1),
-                    selectedIcon: Icon(tabIcons[i].$2),
+                    icon: ShellTabIcon(
+                      asset: tabIcons[i].$1,
+                      fallback: tabIcons[i].$2,
+                    ),
+                    selectedIcon: ShellTabIcon(
+                      asset: tabIcons[i].$1,
+                      fallback: tabIcons[i].$2,
+                      selected: true,
+                    ),
                     label: Text(tabLabels[i]),
                   );
                 }),
@@ -408,7 +494,7 @@ class _MainShell extends ConsumerWidget {
             ),
             const VerticalDivider(width: 0.7, thickness: 0.7),
           ],
-          Expanded(child: navigationShell),
+          Expanded(child: CelebrationWatcher(child: navigationShell)),
         ],
       ),
       bottomNavigationBar: bottomBar,

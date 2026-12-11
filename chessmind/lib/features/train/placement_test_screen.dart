@@ -34,7 +34,9 @@ class PlacementTestScreen extends ConsumerStatefulWidget {
 class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
   // Phase 0: Style & Experience | Phase 1: Interactive Positions | Phase 2: Integrated Diagnosis
   int _phase = 0;
-  PlayerExperienceBand _experience = PlayerExperienceBand.absoluteBeginner;
+  // Not "Brand new": that choice skips the board test (see the CTA below),
+  // so it must be an explicit pick rather than a silent default.
+  PlayerExperienceBand _experience = PlayerExperienceBand.casual;
   PlayerPlayStyle _style = PlayerPlayStyle.balanced;
 
   int _index = 0;
@@ -55,6 +57,34 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
   }
 
   ProficiencyQuestion get _q => kProficiencyQuestions[_index];
+
+  /// Leading praise ("Correct!", "ممتاز!") of an explanation, which must not
+  /// follow "Not quite —" on a missed answer. Move tokens such as "Nxe5!"
+  /// contain digits and are kept.
+  static final RegExp _praisePrefix = RegExp(r'^[^!\d#+]{1,24}!\s+');
+
+  static String _bidi(String text, bool isAr) =>
+      isAr ? isolateChessNotation(text) : text;
+
+  static String _withoutPraise(String text) =>
+      text.replaceFirst(_praisePrefix, '');
+
+  String _neutralTitle(bool isAr) {
+    final n = kProficiencyQuestions.length;
+    return isAr ? 'الموقف ${_index + 1}/$n' : 'Position ${_index + 1}/$n';
+  }
+
+  String _neutralPrompt(bool isAr) {
+    final white = _initialTurn == Side.white;
+    if (isAr) {
+      return white
+          ? 'الأبيض يلعب — أوجد أفضل نقلة.'
+          : 'الأسود يلعب — أوجد أفضل نقلة.';
+    }
+    return white
+        ? 'White to move — find the best move.'
+        : 'Black to move — find the best move.';
+  }
 
   void _loadQuestion(int idx) {
     _index = idx;
@@ -138,6 +168,14 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
     } else {
       context.go('/onboarding');
     }
+  }
+
+  void _startFromZero() {
+    ref.read(userStatsProvider.notifier).savePlacementResult(
+          score: 0,
+          explicitElo: PlayerExperienceBand.absoluteBeginner.baseElo,
+        );
+    _enterGuidedApp();
   }
 
   void _enterGuidedApp() {
@@ -272,31 +310,49 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: () => setState(() => _phase = 1),
-              icon: const Icon(Icons.play_arrow_rounded, size: 20),
-              label: Text(
-                isAr
-                    ? 'ابدأ المواقف الـ 8 الآن'
-                    : 'Start 8 Interactive Positions',
+            if (_experience == PlayerExperienceBand.absoluteBeginner) ...[
+              // A brand-new player gets nothing from 8 tactics positions:
+              // start the path from the first lesson (same result as the
+              // onboarding "learn the rules" path: score 0, ~100 Elo).
+              FilledButton.icon(
+                onPressed: _startFromZero,
+                icon: const Icon(Icons.school_outlined, size: 20),
+                label: Text(
+                  isAr
+                      ? 'ابدأ التعلّم من الدرس الأول'
+                      : 'Start learning from the first lesson',
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () {
-                ref.read(userStatsProvider.notifier).savePlacementResult(
-                      score: 0,
-                      explicitElo: 100,
-                    );
-                _enterGuidedApp();
-              },
-              icon: const Icon(Icons.school_outlined, size: 19),
-              label: Text(
-                isAr
-                    ? 'لا أعرف قواعد الشطرنج بعد — ابدأ من الصفر'
-                    : "I don't know chess rules yet — Start from 0",
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: () => setState(() => _phase = 1),
+                child: Text(
+                  isAr
+                      ? 'أريد حلّ المواقف الـ 8 على أي حال'
+                      : 'Take the 8-position test anyway',
+                ),
               ),
-            ),
+            ] else ...[
+              FilledButton.icon(
+                onPressed: () => setState(() => _phase = 1),
+                icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                label: Text(
+                  isAr
+                      ? 'ابدأ المواقف الـ 8 الآن'
+                      : 'Start 8 Interactive Positions',
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _startFromZero,
+                icon: const Icon(Icons.school_outlined, size: 19),
+                label: Text(
+                  isAr
+                      ? 'لا أعرف قواعد الشطرنج بعد — ابدأ من الصفر'
+                      : "I don't know chess rules yet — Start from 0",
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -327,6 +383,12 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
       if (exp is NormalMove) {
         shapes.add(Circle(color: AppColors.emerald, orig: exp.from));
       }
+    } else if (_answered && !_correct && _lastMove == null) {
+      // "I don't know": show the answer on the untouched position.
+      final exp = Move.parse(_q.acceptedBestUcis.first);
+      if (exp is NormalMove) {
+        shapes.add(Arrow(color: AppColors.emerald, orig: exp.from, dest: exp.to));
+      }
     }
 
     return LayoutBuilder(
@@ -352,8 +414,12 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                   Row(
                     children: [
                       Expanded(
+                        // The themed title/prompt name the tactic ("fork",
+                        // "pin on f3") — a diagnostic must not give the
+                        // answer away, so they are revealed only after the
+                        // attempt (the Hint button still offers the idea).
                         child: Text(
-                          _q.title(isAr),
+                          _answered ? _bidi(_q.title(isAr), isAr) : _neutralTitle(isAr),
                           style: const TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 15.5,
@@ -371,7 +437,7 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _q.prompt(isAr),
+                    _answered ? _bidi(_q.prompt(isAr), isAr) : _neutralPrompt(isAr),
                     style: TextStyle(color: muted, fontSize: 13.5),
                   ),
                   const SizedBox(height: 12),
@@ -389,23 +455,36 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                   ),
                   const SizedBox(height: 12),
                   if (_showHint || _answered)
-                    Card(
-                      color: (_answered
-                              ? (_correct ? AppColors.emerald : AppColors.coral)
-                              : AppColors.sky)
-                          .withValues(alpha: 0.14),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
+                    LotusElevatedCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            !_answered
+                                ? Icons.lightbulb_outline_rounded
+                                : (_correct
+                                    ? Icons.check_rounded
+                                    : Icons.close_rounded),
+                            size: 18,
+                            color: _answered && _correct
+                                ? theme.colorScheme.primary
+                                : muted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
                           _answered
                               ? (_correct
-                                  ? _q.explanation(isAr)
+                                  ? _bidi(_q.explanation(isAr), isAr)
                                   : (isAr
-                                      ? 'إجابة غير موفقة — الفكرة الصحيحة: ${_q.explanation(true)}'
-                                      : 'Not quite — best continuation: ${_q.explanation(false)}'))
-                              : _q.hint(isAr),
+                                      ? 'إجابة غير موفقة — الفكرة الصحيحة: ${_bidi(_withoutPraise(_q.explanation(true)), true)}'
+                                      : 'Not quite — best continuation: ${_withoutPraise(_q.explanation(false))}'))
+                              : _bidi(_q.hint(isAr), isAr),
                           style: const TextStyle(fontSize: 13.5, height: 1.45),
-                        ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   const SizedBox(height: 12),
@@ -446,7 +525,7 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                             icon: Icon(
                               _index < kProficiencyQuestions.length - 1
                                   ? Icons.arrow_forward_rounded
-                                  : Icons.auto_awesome_rounded,
+                                  : Icons.check_rounded,
                               size: 19,
                             ),
                             label: Text(
@@ -490,20 +569,6 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: AppColors.emerald.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                      child: const Icon(
-                        Icons.analytics_rounded,
-                        color: AppColors.emerald,
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -536,9 +601,9 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.check_circle_rounded,
-                      color: AppColors.emerald,
+                    Icon(
+                      Icons.check_rounded,
+                      color: theme.colorScheme.primary,
                       size: 18,
                     ),
                     const SizedBox(width: 10),
@@ -554,10 +619,10 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.warning_amber_rounded,
-                      color: AppColors.amber,
-                      size: 18,
+                    Icon(
+                      Icons.circle_outlined,
+                      color: muted,
+                      size: 14,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -641,8 +706,9 @@ class _LearningRoadmapScreenState
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(
-          isAr ? 'خطة التدريب (6 مراحل + توقّع 90 يوماً)' : '6-Stage Plan & 90d Elo',
+          isAr ? 'خطة التدريب' : 'Training plan',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -653,26 +719,16 @@ class _LearningRoadmapScreenState
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               children: [
-                Card(
-                  child: Container(
+                LotusElevatedCard(
                     padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(18),
-                      gradient: LinearGradient(
-                        colors: [
-                          AppColors.emerald.withValues(alpha: 0.16),
-                          AppColors.sky.withValues(alpha: 0.08),
-                        ],
-                      ),
-                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.trending_up_rounded,
-                              color: AppColors.emeraldNeon,
+                              color: Theme.of(context).colorScheme.primary,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -686,25 +742,31 @@ class _LearningRoadmapScreenState
                                 ),
                               ),
                             ),
-                            FilledButton.tonal(
-                              onPressed: () => context.push('/placement'),
-                              child: Text(
-                                isAr ? 'اختبار المستوى' : 'Placement',
-                              ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
                         Text(proj.summary(isAr)),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton(
+                            onPressed: () => context.push('/placement'),
+                            child: Text(
+                              isAr ? 'اختبار المستوى' : 'Placement test',
+                            ),
+                          ),
+                        ),
                         const SizedBox(height: 10),
                         Row(
                           children: [
-                            Text(
-                              isAr
-                                  ? 'الدروس يومياً: $_lessonsPerDay'
-                                  : 'Sessions/day: $_lessonsPerDay',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700),
+                            Flexible(
+                              child: Text(
+                                isAr
+                                    ? 'الدروس يومياً: $_lessonsPerDay'
+                                    : 'Sessions/day: $_lessonsPerDay',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
                             Expanded(
                               child: Slider(
@@ -720,7 +782,6 @@ class _LearningRoadmapScreenState
                         ),
                       ],
                     ),
-                  ),
                 ),
                 const SizedBox(height: 14),
                 for (var i = 0; i < kLearningRoadmapStages.length; i++) ...[
@@ -769,9 +830,9 @@ class _StageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = completed
-        ? AppColors.emerald
-        : (isCurrent ? AppColors.sky : Theme.of(context).dividerColor);
+    final tone = isCurrent
+        ? Theme.of(context).colorScheme.primary
+        : Theme.of(context).dividerColor;
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
@@ -801,20 +862,14 @@ class _StageCard extends StatelessWidget {
                       horizontal: 8,
                       vertical: 3,
                     ),
-                    decoration: BoxDecoration(
-                      color: tone.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
                     child: Text(
                       completed
-                          ? (isAr ? 'مكتملة ✓' : 'Done ✓')
+                          ? (isAr ? 'مكتملة' : 'Done')
                           : stage.targetEloBand,
                       style: TextStyle(
                         fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: completed || isCurrent
-                            ? tone
-                            : Theme.of(context).hintColor,
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(context).hintColor,
                       ),
                     ),
                   ),

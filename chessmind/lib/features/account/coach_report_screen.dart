@@ -65,6 +65,7 @@ class CoachReportScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(
           isAr ? 'تقرير المدرب وخطة اليوم' : 'Coach Report & Daily Plan',
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20),
@@ -92,20 +93,6 @@ class CoachReportScreen extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: AppColors.emerald.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(
-                            Icons.auto_awesome_rounded,
-                            color: AppColors.emerald,
-                            size: 22,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,7 +145,7 @@ class CoachReportScreen extends ConsumerWidget {
 
               // 2) Strengths (مزاياك)
               LotusSectionHeader(
-                title: isAr ? 'مزاياك (نقاط القوة)' : 'Your Strengths',
+                title: isAr ? 'مزاياك (نقاط القوة)' : 'Your strengths',
               ),
               LotusElevatedCard(
                 padding: const EdgeInsets.all(14),
@@ -171,9 +158,9 @@ class CoachReportScreen extends ConsumerWidget {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(
-                              Icons.check_circle_rounded,
-                              color: AppColors.emerald,
+                            Icon(
+                              Icons.check_rounded,
+                              color: theme.colorScheme.primary,
                               size: 18,
                             ),
                             const SizedBox(width: 10),
@@ -196,7 +183,7 @@ class CoachReportScreen extends ConsumerWidget {
 
               // 3) Weaknesses (عيوبك)
               LotusSectionHeader(
-                title: isAr ? 'عيوبك (ما يجب إصلاحه الآن)' : 'Weaknesses to Fix Now',
+                title: isAr ? 'عيوبك (ما يجب إصلاحه الآن)' : 'What to work on',
               ),
               LotusElevatedCard(
                 padding: const EdgeInsets.all(14),
@@ -209,10 +196,10 @@ class CoachReportScreen extends ConsumerWidget {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(
-                              Icons.warning_amber_rounded,
-                              color: AppColors.amber,
-                              size: 18,
+                            Icon(
+                              Icons.circle_outlined,
+                              color: muted,
+                              size: 14,
                             ),
                             const SizedBox(width: 10),
                             Expanded(
@@ -235,8 +222,8 @@ class CoachReportScreen extends ConsumerWidget {
               // 4) Ordered Connected Daily Chain (سلسلة قرارات المدرب اليوم)
               LotusSectionHeader(
                 title: isAr
-                    ? 'سلسلة خطتك المقرّرة اليوم (${plan.completedStepsCount}/${plan.steps.length})'
-                    : 'Your Assigned Daily Chain (${plan.completedStepsCount}/${plan.steps.length})',
+                    ? 'خطة اليوم (${plan.completedStepsCount}/${plan.steps.length})'
+                    : 'Today’s plan (${plan.completedStepsCount}/${plan.steps.length})',
               ),
               LotusGroupedList(
                 children: [
@@ -247,9 +234,9 @@ class CoachReportScreen extends ConsumerWidget {
                           : (step.locked
                               ? Icons.lock_outline_rounded
                               : Icons.play_circle_filled_rounded),
-                      iconColor: step.completed
-                          ? AppColors.emerald
-                          : (step.locked ? muted : AppColors.amber),
+                      iconColor: step.completed || !step.locked
+                          ? theme.colorScheme.primary
+                          : muted,
                       title: '${step.stepNumber}. ${step.title(isAr)}',
                       subtitle: step.locked
                           ? (isAr

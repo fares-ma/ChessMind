@@ -1,4 +1,5 @@
 import 'package:chessground/chessground.dart';
+import 'package:dartchess/dartchess.dart' show PieceKind, Side;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -64,6 +65,14 @@ enum AppAccentTheme {
     Color(0xFF22C55E),
     Color(0xFF27272A),
     Color(0xFF121316),
+  ),
+  graphite(
+    'جرافيت (أسود ورمادي)',
+    'Graphite',
+    Color(0xFFEDEDED),
+    Color(0xFF7DBE8A),
+    Color(0xFF1C1C1E),
+    Color(0xFF0B0B0C),
   );
 
   const AppAccentTheme(
@@ -86,7 +95,8 @@ enum AppAccentTheme {
 
   bool get isUnifiedNeutral =>
       this == AppAccentTheme.lotusMonochrome ||
-      this == AppAccentTheme.imperialGold;
+      this == AppAccentTheme.imperialGold ||
+      this == AppAccentTheme.graphite;
 
   LinearGradient activeGradient({required bool isDark}) {
     if (this == AppAccentTheme.lotusOrange) {
@@ -95,6 +105,11 @@ enum AppAccentTheme {
         end: Alignment.bottomRight,
         colors: [AppColors.lotusOrangeLight, AppColors.lotusOrangeDeep],
       );
+    }
+    if (this == AppAccentTheme.graphite) {
+      // Premium monochrome: flat fills, no colour gradients.
+      final c = isDark ? primary : primaryDark;
+      return LinearGradient(colors: [c, c]);
     }
     final top = isDark ? primary : primaryDark;
     final bottom = Color.lerp(top, Colors.black, 0.18) ?? top;
@@ -106,6 +121,11 @@ enum AppAccentTheme {
   }
 
   Color sectionColor(LotusSection section, {required bool isDark}) {
+    // Lotus uses one warm orange across every section.
+    if (this == AppAccentTheme.lotusOrange) return AppColors.lotusOrangeLight;
+    if (this == AppAccentTheme.graphite) {
+      return isDark ? const Color(0xFF2C2C2F) : const Color(0xFF26262A);
+    }
     if (isUnifiedNeutral) {
       return isDark ? const Color(0xFF38414F) : const Color(0xFF232830);
     }
@@ -118,6 +138,10 @@ enum AppAccentTheme {
   }
 
   Color sectionColorDeep(LotusSection section, {required bool isDark}) {
+    if (this == AppAccentTheme.lotusOrange) return AppColors.lotusOrangeDeep;
+    if (this == AppAccentTheme.graphite) {
+      return isDark ? const Color(0xFF1F1F22) : const Color(0xFF161618);
+    }
     if (isUnifiedNeutral) {
       return isDark ? const Color(0xFF2B3340) : const Color(0xFF161A20);
     }
@@ -177,38 +201,243 @@ class AppColors {
   static const orange = Color(0xFFF97316);
   static const teal = Color(0xFF14B8A6);
   static const violet = Color(0xFF8B5CF6);
+
+  /// WCAG relative-luminance contrast ratio between two opaque colours.
+  static double contrast(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    final hi = la > lb ? la : lb;
+    final lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  /// Returns [bg] darkened (for light [fg]) or lightened (for dark [fg]) just
+  /// enough to reach [minRatio] against [fg] — keeps the accent hue while
+  /// making filled buttons / selected labels pass WCAG AA (4.5:1).
+  static Color ensureContrast(Color bg, Color fg, {double minRatio = 4.5}) {
+    if (contrast(bg, fg) >= minRatio) return bg;
+    final towards = fg.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+    var c = bg;
+    for (var i = 1; i <= 20 && contrast(c, fg) < minRatio; i++) {
+      c = Color.lerp(bg, towards, i * 0.04)!;
+    }
+    return c;
+  }
+}
+
+/// Extra board palettes matching the Lotus Chess 4.0.6 `BoardPalette` names
+/// (`lotus`, `coral`, `purple`) that chessground does not ship as-is.
+/// Exact Lotus hex values live in compiled AOT code; these are calibrated
+/// look-alikes (see assets/pieces/README.md for provenance notes).
+class CmBoardSchemes {
+  CmBoardSchemes._();
+
+  static const _lotusLight = Color(0xFFEDE8E0);
+  static const _lotusDark = Color(0xFFB9AE9F);
+  static const _coralLight = Color(0xFFF6E3DA);
+  static const _coralDark = Color(0xFFDB8B73);
+
+  /// Calm sand/stone board — the default "Lotus" look (cream + warm grey).
+  static const lotus = ChessboardColorScheme(
+    lightSquare: _lotusLight,
+    darkSquare: _lotusDark,
+    background: SolidColorChessboardBackground(
+      lightSquare: _lotusLight,
+      darkSquare: _lotusDark,
+    ),
+    whiteCoordBackground: SolidColorChessboardBackground(
+      lightSquare: _lotusLight,
+      darkSquare: _lotusDark,
+      coordinates: true,
+    ),
+    blackCoordBackground: SolidColorChessboardBackground(
+      lightSquare: _lotusLight,
+      darkSquare: _lotusDark,
+      coordinates: true,
+      orientation: Side.black,
+    ),
+    lastMove: HighlightDetails(solidColor: Color(0x66FFB020)),
+    selected: HighlightDetails(solidColor: Color(0x55FF8500)),
+    validMoves: Color(0x400A1219),
+    validPremoves: Color(0x40203085),
+  );
+
+  /// Soft coral board (warm pink-orange dark squares).
+  static const coral = ChessboardColorScheme(
+    lightSquare: _coralLight,
+    darkSquare: _coralDark,
+    background: SolidColorChessboardBackground(
+      lightSquare: _coralLight,
+      darkSquare: _coralDark,
+    ),
+    whiteCoordBackground: SolidColorChessboardBackground(
+      lightSquare: _coralLight,
+      darkSquare: _coralDark,
+      coordinates: true,
+    ),
+    blackCoordBackground: SolidColorChessboardBackground(
+      lightSquare: _coralLight,
+      darkSquare: _coralDark,
+      coordinates: true,
+      orientation: Side.black,
+    ),
+    lastMove: HighlightDetails(solidColor: Color(0x70FFD54A)),
+    selected: HighlightDetails(solidColor: Color(0x60A23B1E)),
+    validMoves: Color(0x405A1A0A),
+    validPremoves: Color(0x40203085),
+  );
 }
 
 enum BoardThemeOption {
-  walnut('خشب دافئ', 'Warm Wood', ChessboardColorScheme.brown),
-  green('أخضر كلاسيكي', 'Classic Green', ChessboardColorScheme.green),
-  brown('خشب الجوز', 'Walnut Texture', ChessboardColorScheme.wood2),
-  blue('أزرق محيطي', 'Ocean Blue', ChessboardColorScheme.blue),
-  olive('زيتوني', 'Olive', ChessboardColorScheme.olive),
-  marble('رمادي رخامي', 'Slate Marble', ChessboardColorScheme.blueMarble);
+  walnut('خشب دافئ', 'Warm Wood', ChessboardColorScheme.brown, 'walnut_ivory'),
+  green('أخضر كلاسيكي', 'Classic Green', ChessboardColorScheme.green, 'classic_green'),
+  brown('خشب الجوز', 'Walnut Texture', ChessboardColorScheme.wood2, 'classic_wood'),
+  blue('أزرق محيطي', 'Ocean Blue', ChessboardColorScheme.blue, 'ocean_blue'),
+  olive('زيتوني', 'Olive', ChessboardColorScheme.olive, 'olive'),
+  marble('رمادي رخامي', 'Slate Marble', ChessboardColorScheme.blueMarble, 'marble'),
+  // Lotus Chess palettes (appended: persisted by index, never reorder).
+  lotus('رملي هادئ', 'Lotus Sand', CmBoardSchemes.lotus, 'lotus_sand'),
+  coral('مرجاني', 'Coral', CmBoardSchemes.coral, 'coral'),
+  purple('بنفسجي', 'Purple', ChessboardColorScheme.purple, 'purple'),
+  maple('خشب القيقب', 'Maple Wood', ChessboardColorScheme.maple, 'maple');
 
-  const BoardThemeOption(this.labelAr, this.labelEn, this.scheme);
+  const BoardThemeOption(this.labelAr, this.labelEn, this.scheme, this.wireName);
 
   final String labelAr;
   final String labelEn;
   final ChessboardColorScheme scheme;
 
+  /// Stable settings-sync identifier (`board_theme` in the server payload).
+  final String wireName;
+
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
+
+  /// Parses a synced `board_theme` value (wire name, enum name or legacy alias).
+  static BoardThemeOption? fromWire(String? raw) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    if (norm.isEmpty) return null;
+    for (final opt in values) {
+      if (opt.wireName == norm || opt.name.toLowerCase() == norm) return opt;
+    }
+    return switch (norm) {
+      'wood2' => BoardThemeOption.walnut,
+      'lotus' => BoardThemeOption.lotus,
+      _ => null,
+    };
+  }
+}
+
+/// Where a piece set's images come from: one of chessground's bundled sets or
+/// a set rasterized from Lotus Chess 4.0.6 into `assets/pieces/<dir>/`.
+///
+/// Exposes the same `assets` getter as chessground's [PieceSet], so existing
+/// call sites (`option.pieceSet.assets`) keep working unchanged.
+@immutable
+class PieceSetSource {
+  const PieceSetSource(this.assets, {this.builtin});
+
+  /// Images keyed by piece kind, ready for `ChessboardSettings.pieceAssets`.
+  final PieceAssets assets;
+
+  /// The chessground set when this is a bundled set; `null` for app assets.
+  final PieceSet? builtin;
+
+  bool get isAppAsset => builtin == null;
+}
+
+/// Piece images imported from Lotus Chess 4.0.6 (`assets/pieces/<set>/xX.webp`).
+class CmPieceAssets {
+  CmPieceAssets._();
+
+  static const wood3d = <PieceKind, AssetImage>{
+    PieceKind.whiteKing: AssetImage('assets/pieces/wood3d/wK.webp'),
+    PieceKind.whiteQueen: AssetImage('assets/pieces/wood3d/wQ.webp'),
+    PieceKind.whiteRook: AssetImage('assets/pieces/wood3d/wR.webp'),
+    PieceKind.whiteBishop: AssetImage('assets/pieces/wood3d/wB.webp'),
+    PieceKind.whiteKnight: AssetImage('assets/pieces/wood3d/wN.webp'),
+    PieceKind.whitePawn: AssetImage('assets/pieces/wood3d/wP.webp'),
+    PieceKind.blackKing: AssetImage('assets/pieces/wood3d/bK.webp'),
+    PieceKind.blackQueen: AssetImage('assets/pieces/wood3d/bQ.webp'),
+    PieceKind.blackRook: AssetImage('assets/pieces/wood3d/bR.webp'),
+    PieceKind.blackBishop: AssetImage('assets/pieces/wood3d/bB.webp'),
+    PieceKind.blackKnight: AssetImage('assets/pieces/wood3d/bN.webp'),
+    PieceKind.blackPawn: AssetImage('assets/pieces/wood3d/bP.webp'),
+  };
+
+  static const bubblegum = <PieceKind, AssetImage>{
+    PieceKind.whiteKing: AssetImage('assets/pieces/bubblegum/wK.webp'),
+    PieceKind.whiteQueen: AssetImage('assets/pieces/bubblegum/wQ.webp'),
+    PieceKind.whiteRook: AssetImage('assets/pieces/bubblegum/wR.webp'),
+    PieceKind.whiteBishop: AssetImage('assets/pieces/bubblegum/wB.webp'),
+    PieceKind.whiteKnight: AssetImage('assets/pieces/bubblegum/wN.webp'),
+    PieceKind.whitePawn: AssetImage('assets/pieces/bubblegum/wP.webp'),
+    PieceKind.blackKing: AssetImage('assets/pieces/bubblegum/bK.webp'),
+    PieceKind.blackQueen: AssetImage('assets/pieces/bubblegum/bQ.webp'),
+    PieceKind.blackRook: AssetImage('assets/pieces/bubblegum/bR.webp'),
+    PieceKind.blackBishop: AssetImage('assets/pieces/bubblegum/bB.webp'),
+    PieceKind.blackKnight: AssetImage('assets/pieces/bubblegum/bN.webp'),
+    PieceKind.blackPawn: AssetImage('assets/pieces/bubblegum/bP.webp'),
+  };
 }
 
 enum PieceSetOption {
-  chessnut('شيسنوت', 'Chessnut', PieceSet.chessnut),
-  cburnett('كلاسيكي (CBurnett)', 'CBurnett', PieceSet.cburnett),
-  staunty('ستاونتي (Staunty)', 'Staunty', PieceSet.staunty),
-  merida('ميريدا (Merida)', 'Merida', PieceSet.merida),
-  california('كاليفورنيا', 'California', PieceSet.california),
-  maestro('مايسترو (Maestro)', 'Maestro', PieceSet.maestro);
+  chessnut(
+    'شيسنوت',
+    'Chessnut',
+    PieceSetSource(PieceSet.chessnutAssets, builtin: PieceSet.chessnut),
+  ),
+  cburnett(
+    'كلاسيكي (CBurnett)',
+    'CBurnett',
+    PieceSetSource(PieceSet.cburnettAssets, builtin: PieceSet.cburnett),
+  ),
+  staunty(
+    'ستاونتي (Staunty)',
+    'Staunty',
+    PieceSetSource(PieceSet.stauntyAssets, builtin: PieceSet.staunty),
+  ),
+  merida(
+    'ميريدا (Merida)',
+    'Merida',
+    PieceSetSource(PieceSet.meridaAssets, builtin: PieceSet.merida),
+  ),
+  california(
+    'كاليفورنيا',
+    'California',
+    PieceSetSource(PieceSet.californiaAssets, builtin: PieceSet.california),
+  ),
+  maestro(
+    'مايسترو (Maestro)',
+    'Maestro',
+    PieceSetSource(PieceSet.maestroAssets, builtin: PieceSet.maestro),
+  ),
+  // Lotus Chess 4.0.6 sets (appended: persisted by index, never reorder).
+  wood3d(
+    'خشب ثلاثي الأبعاد',
+    'Wood 3D',
+    PieceSetSource(CmPieceAssets.wood3d),
+  ),
+  rhosgfx(
+    'رسومي (RhosGFX)',
+    'RhosGFX',
+    PieceSetSource(PieceSet.rhosgfxAssets, builtin: PieceSet.rhosgfx),
+  ),
+  bubblegum(
+    'وردي (Bubblegum)',
+    'Bubblegum',
+    PieceSetSource(CmPieceAssets.bubblegum),
+  );
 
   const PieceSetOption(this.labelAr, this.labelEn, this.pieceSet);
 
   final String labelAr;
   final String labelEn;
-  final PieceSet pieceSet;
+
+  /// Image source; `pieceSet.assets` feeds chessground's `pieceAssets`.
+  final PieceSetSource pieceSet;
+
+  /// Shortcut for `pieceSet.assets`.
+  PieceAssets get assets => pieceSet.assets;
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
 }
@@ -485,7 +714,11 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: accent.primary,
+          // #0A84FF + white was 3.65:1; nudge until AA (4.5:1).
+          backgroundColor: AppColors.ensureContrast(
+            accent.primary,
+            accent.onPrimary,
+          ),
           foregroundColor: accent.onPrimary,
           elevation: 0,
           textStyle: TextStyle(
@@ -554,6 +787,31 @@ class AppTheme {
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: accent.primary, width: 1.2),
         ),
+      ),
+      // Off-state switches were near-invisible (outline == border colour on
+      // the card surface). Give the thumb and track outline real contrast.
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected) ||
+              states.contains(WidgetState.disabled)) {
+            return null;
+          }
+          return AppColors.darkTextMuted;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected) ||
+              states.contains(WidgetState.disabled)) {
+            return null;
+          }
+          return AppColors.darkSurfaceElevated;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected) ||
+              states.contains(WidgetState.disabled)) {
+            return null;
+          }
+          return AppColors.darkTextMuted.withValues(alpha: 0.7);
+        }),
       ),
       dividerColor: AppColors.darkBorder,
     );
@@ -636,14 +894,18 @@ class AppTheme {
             fontFamilyFallback: fallbackFonts,
             fontSize: 11,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? accent.primaryDark : AppColors.lightTextMuted,
+            color: selected
+                ? AppColors.ensureContrast(accent.primaryDark, Colors.white)
+                : AppColors.lightTextMuted,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
             size: 22,
-            color: selected ? accent.primaryDark : AppColors.lightTextMuted,
+            color: selected
+                ? AppColors.ensureContrast(accent.primaryDark, Colors.white)
+                : AppColors.lightTextMuted,
           );
         }),
       ),
@@ -675,7 +937,11 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: accent.primaryDark,
+          // #007AFF + white was 4.02:1; nudge until AA (4.5:1).
+          backgroundColor: AppColors.ensureContrast(
+            accent.primaryDark,
+            Colors.white,
+          ),
           foregroundColor: Colors.white,
           elevation: 0,
           textStyle: TextStyle(
@@ -744,6 +1010,31 @@ class AppTheme {
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: accent.primaryDark, width: 1.2),
         ),
+      ),
+      // Off-state switches were near-invisible (outline == border colour on
+      // the card surface). Give the thumb and track outline real contrast.
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected) ||
+              states.contains(WidgetState.disabled)) {
+            return null;
+          }
+          return AppColors.lightTextMuted;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected) ||
+              states.contains(WidgetState.disabled)) {
+            return null;
+          }
+          return AppColors.lightSurfaceElevated;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected) ||
+              states.contains(WidgetState.disabled)) {
+            return null;
+          }
+          return AppColors.lightTextMuted.withValues(alpha: 0.7);
+        }),
       ),
       dividerColor: AppColors.lightBorder,
     );

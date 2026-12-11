@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
@@ -7,7 +9,6 @@ import '../../core/audio/chess_sound_service.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/storage/local_chess_db.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../../data/eco_database_loader.dart';
@@ -120,8 +121,9 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
           builder: (context, constraints) {
             final isSplit = ResponsiveLayout.isSplitBoard(constraints);
             final isPhonePortrait = !isSplit && constraints.maxWidth < 600;
+            // Portrait: full width, capped so the controls stay visible.
             final boardSize = isPhonePortrait
-                ? constraints.maxWidth
+                ? math.min(constraints.maxWidth, constraints.maxHeight * 0.62)
                 : ResponsiveLayout.boardSizeFor(
                     constraints,
                     reservedHorizontal: 24,
@@ -132,7 +134,8 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
 
             final boardWidget = ChessBoardWrapper(
               size: boardSize,
-              edgeToEdge: isPhonePortrait,
+              edgeToEdge: isPhonePortrait &&
+                  boardSize >= constraints.maxWidth - 1,
               orientation: _orientation,
               boardTheme: settings.boardTheme,
               pieceSet: settings.pieceSet,
@@ -154,13 +157,12 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: AppColors.sky.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.sky.withValues(alpha: 0.35)),
+                    border: Border.all(color: Theme.of(context).dividerColor),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.account_tree_rounded, color: AppColors.sky, size: 18),
+                      Icon(Icons.account_tree_rounded, color: Theme.of(context).hintColor, size: 18),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -245,14 +247,15 @@ class _OpeningTreeScreenState extends ConsumerState<OpeningTreeScreen> {
                                               vertical: 3,
                                             ),
                                             decoration: BoxDecoration(
-                                              color: AppColors.emerald.withValues(alpha: 0.16),
+                                              border: Border.all(
+                                                color: Theme.of(context).dividerColor,
+                                              ),
                                               borderRadius: BorderRadius.circular(8),
                                             ),
                                             child: Text(
                                               cand.san,
                                               style: const TextStyle(
                                                 fontWeight: FontWeight.w800,
-                                                color: AppColors.emerald,
                                               ),
                                             ),
                                           ),

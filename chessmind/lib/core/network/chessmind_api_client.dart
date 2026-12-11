@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 
 import '../platform/platform_compat.dart';
 
+part 'friend_play_api.dart';
+
 class ChessMindApiError {
   const ChessMindApiError({
     required this.httpStatus,
@@ -416,6 +418,7 @@ class ApiMpGameState {
     this.termination,
     this.drawOfferBy,
     this.rematchOfferBy,
+    this.rematchGameId,
     this.mySide,
     this.serverTimeMs,
   });
@@ -447,6 +450,10 @@ class ApiMpGameState {
   final String? termination;
   final String? drawOfferBy;
   final String? rematchOfferBy;
+
+  /// Id of the follow-up game once a rematch was accepted (REST pollers use
+  /// it to follow both players into the new game).
+  final String? rematchGameId;
   final String? mySide;
   final int? serverTimeMs;
 
@@ -486,6 +493,7 @@ class ApiMpGameState {
         termination: j['termination'] as String?,
         drawOfferBy: j['draw_offer_by'] as String?,
         rematchOfferBy: j['rematch_offer_by'] as String?,
+        rematchGameId: j['rematch_game_id'] as String?,
         mySide: j['my_side'] as String?,
         serverTimeMs: (j['server_time_ms'] as num?)?.toInt(),
       );
@@ -598,12 +606,21 @@ class ApiSocialPlayer {
     required this.gamesPlayed,
     this.presence = 'offline',
     this.relation = 'none',
+    this.h2hWins = 0,
+    this.h2hDraws = 0,
+    this.h2hLosses = 0,
   });
 
   final String userId;
   final String displayName;
   final int onlineElo;
   final int gamesPlayed;
+
+  /// Head-to-head record of the viewer against this friend (friends list only).
+  final int h2hWins;
+  final int h2hDraws;
+  final int h2hLosses;
+  int get h2hGames => h2hWins + h2hDraws + h2hLosses;
   final String presence; // 'online' | 'queueing' | 'playing' | 'offline'
   final String relation; // 'none' | 'friend' | 'incoming_pending' | 'outgoing_pending'
 
@@ -616,7 +633,149 @@ class ApiSocialPlayer {
         gamesPlayed: (j['games_played'] as num?)?.toInt() ?? 0,
         presence: j['presence'] as String? ?? 'offline',
         relation: j['relation'] as String? ?? 'none',
+        h2hWins: ((j['h2h'] as Map<String, dynamic>?)?['wins'] as num?)?.toInt() ?? 0,
+        h2hDraws: ((j['h2h'] as Map<String, dynamic>?)?['draws'] as num?)?.toInt() ?? 0,
+        h2hLosses: ((j['h2h'] as Map<String, dynamic>?)?['losses'] as num?)?.toInt() ?? 0,
       );
+}
+
+/// One game in a Friends Rivalry ("last games" list), from the viewer's side.
+class ApiRivalryGame {
+  const ApiRivalryGame({
+    required this.gameId,
+    required this.playedAt,
+    required this.mySide,
+    required this.result,
+    required this.outcome,
+    this.termination,
+    this.plies = 0,
+    this.timeControlMs = 0,
+    this.incrementMs = 0,
+  });
+
+  final String gameId;
+  final String playedAt;
+  final String mySide;
+  final String result;
+  final String outcome; // 'win' | 'draw' | 'loss'
+  final String? termination;
+  final int plies;
+  final int timeControlMs;
+  final int incrementMs;
+
+  factory ApiRivalryGame.fromJson(Map<String, dynamic> j) => ApiRivalryGame(
+        gameId: j['game_id'] as String? ?? '',
+        playedAt: j['played_at'] as String? ?? '',
+        mySide: j['my_side'] as String? ?? 'white',
+        result: j['result'] as String? ?? '*',
+        outcome: j['outcome'] as String? ?? 'draw',
+        termination: j['termination'] as String?,
+        plies: (j['plies'] as num?)?.toInt() ?? 0,
+        timeControlMs: (j['time_control_ms'] as num?)?.toInt() ?? 0,
+        incrementMs: (j['increment_ms'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// One category of the weekly friendly challenge.
+class ApiRivalryMetric {
+  const ApiRivalryMetric({
+    required this.key,
+    required this.me,
+    required this.friend,
+    required this.leader,
+  });
+
+  final String key; // 'puzzles_solved' | 'daily_puzzles' | 'h2h_wins' | 'xp_gained'
+  final int me;
+  final int friend;
+  final String leader; // 'me' | 'friend' | 'tied'
+
+  factory ApiRivalryMetric.fromJson(Map<String, dynamic> j) => ApiRivalryMetric(
+        key: j['key'] as String? ?? '',
+        me: (j['me'] as num?)?.toInt() ?? 0,
+        friend: (j['friend'] as num?)?.toInt() ?? 0,
+        leader: j['leader'] as String? ?? 'tied',
+      );
+}
+
+/// Friends Rivalry: head-to-head record + this week's friendly challenge.
+class ApiRivalry {
+  const ApiRivalry({
+    required this.myName,
+    required this.friendUserId,
+    required this.friendName,
+    required this.myElo,
+    required this.friendElo,
+    required this.games,
+    required this.wins,
+    required this.draws,
+    required this.losses,
+    required this.leader,
+    this.streakHolder,
+    this.streakCount = 0,
+    this.lastGames = const [],
+    this.weekKey = '',
+    this.weekEndsAt = '',
+    this.weeklyMetrics = const [],
+    this.weeklyMyPoints = 0,
+    this.weeklyFriendPoints = 0,
+    this.weeklyLeader = 'tied',
+  });
+
+  final String myName;
+  final String friendUserId;
+  final String friendName;
+  final int myElo;
+  final int friendElo;
+  final int games;
+  final int wins;
+  final int draws;
+  final int losses;
+  final String leader; // overall rivalry leader: 'me' | 'friend' | 'tied'
+  final String? streakHolder; // 'me' | 'friend' | null
+  final int streakCount;
+  final List<ApiRivalryGame> lastGames;
+  final String weekKey;
+  final String weekEndsAt;
+  final List<ApiRivalryMetric> weeklyMetrics;
+  final int weeklyMyPoints;
+  final int weeklyFriendPoints;
+  final String weeklyLeader;
+
+  factory ApiRivalry.fromJson(Map<String, dynamic> j) {
+    final me = j['me'] as Map<String, dynamic>? ?? const {};
+    final fr = j['friend'] as Map<String, dynamic>? ?? const {};
+    final h2h = j['head_to_head'] as Map<String, dynamic>? ?? const {};
+    final streak = j['streak'] as Map<String, dynamic>? ?? const {};
+    final weekly = j['weekly'] as Map<String, dynamic>? ?? const {};
+    return ApiRivalry(
+      myName: me['display_name'] as String? ?? 'You',
+      friendUserId: fr['user_id'] as String? ?? '',
+      friendName: fr['display_name'] as String? ?? 'Friend',
+      myElo: (me['online_elo'] as num?)?.toInt() ?? 1200,
+      friendElo: (fr['online_elo'] as num?)?.toInt() ?? 1200,
+      games: (h2h['games'] as num?)?.toInt() ?? 0,
+      wins: (h2h['wins'] as num?)?.toInt() ?? 0,
+      draws: (h2h['draws'] as num?)?.toInt() ?? 0,
+      losses: (h2h['losses'] as num?)?.toInt() ?? 0,
+      leader: j['leader'] as String? ?? 'tied',
+      streakHolder: streak['holder'] as String?,
+      streakCount: (streak['count'] as num?)?.toInt() ?? 0,
+      lastGames: (j['last_games'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ApiRivalryGame.fromJson)
+          .toList(growable: false),
+      weekKey: weekly['week_key'] as String? ?? '',
+      weekEndsAt: weekly['ends_at'] as String? ?? '',
+      weeklyMetrics: (weekly['metrics'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ApiRivalryMetric.fromJson)
+          .toList(growable: false),
+      weeklyMyPoints: (weekly['my_points'] as num?)?.toInt() ?? 0,
+      weeklyFriendPoints: (weekly['friend_points'] as num?)?.toInt() ?? 0,
+      weeklyLeader: weekly['leader'] as String? ?? 'tied',
+    );
+  }
 }
 
 class ApiFriendsBundle {
@@ -1466,6 +1625,22 @@ class ChessMindApiClient {
     );
     _apiKey = '';
     if (!res.success) return ChessMindApiResult.fail(res.error!);
+    return const ChessMindApiResult.ok(true);
+  }
+
+  /// Permanently deletes the signed-in account and all server-side data
+  /// (`DELETE /v1/account`). The session token is invalid afterwards.
+  Future<ChessMindApiResult<bool>> deleteAccount() async {
+    final res = await _send(
+      method: 'DELETE',
+      pathAndQuery: '/v1/account',
+      requireAuth: true,
+      timeout: const Duration(seconds: 10),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    _apiKey = '';
     return const ChessMindApiResult.ok(true);
   }
 
@@ -2464,6 +2639,55 @@ class ChessMindApiClient {
     return ChessMindApiResult.ok(ApiMpGameState.fromJson(r));
   }
 
+  /// REST fallback for in-game actions (move / resign / draw / abort /
+  /// claim_timeout / offer_rematch / accept_rematch) used when the game
+  /// WebSocket cannot be opened.
+  Future<ChessMindApiResult<ApiMpGameState>> sendMpGameAction(
+    String gameId,
+    String type, {
+    String? uci,
+  }) async {
+    final res = await _send(
+      method: 'POST',
+      pathAndQuery: '/v1/mp/games/${Uri.encodeComponent(gameId)}/action',
+      body: {'type': type, 'uci': ?uci},
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/games/action'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiMpGameState.fromJson(r));
+  }
+
+  /// The caller's live game (or open waiting room) so the app can resume it
+  /// after a refresh/restart. `data` is null when there is none.
+  Future<ChessMindApiResult<ApiMpGameState?>> getMpActiveGame() async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/mp/active',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/mp/active'),
+      );
+    }
+    final g = r['game'];
+    return ChessMindApiResult.ok(g is Map<String, dynamic> ? ApiMpGameState.fromJson(g) : null);
+  }
+
   Future<ChessMindApiResult<ApiMpHistoryResponse>> getMpHistory({int limit = 20}) async {
     final safeLimit = limit.clamp(1, 50);
     final res = await _send(
@@ -2677,6 +2901,7 @@ class ChessMindApiClient {
 
     final uri = Uri.parse('$_baseUrl$pathAndQuery');
     var attempt = 0;
+    var usedApiKeyForAttempt = '';
 
     while (true) {
       attempt++;
@@ -2685,9 +2910,11 @@ class ChessMindApiClient {
           if (!kIsWeb) 'User-Agent': 'ChessMind-Flutter/8.9',
           'Accept': 'application/json',
         };
-        if (requireAuth && _apiKey.isNotEmpty) {
-          headers['Authorization'] = 'Bearer $_apiKey';
+        final usedApiKey = _apiKey;
+        if (requireAuth && usedApiKey.isNotEmpty) {
+          headers['Authorization'] = 'Bearer $usedApiKey';
         }
+        usedApiKeyForAttempt = usedApiKey;
         if (body != null) {
           headers['Content-Type'] = 'application/json; charset=utf-8';
         }
@@ -2721,10 +2948,18 @@ class ChessMindApiClient {
           text,
           headerRetryAfterMs: headerRetrySec != null ? headerRetrySec * 1000 : null,
         );
-        final isAuthFailure = status == 401 ||
-            (status == 403 &&
-                (parsedErr.code == 'AUTH_INVALID' || parsedErr.code == 'AUTH_MISSING'));
-        if (isAuthFailure && requireAuth) {
+        // Only a lost/invalid *session* ends the login. The server also uses
+        // 401 INVALID_CREDENTIALS for business errors on authenticated calls
+        // (e.g. a wrong current password on change-password), which must not
+        // log the user out. And only clear the key this request was sent with:
+        // a stale in-flight call with an old guest token must not wipe a token
+        // obtained by a login that completed meanwhile.
+        final isAuthFailure = (status == 401 || status == 403) &&
+            (parsedErr.code == 'AUTH_INVALID' || parsedErr.code == 'AUTH_MISSING');
+        if (isAuthFailure &&
+            requireAuth &&
+            usedApiKeyForAttempt.isNotEmpty &&
+            _apiKey == usedApiKeyForAttempt) {
           _apiKey = '';
           onUnauthorized?.call();
         }
@@ -2913,6 +3148,26 @@ class ChessMindApiClient {
     );
     if (!res.success) return ChessMindApiResult.fail(res.error!);
     return const ChessMindApiResult.ok(true);
+  }
+
+  /// Friends Rivalry: head-to-head + weekly challenge against one friend.
+  Future<ChessMindApiResult<ApiRivalry>> getRivalry(String friendUserId) async {
+    final res = await _send(
+      method: 'GET',
+      pathAndQuery: '/v1/social/rivalry/${Uri.encodeComponent(friendUserId)}',
+      requireAuth: true,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+      bypassOfflineCooldown: true,
+    );
+    if (!res.success) return ChessMindApiResult.fail(res.error!);
+    final r = _decodeObject(res.data!);
+    if (r == null) {
+      return const ChessMindApiResult.fail(
+        ChessMindApiError(httpStatus: 500, code: 'PARSE_ERROR', message: 'Invalid JSON from /v1/social/rivalry'),
+      );
+    }
+    return ChessMindApiResult.ok(ApiRivalry.fromJson(r));
   }
 
   Future<ChessMindApiResult<ApiLeaderboardResponse>> getLeaderboard(

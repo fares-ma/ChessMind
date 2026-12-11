@@ -96,8 +96,8 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
       _busy = true;
       _isError = false;
       _statusText = isAr
-          ? 'جارٍ فتح صفحة تفويض Lichess OAuth 2.0...'
-          : 'Opening Lichess OAuth 2.0 authorization...';
+          ? 'جارٍ فتح صفحة تسجيل الدخول في Lichess...'
+          : 'Opening the Lichess sign-in page...';
     });
     final svc = ref.read(chessAccountsServiceProvider);
     final session = ChessAccountsService.createLichessPkceSession();
@@ -131,7 +131,7 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
       _isError = false;
       _statusText = isAr
           ? 'جارٍ التحقق من رمز Lichess وتأكيد الحساب...'
-          : 'Verifying Lichess OAuth token...';
+          : 'Confirming your Lichess account...';
     });
     try {
       final svc = ref.read(chessAccountsServiceProvider);
@@ -444,8 +444,8 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
                               color: AppColors.emerald.withValues(alpha: 0.14),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Text(
-                              'OAuth 2.0',
+                            child: Text(
+                              isAr ? 'موثّق' : 'Verified',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -522,8 +522,8 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
                 icon: const Icon(Icons.login_rounded, size: 19),
                 label: Text(
                   isAr
-                      ? 'تسجيل الدخول عبر Lichess (OAuth 2.0)'
-                      : 'Sign in with Lichess (OAuth 2.0)',
+                      ? 'تسجيل الدخول عبر Lichess'
+                      : 'Sign in with Lichess',
                 ),
               ),
               if (_awaitingLichessCallback) ...[
@@ -566,8 +566,8 @@ class _ConnectAccountsSheetState extends ConsumerState<ConnectAccountsSheet> {
             ] else ...[
               Text(
                 isAr
-                    ? 'أدخل اسم حسابك على Chess.com للتحقق المباشر من التقييم وجلب آخر 50 مباراة (لا يتطلب كلمة مرور — لأن Chess.com يوفّر واجهة عامة بدون OAuth).'
-                    : 'Enter your Chess.com username to verify live ratings and sync your last 50 games (no password needed — Chess.com uses a public API without third-party OAuth).',
+                    ? 'أدخل اسم حسابك على Chess.com لقراءة تقييمك وجلب آخر 50 مباراة. لا نطلب كلمة مرورك أبداً.'
+                    : 'Enter your Chess.com username to read your rating and fetch your last 50 games. We never ask for your password.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: muted,
                   height: 1.4,

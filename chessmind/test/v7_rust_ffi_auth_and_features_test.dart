@@ -233,10 +233,10 @@ void main() {
         isTrue,
       );
       expect(
-        find.text('ابدأ من مستواك الحقيقي، لا من الصفر.'),
+        find.textContaining('أدخل اسم حسابك'),
         findsOneWidget,
       );
-      expect(find.text('مبتدئ من الصفر (المرحلة 1)'), findsOneWidget);
+      expect(find.text('لا أملك حساباً'), findsOneWidget);
     });
   });
 }

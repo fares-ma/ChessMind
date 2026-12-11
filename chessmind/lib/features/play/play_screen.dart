@@ -1,7 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -16,6 +17,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/chess_eval_bar.dart';
+import '../../core/widgets/lotus_intro_card.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../../data/eco_database_loader.dart';
 import '../../data/openings_data.dart';
@@ -24,6 +26,7 @@ import '../account/guided_coach_plan.dart';
 import '../review/game_review_service.dart';
 import '../train/ai_coach_sheet.dart';
 import 'play_controller.dart';
+import '../../core/audio/app_haptics.dart';
 
 class PlayScreen extends ConsumerStatefulWidget {
   const PlayScreen({super.key});
@@ -34,6 +37,7 @@ class PlayScreen extends ConsumerStatefulWidget {
 
 class _PlayScreenState extends ConsumerState<PlayScreen> {
   final ScrollController _movesScroll = ScrollController();
+  late bool _introSeen = LotusIntroGate.isSeen(ref, LotusIntroKeys.play);
 
   @override
   void dispose() {
@@ -102,6 +106,25 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         });
       }
     });
+
+    // One-time Lotus-style intro card (never over a game in progress).
+    if (!_introSeen) {
+      if (play.history.isNotEmpty) {
+        _introSeen = true;
+      } else {
+        return Scaffold(
+          body: SafeArea(
+            child: LotusIntroView(
+              copy: LotusIntroTexts.play(settings.isArabic),
+              onStart: () {
+                LotusIntroGate.markSeen(ref, LotusIntroKeys.play);
+                setState(() => _introSeen = true);
+              },
+            ),
+          ),
+        );
+      }
+    }
 
     final displayedPos = play.displayedPosition;
     final canInteract =
@@ -266,22 +289,6 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 4),
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            tooltip: isAr ? 'معارك الزعماء' : 'Boss Battles',
-            onPressed: () => context.push('/boss-battles'),
-            icon: const Icon(Icons.shield_moon_rounded),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            tooltip: isAr ? 'اللعب أونلاين' : 'Online Multiplayer',
-            onPressed: () => context.push('/multiplayer'),
-            icon: const Icon(Icons.public_rounded),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: s.newGame,
             onPressed: () => _openNewGameSheet(context, play, ctrl, s, isAr),
             icon: const Icon(Icons.add_circle_outline_rounded),
@@ -293,6 +300,10 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             icon: const Icon(Icons.more_horiz_rounded),
             onSelected: (choice) {
               switch (choice) {
+                case 'online':
+                  context.push('/multiplayer');
+                case 'boss':
+                  context.push('/boss-battles');
                 case 'draw':
                   final agreed = ctrl.offerDraw();
                   if (!agreed && context.mounted) {
@@ -321,6 +332,22 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               }
             },
             itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'online',
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.public_rounded),
+                  title: Text(isAr ? 'العب أونلاين' : 'Play online'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'boss',
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.shield_moon_outlined),
+                  title: Text(isAr ? 'معارك الزعماء' : 'Boss Battles'),
+                ),
+              ),
               if (!play.isGameOver && play.history.length >= 2)
                 PopupMenuItem(
                   value: 'draw',
@@ -403,7 +430,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                     play.history.take(play.viewPly).map((m) => m.uci).toList(),
                   );
 
-            final boardSize = ResponsiveLayout.boardSizeFor(
+            final boardSizeRaw = ResponsiveLayout.boardSizeFor(
               constraints,
               reservedHorizontal: isSplit ? (24 + evalReserve) : evalReserve,
               reservedVertical: detectedOpening != null ? 228 : 196,
@@ -411,7 +438,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               maxTabletSize: 680,
             );
 
-            Widget buildBoardArea() => Directionality(
+            Widget buildBoardArea([double? fitSize]) {
+              final boardSize = fitSize ?? boardSizeRaw;
+              return Directionality(
               textDirection: TextDirection.ltr,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -453,6 +482,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 ],
               ),
             );
+            }
 
             final material = MaterialBalance.fromBoard(displayedPos.board);
             final topSide = topIsBlack ? Side.black : Side.white;
@@ -510,9 +540,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 ),
                 Expanded(
                   child: _ToolButton(
-                    icon: isAr
-                        ? Icons.chevron_right_rounded
-                        : Icons.chevron_left_rounded,
+                    icon: Icons.chevron_left_rounded, // auto-mirrors in RTL
                     label: isAr ? 'السابق' : 'Prev',
                     onTap: play.viewPly > 0
                         ? () => ctrl.jumpToPly(play.viewPly - 1)
@@ -521,9 +549,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 ),
                 Expanded(
                   child: _ToolButton(
-                    icon: isAr
-                        ? Icons.chevron_left_rounded
-                        : Icons.chevron_right_rounded,
+                    icon: Icons.chevron_right_rounded, // auto-mirrors in RTL
                     label: isAr ? 'التالي' : 'Next',
                     onTap: play.viewPly < play.history.length
                         ? () => ctrl.jumpToPly(play.viewPly + 1)
@@ -553,7 +579,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               return Row(
                 children: [
                   SizedBox(
-                    width: boardSize + evalReserve + 24,
+                    width: boardSizeRaw + evalReserve + 24,
                     child: Center(child: buildBoardArea()),
                   ),
                   Expanded(
@@ -577,6 +603,17 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                           if (buildCoachCard() != null) ...[
                             const SizedBox(height: 8),
                             buildCoachCard()!,
+                          ],
+                          if (play.history.isEmpty && !settings.zenMode) ...[
+                            const SizedBox(height: 8),
+                            _BossBattlesEntryCard(
+                              isAr: isAr,
+                              stars: ref.watch(
+                                userStatsProvider.select(
+                                  (s) => s.totalBossStars,
+                                ),
+                              ),
+                            ),
                           ],
                           const SizedBox(height: 8),
                           Expanded(
@@ -697,6 +734,16 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                         ),
                 ),
                 const SizedBox(height: 6),
+                if (play.history.isEmpty && !settings.zenMode)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                    child: _BossBattlesEntryCard(
+                      isAr: isAr,
+                      stars: ref.watch(
+                        userStatsProvider.select((s) => s.totalBossStars),
+                      ),
+                    ),
+                  ),
                 if (buildCoachCard() != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -709,8 +756,26 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 ),
                 const SizedBox(height: 6),
                 // Board + optional slim Eval Bar
+                // Fit the board to the space actually left (coach card, opening
+                // pill and move strip vary in height); an oversized board would
+                // be clipped while pieces keep the bigger grid.
                 Expanded(
-                  child: Center(child: buildBoardArea()),
+                  child: LayoutBuilder(
+                    builder: (context, area) => Center(
+                      child: buildBoardArea(
+                        math.max(
+                          120.0,
+                          math.min(
+                            boardSizeRaw,
+                            math.min(
+                              area.maxHeight,
+                              area.maxWidth - evalReserve,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 6),
                 // Bottom Player Bar
@@ -847,6 +912,11 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
     }
     if (play.ruleDrawReason == 'fiftyMove') {
       return s.fiftyMoveDraw;
+    }
+    if (play.ruleDrawReason == 'timeoutVsInsufficient') {
+      return ref.read(settingsProvider).isArabic
+          ? 'تعادل: انتهى الوقت ولا يملك الخصم ما يكفي للكش مات'
+          : 'Draw: time ran out, but the opponent cannot checkmate';
     }
     if (play.isDrawAgreed) {
       return ref.read(settingsProvider).isArabic
@@ -1013,7 +1083,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                         ],
                         selected: {variantChoice},
                         onSelectionChanged: (val) {
-                          HapticFeedback.selectionClick();
+                          appHaptic(ref);
                           setSheetState(() => variantChoice = val.first);
                         },
                       ),
@@ -1024,7 +1094,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                         avatar: const Icon(Icons.casino_outlined, size: 16),
                         label: Text('#$spNum'),
                         onPressed: () {
-                          HapticFeedback.selectionClick();
+                          appHaptic(ref);
                           setSheetState(() => spNum = Chess960.randomNumber());
                         },
                       ),
@@ -1403,6 +1473,9 @@ class _LiveCoachBanner extends ConsumerWidget {
         feedback.classification == 'inaccuracy';
     final accent = isBad ? AppColors.coral : AppColors.emerald;
     return Container(
+      // Fixed minimum height (fits two lines) so the board does not jump in
+      // size when a one-line tip replaces a two-line one.
+      constraints: const BoxConstraints(minHeight: 50),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: accent.withValues(alpha: 0.10),
@@ -1415,7 +1488,7 @@ class _LiveCoachBanner extends ConsumerWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              feedback.message(isAr),
+              feedback.messageFor(ref.watch(settingsProvider)),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
@@ -1428,7 +1501,7 @@ class _LiveCoachBanner extends ConsumerWidget {
             tooltip: isAr ? 'استماع للشرح' : 'Listen',
             onPressed: () {
               ref.read(voiceCoachProvider).speak(
-                    feedback.message(isAr),
+                    feedback.messageFor(ref.read(settingsProvider)),
                     isArabic: isAr,
                   );
             },
@@ -1502,6 +1575,91 @@ class _ToolButton extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Featured, full-width entry to Boss Battles (shown before the first move).
+class _BossBattlesEntryCard extends StatelessWidget {
+  const _BossBattlesEntryCard({required this.isAr, required this.stars});
+
+  final bool isAr;
+  final int stars;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = isAr ? 'معارك الزعماء' : 'Boss Battles';
+    final subtitle = isAr
+        ? '5 مراحل بقطع وقدرات خاصة'
+        : '5 stages with special pieces & powers';
+    return Semantics(
+      button: true,
+      label: '$title. $subtitle. ${isAr ? 'النجوم' : 'Stars'} $stars/15',
+      excludeSemantics: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => context.push('/boss-battles'),
+          child: Ink(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
+              border: Border.all(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.12),
+              ),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 40),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.shield_moon_rounded,
+                    size: 26,
+                    color: AppColors.amber,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.star_rounded, size: 18, color: AppColors.amber),
+                  const SizedBox(width: 2),
+                  Text(
+                    '$stars/15',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.chevron_right_rounded),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

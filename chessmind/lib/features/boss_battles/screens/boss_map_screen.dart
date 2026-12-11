@@ -6,19 +6,55 @@ import '../../../core/storage/app_storage.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/lotus_components.dart';
 import '../boss_catalog.dart';
+import '../boss_controller.dart' show bossAdaptiveLossesKey, kBossFreePlayKey;
+import '../characters/boss_character.dart';
+import '../characters/boss_character_art.dart';
 import '../engine/boss_models.dart';
 import '../widgets/boss_piece_art.dart';
 
-const kBossFreePlayKey = 'boss_free_play_unlocked';
+export '../boss_controller.dart' show kBossFreePlayKey;
 
 class BossMapScreen extends ConsumerStatefulWidget {
-  const BossMapScreen({super.key});
+  const BossMapScreen({
+    super.key,
+    this.initialStage,
+    this.initialDifficulty,
+  });
+
+  /// Deep link `/boss-battles?stage=<stageId>[&difficulty=<tier>]`: opens
+  /// this stage's sheet as soon as the map is shown.
+  final BossStageId? initialStage;
+  final BossDifficulty? initialDifficulty;
 
   @override
   ConsumerState<BossMapScreen> createState() => _BossMapScreenState();
 }
 
 class _BossMapScreenState extends ConsumerState<BossMapScreen> {
+  @override
+  void initState() {
+    super.initState();
+    final stageId = widget.initialStage;
+    if (stageId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final stats = ref.read(userStatsProvider);
+      final freePlay =
+          ref.read(sharedPreferencesProvider).getBool(kBossFreePlayKey) ??
+              false;
+      final stage = BossCatalog.byId(stageId);
+      _openStageSheet(
+        context,
+        stage: stage,
+        progress: stats.bossProgress[stage.id.wire] ??
+            BossStageProgress(unlocked: stage.order == 1),
+        isUnlocked: freePlay || stats.isBossStageUnlocked(stage.id.wire),
+        isArabic: ref.read(settingsProvider).isArabic,
+        initialDifficulty: widget.initialDifficulty,
+      );
+    });
+  }
+
   Future<void> _setFreePlay(bool value) async {
     await ref.read(sharedPreferencesProvider).setBool(kBossFreePlayKey, value);
     if (mounted) setState(() {});
@@ -95,8 +131,8 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                 children: [
                   Text(
                     isAr
-                        ? 'مواجهة خاصة ضد جيش الشطرنج الكامل'
-                        : 'Asymmetric Battles vs Full 16-Piece Army',
+                        ? 'كل زعيم يقود جيشًا كاملًا، وأنت تواجهه ببطل خاص'
+                        : 'Each boss commands a full army; you face it with a special champion',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -104,8 +140,8 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                   const SizedBox(height: 6),
                   Text(
                     isAr
-                        ? 'اهزم كل مرحلة على المستوى السهل لفتح المرحلة التالية وجمع 15 نجمة.'
-                        : 'Win each stage on Easy or higher to unlock the next Boss and collect all 15 stars.',
+                        ? 'كل زعيم يعلّمك حركة تكتيكية. اهزمه على السهل لتفتح الزعيم التالي.'
+                        : 'Each boss teaches one tactic. Beat it on Easy to unlock the next boss.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: muted,
                       height: 1.4,
@@ -189,6 +225,7 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
     required BossStageProgress progress,
     required bool isUnlocked,
     required bool isArabic,
+    BossDifficulty? initialDifficulty,
   }) {
     if (!stage.isPlayableInCurrentBuild) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -213,11 +250,19 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
       return;
     }
 
-    var selected = !progress.easyWon
-        ? BossDifficulty.easy
-        : !progress.mediumWon
-            ? BossDifficulty.medium
-            : BossDifficulty.hard;
+    // Adaptive default: the next tier not yet won; a strong player (rating
+    // 1600+) with no star here starts on Medium. A deep link may override.
+    final elo = ref.read(userStatsProvider).effectiveElo;
+    var selected = initialDifficulty ??
+        (!progress.easyWon
+            ? (progress.stars == 0 && elo >= 1600
+                ? BossDifficulty.medium
+                : BossDifficulty.easy)
+            : !progress.mediumWon
+                ? BossDifficulty.medium
+                : BossDifficulty.hard);
+    final character = BossCharacters.forStage(stage.id);
+    final prefs = ref.read(sharedPreferencesProvider);
 
     showModalBottomSheet<void>(
       context: context,
@@ -229,11 +274,6 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
           final isDark = sheetTheme.brightness == Brightness.dark;
           final muted =
               isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
-          final surfaceElevated = isDark
-              ? AppColors.darkSurfaceElevated
-              : AppColors.lightSurfaceElevated;
-          final border =
-              isDark ? AppColors.darkBorder : AppColors.lightBorder;
           final selectedIndex = BossDifficulty.values.indexOf(selected);
           final completed = switch (selected) {
             BossDifficulty.easy => progress.easyWon,
@@ -255,43 +295,25 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                 children: [
                   Row(
                     children: [
-                      if (stage.heroAssetPath != null)
-                        Container(
-                          width: 56,
-                          height: 56,
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: surfaceElevated,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: border.withValues(alpha: 0.75),
-                              width: 0.75,
-                            ),
-                          ),
-                          child: BossPieceArt(
-                            assetPath: stage.heroAssetPath!,
-                            size: 44,
-                            fallback: Icon(
-                              Icons.shield_outlined,
-                              color: sheetTheme.colorScheme.primary,
-                              size: 32,
-                            ),
-                          ),
-                        ),
+                      BossCharacterAvatar(
+                        character: character,
+                        size: 64,
+                        semanticLabel: character.name(isArabic),
+                      ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${stage.order}. ${stage.name(isArabic)}',
+                              '${stage.order}. ${character.name(isArabic)}',
                               style: sheetTheme.textTheme.titleLarge?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              stage.subtitle(isArabic),
+                              character.personality(isArabic),
                               style: sheetTheme.textTheme.bodySmall?.copyWith(
                                 color: muted,
                                 height: 1.35,
@@ -301,6 +323,38 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 14),
+                  _SheetFactRow(
+                    leading: Icon(
+                      Icons.school_outlined,
+                      size: 20,
+                      color: sheetTheme.colorScheme.primary,
+                    ),
+                    title:
+                        '${isArabic ? 'الدرس' : 'Lesson'}: ${character.tacticInfo.name(isArabic)}',
+                    body: character.tacticInfo.rule(isArabic),
+                  ),
+                  const SizedBox(height: 8),
+                  _SheetFactRow(
+                    leading: stage.heroAssetPath != null
+                        ? BossPieceArt(
+                            assetPath: stage.heroAssetPath!,
+                            size: 22,
+                            fallback: Icon(
+                              Icons.shield_outlined,
+                              size: 20,
+                              color: sheetTheme.colorScheme.primary,
+                            ),
+                          )
+                        : Icon(
+                            Icons.shield_outlined,
+                            size: 20,
+                            color: sheetTheme.colorScheme.primary,
+                          ),
+                    title:
+                        '${isArabic ? 'بطلك' : 'Your champion'}: ${stage.name(isArabic)}',
+                    body: stage.archetype(isArabic),
                   ),
                   const SizedBox(height: 18),
                   LotusSegmentedTabs(
@@ -364,6 +418,23 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                       ],
                     ),
                   ),
+                  if (!(prefs.getBool(kBossFreePlayKey) ?? false) &&
+                      (prefs.getInt(
+                            bossAdaptiveLossesKey(stage.id, selected),
+                          ) ??
+                          0) >=
+                      2) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      isArabic
+                          ? 'خسرت هنا مرتين متتاليتين، لذلك لن يزيد الزعيم قوته في هذه المعركة.'
+                          : 'You lost here twice in a row, so the boss will not power up this battle.',
+                      style: sheetTheme.textTheme.bodySmall?.copyWith(
+                        color: muted,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: () {
@@ -410,6 +481,7 @@ class _BossStageCard extends StatelessWidget {
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final locked = !isUnlocked || !stage.isPlayableInCurrentBuild;
     final stars = progress.stars;
+    final character = BossCharacters.forStage(stage.id);
 
     return Opacity(
       opacity: locked ? 0.62 : 1.0,
@@ -431,21 +503,11 @@ class _BossStageCard extends StatelessWidget {
                   width: 0.75,
                 ),
               ),
-              child: stage.heroAssetPath != null
-                  ? BossPieceArt(
-                      assetPath: stage.heroAssetPath!,
-                      size: 44,
-                      fallback: Icon(
-                        Icons.shield_outlined,
-                        color: muted,
-                        size: 28,
-                      ),
-                    )
-                  : Icon(
-                      Icons.lock_clock_rounded,
-                      color: muted,
-                      size: 28,
-                    ),
+              child: BossCharacterAvatar(
+                character: character,
+                size: 44,
+                semanticLabel: character.name(isArabic),
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -456,7 +518,7 @@ class _BossStageCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          '${stage.order}. ${stage.name(isArabic)}',
+                          '${stage.order}. ${character.name(isArabic)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium?.copyWith(
@@ -494,20 +556,14 @@ class _BossStageCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    stage.subtitle(isArabic),
+                    isArabic
+                        ? 'الدرس: ${character.tacticInfo.name(true)} · بطلك: ${stage.name(true)}'
+                        : 'Lesson: ${character.tacticInfo.name(false)} · Champion: ${stage.name(false)}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: muted,
                       height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    stage.archetype(isArabic),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: muted,
-                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ],
@@ -516,6 +572,51 @@ class _BossStageCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SheetFactRow extends StatelessWidget {
+  const _SheetFactRow({
+    required this.leading,
+    required this.title,
+    required this.body,
+  });
+
+  final Widget leading;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.brightness == Brightness.dark
+        ? AppColors.darkTextMuted
+        : AppColors.lightTextMuted;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(width: 24, height: 22, child: Center(child: leading)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                body,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: muted, height: 1.35),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

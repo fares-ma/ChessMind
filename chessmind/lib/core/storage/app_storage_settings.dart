@@ -11,6 +11,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   static const _kEvalBar = 'settings_eval_bar';
   static const _kVoiceCoach = 'settings_voice_coach';
   static const _kVoiceAutoRead = 'settings_voice_auto_read';
+  static const _kCoachEgyptian = 'settings_coach_egyptian';
   static const _kLichessUser = 'settings_lichess_user';
   static const _kChessComUser = 'settings_chesscom_user';
   static const _kCloudEval = 'settings_cloud_eval';
@@ -69,7 +70,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final secrets = ref.watch(secureSecretsProvider);
     final lang = prefs.getString(_kLocale) ?? 'ar';
     final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
-    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.appleObsidian.index;
+    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.lotusOrange.index;
     final appIconIdx = prefs.getInt(_kAppIcon) ?? AppIconOption.classic.index;
     final boardIdx = prefs.getInt(_kBoard) ?? BoardThemeOption.walnut.index;
     final pieceIdx = prefs.getInt(_kPiece) ?? PieceSetOption.chessnut.index;
@@ -125,7 +126,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
       showCoordinates: prefs.getBool(_kCoords) ?? true,
       showEvalBarInPlay: prefs.getBool(_kEvalBar) ?? true,
       voiceCoachEnabled: prefs.getBool(_kVoiceCoach) ?? true,
-      voiceAutoRead: prefs.getBool(_kVoiceAutoRead) ?? false,
+      voiceAutoRead: prefs.getBool(_kVoiceAutoRead) ?? true, // lesson narration on by default
+      coachEgyptian: prefs.getBool(_kCoachEgyptian) ?? false,
       lichessUsername: prefs.getString(_kLichessUser) ?? '',
       chessComUsername: prefs.getString(_kChessComUser) ?? '',
       cloudEvalEnabled: prefs.getBool(_kCloudEval) ?? true,
@@ -216,6 +218,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
   void setVoiceCoachEnabled(bool val) {
     state = state.copyWith(voiceCoachEnabled: val);
     _prefs.setBool(_kVoiceCoach, val);
+    _touchSettings();
+  }
+
+  void setCoachEgyptian(bool val) {
+    state = state.copyWith(coachEgyptian: val);
+    _prefs.setBool(_kCoachEgyptian, val);
     _touchSettings();
   }
 
@@ -398,6 +406,24 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final clean = name.trim();
     state = state.copyWith(displayName: clean);
     _prefs.setString(_kDisplayName, clean);
+    _touchSettings();
+  }
+
+  /// Removes the personal identity kept in settings (display name and linked
+  /// Chess.com / Lichess usernames + token). Used after a successful account
+  /// deletion, whose confirmation promises the data leaves this device too.
+  void clearAccountIdentity() {
+    state = state.copyWith(
+      displayName: '',
+      lichessUsername: '',
+      chessComUsername: '',
+      lichessApiToken: '',
+    );
+    _prefs.setString(_kDisplayName, '');
+    _prefs.setString(_kLichessUser, '');
+    _prefs.setString(_kChessComUser, '');
+    _secrets.remove(SecureSecretsStore.kLichessToken);
+    _prefs.remove(_kLichessToken);
     _touchSettings();
   }
 
@@ -605,29 +631,18 @@ class SettingsNotifier extends Notifier<AppSettings> {
     }
   }
 
-  static BoardThemeOption? _parseBoardThemeWire(String? raw) {
-    switch ((raw ?? '').trim().toLowerCase()) {
-      case 'classic_green':
-      case 'green':
-        return BoardThemeOption.green;
-      case 'classic_wood':
-      case 'brown':
-        return BoardThemeOption.brown;
-      case 'walnut_ivory':
-      case 'walnut':
-      case 'wood2':
-        return BoardThemeOption.walnut;
-      case 'ocean_blue':
-      case 'blue':
-        return BoardThemeOption.blue;
-      case 'olive':
-        return BoardThemeOption.olive;
-      case 'marble':
-        return BoardThemeOption.marble;
-      default:
-        return null;
-    }
-  }
+  /// Board wire names live on [BoardThemeOption.wireName]; legacy aliases
+  /// (`green`, `brown`, `walnut`, `wood2`, `blue`) are still accepted.
+  static BoardThemeOption? _parseBoardThemeWire(String? raw) =>
+      BoardThemeOption.fromWire(raw);
+
+  @visibleForTesting
+  static BoardThemeOption? parseBoardThemeWireForTest(String? raw) =>
+      _parseBoardThemeWire(raw);
+
+  @visibleForTesting
+  static PieceSetOption? parsePieceSetWireForTest(String? raw) =>
+      _parsePieceSetWire(raw);
 
   static PieceSetOption? _parsePieceSetWire(String? raw) {
     final norm = (raw ?? '').trim().toLowerCase();

@@ -92,8 +92,6 @@ class SessionSummaryDialog extends ConsumerWidget {
     final rank = rankForXp(stats.xp);
     final progress = progressToNextRank(stats.xp);
     final accentPrimary = Theme.of(context).colorScheme.primary;
-    final accentDeep =
-        Color.lerp(accentPrimary, Colors.black, 0.22) ?? accentPrimary;
     final acc = accuracyPct ??
         (correctCount != null && totalCount != null && totalCount! > 0
             ? (correctCount! / totalCount!) * 100.0
@@ -108,43 +106,30 @@ class SessionSummaryDialog extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                width: 124,
-                height: 112,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    StarburstCelebrationOverlay(
-                      enabled: !settings.reduceVisualEffects,
-                      size: 120,
-                      primaryColor: accentPrimary,
-                      secondaryColor: AppColors.amber,
+              // Lotus `light.json` + `star_burst.json`, re-implemented natively.
+              StarburstCelebrationOverlay(
+                size: 132,
+                enabled: !settings.reduceVisualEffects,
+                primaryColor: accentPrimary,
+                secondaryColor: const Color(0xFFFFC73F),
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  // Flat accent disc (no gradient / glow).
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: accentPrimary,
+                  ),
+                  padding: const EdgeInsets.all(12),
+                  child: Image.asset(
+                    'assets/icons/badges/flame_new.webp',
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => Icon(
+                      Icons.local_fire_department_rounded,
+                      size: 38,
+                      color: Theme.of(context).colorScheme.onPrimary,
                     ),
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          colors: [accentPrimary, accentDeep],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: accentPrimary.withValues(alpha: 0.35),
-                            blurRadius: 18,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        Icons.local_fire_department_rounded,
-                        size: 38,
-                        color: Theme.of(context).colorScheme.onPrimary,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(height: 6),
@@ -183,7 +168,7 @@ class SessionSummaryDialog extends ConsumerWidget {
                   Expanded(
                     child: _MetricChip(
                       icon: Icons.star_rounded,
-                      color: AppColors.amber,
+                      color: accentPrimary,
                       value: '+$xpEarned XP',
                       label: isAr ? 'خبرة مكتسبة' : 'XP Earned',
                     ),
@@ -193,7 +178,7 @@ class SessionSummaryDialog extends ConsumerWidget {
                     Expanded(
                       child: _MetricChip(
                         icon: Icons.track_changes_rounded,
-                        color: AppColors.emerald,
+                        color: accentPrimary,
                         value: '${acc.round()}%',
                         label: isAr ? 'الدقة' : 'Accuracy',
                       ),
@@ -202,7 +187,7 @@ class SessionSummaryDialog extends ConsumerWidget {
                   Expanded(
                     child: _MetricChip(
                       icon: Icons.local_fire_department_rounded,
-                      color: AppColors.orange,
+                      color: accentPrimary,
                       value: '$forgivingStreak',
                       label: isAr ? 'السلسلة' : 'Streak',
                     ),
@@ -218,9 +203,8 @@ class SessionSummaryDialog extends ConsumerWidget {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: rank.color.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: rank.color.withValues(alpha: 0.35)),
+                  border: Border.all(color: Theme.of(context).dividerColor),
                 ),
                 child: Column(
                   children: [
@@ -231,9 +215,8 @@ class SessionSummaryDialog extends ConsumerWidget {
                         Expanded(
                           child: Text(
                             rank.title(isAr),
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontWeight: FontWeight.w800,
-                              color: rank.color,
                             ),
                           ),
                         ),
@@ -252,7 +235,7 @@ class SessionSummaryDialog extends ConsumerWidget {
                       child: LinearProgressIndicator(
                         value: progress,
                         minHeight: 7,
-                        valueColor: AlwaysStoppedAnimation(rank.color),
+                        valueColor: AlwaysStoppedAnimation(accentPrimary),
                       ),
                     ),
                   ],
@@ -385,9 +368,8 @@ class _MetricChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.30)),
+        border: Border.all(color: Theme.of(context).dividerColor),
       ),
       child: Column(
         children: [
@@ -395,11 +377,10 @@ class _MetricChip extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             value,
-            style: TextStyle(
+            style: const TextStyle(
               fontWeight: FontWeight.w800,
               fontSize: 13.5,
-              color: color,
-              fontFeatures: const [FontFeature.tabularFigures()],
+              fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
           Text(

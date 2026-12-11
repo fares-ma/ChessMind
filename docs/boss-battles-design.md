@@ -124,7 +124,7 @@ All universal rules from [`chess_mind_boss_battles_spec.md`](../chess_mind_boss_
 
 1. **Stage 1 — `Hex King` (`Q11`):**
    - Summons cycle continuously after kill 12: kills `3, 6, 9, 12` spawn `Hex Knight → Hex Bishop → Hex Rook → Hex Queen`, then kills `15, 18, 21...` repeat the cycle from `Hex Knight`.
-   - If all 8 adjacent squares around `Hex King` are occupied, the summoned ally spawns on the nearest empty square by Chebyshev/Euclidean distance without displacing existing pieces.
+   - Summoned allies spawn next to the **White King** (nearest empty square by Chebyshev, then Euclidean distance, then square index) without displacing existing pieces. *(Changed 2026-12-10, see §5.1.)*
    - White has no castling; Black retains normal castling rights.
 2. **Stage 2 — `Alien Pawn` (`Q11`):**
    - **`En Passant` is disabled** for Alien Pawns to prevent cloning conflicts.
@@ -143,6 +143,18 @@ All universal rules from [`chess_mind_boss_battles_spec.md`](../chess_mind_boss_
    - **Max Rank Cap:** `The Wall` advances no further than **Rank 7** (preventing any Black King edge-crush paradox while allowing Rank-8 crushing of other Black pieces).
    - **Allied `Spear Knights` Ahead:** Advancing `The Wall` pushes allied `Spear Knights` standing immediately in front of it forward 1 rank; if a pushed `Spear Knight` reaches Rank 8, it immediately promotes to **`Royal Lancer`**. (If a Black piece blocks a chain ahead of a pushed `Spear Knight`, the chain pushes normally off Rank 8 except Black King, which halts that file's chain—prevented by stopping the Wall or blocking only that file? With Wall capped at Rank 7, a Spear Knight on Rank 7 pushed forward enters Rank 8; if Black King sits on Rank 8 in that file, the Spear Knight stays behind/swaps to safe adjacent square rather than crushing Black King).
    - **Backward Retreat (`Q9`):** `The Wall` cannot move onto a rank occupied by the **White King**; if a **Black piece** (e.g., a jumped Black Knight) stands on the rank behind `The Wall` when it retreats, that Black piece is pushed backward 1 rank (and crushed if forced behind Rank 1, except the Black King which blocks retreat in that file).
+   - **No Rank-8 summons:** `Summon Spear Knight` needs a front rank of 7 or lower. With `The Wall` on Rank 7 the summon is unavailable, because a Spear Knight on Rank 8 could never move. *(Changed 2026-12-10, see §5.1.)*
+
+### 5.1 Rule changes — 2026-12-10 (P0 fixes)
+
+Both engines (`boss_engine.rs` and `boss_engine_dart.dart`) changed together; `shared/boss_battles/parity_vectors.json` covers each change.
+
+| Change | Before | After | Why |
+|---|---|---|---|
+| Gambit (`hex_king`) summon square | Next to the capture square (inside Black's camp) | Next to the White King | The start position had a forced mate in 2 on every difficulty (Queen Leap e2xe7+, then mate with the summoned Hex Knight). An exhaustive search now finds no forced mate within 4 White moves from the start. Vector: `gambit_hex_summon_spawns_next_to_white_king`. |
+| Spear Knight summon on Rank 8 | Allowed when the Wall stood on Rank 7; the piece could never move | Not allowed | Removes a dead piece. Vectors: `the_wall_no_spear_summon_on_rank_8`, `the_wall_spear_summon_on_rank_7_still_legal`. |
+| Bot tie-breaking and Easy noise | Fully deterministic: first best move in move order; Easy played the runner-up (within 90 cp) on even turn numbers | Seeded per match. `BossState.seed` (JSON `seed`, not part of the rules or the repetition hash) feeds a shared 32-bit mixer (`botRng`/`bot_rng`). Exact ties are broken by the seed on every tier; Easy plays the runner-up (within 90 cp, unique best move, not a mate) on a seeded coin flip | Games no longer repeat move for move; a given seed still reproduces the same game. Vectors: `bot_rng_vectors`, `root_choice_vectors`. |
+| Free Play | Results were recorded: XP, stars, streak and unlocks | A battle started with the Free Play switch on records nothing; the summary shows "Free Play — no rewards" | The switch unlocks every stage, so rewards bypassed progression. |
 
 ---
 
@@ -182,3 +194,41 @@ All universal rules from [`chess_mind_boss_battles_spec.md`](../chess_mind_boss_
 - Implement `The Wall` (8-square shared `5 HP` entity, Rank-7 cap, forward/backward Bulldozer Push, `Spear Knights` + `Royal Lancer`, 5/10/15-turn upgrades) in Rust + Web Dart + parity tests.
 - Calibrate `Blind` / `Tactical` / `Ability-Aware` search across all 5 stages via Rust Auto-Play benchmarks (`<=180ms`).
 - Final animation/audio polish, responsive phone + 10" tablet + Arabic RTL layout verification, and full CI pass (`cargo test`, `flutter analyze`, `flutter test`, `pytest`).
+
+---
+
+## 8. Phase 2 (2026-12-11): boss characters, talk, Focus, review
+
+Plan: `docs/IMPROVEMENT_PLAN.md`, Phase 2. **No rule changes**: both engines play exactly as before and `shared/boss_battles/parity_vectors.json` is unchanged. Everything below is Dart presentation code plus two read-only helpers in `boss_engine_dart.dart` (`pieceAttacksSquare`, extracted from `isSquareAttacked` with identical behaviour, and `analyzeBest` / `analyzeAction`, fixed-depth searches the bot never calls).
+
+### 8.1 Framing
+The player still controls the special piece (now called **your champion**: Gambit, Locust, Alchemist, Shepherd, Juggernaut). The Black army in each stage is led by a **boss character**, a comic chess piece drawn in Flutter (`characters/boss_character_art.dart`, `CustomPainter`, light/dark aware, one accent colour). Faces: neutral, happy, angry, shocked, defeated. A face change plays one short motion (bounce, shake, pop, slump); nothing loops.
+
+| Stage | Boss (AR / EN) | Piece | Personality | Tactic taught |
+|---|---|---|---|---|
+| hex_king | الملك نعسان / King Snooze | king | lazy, leaves pieces loose | Fork |
+| alien_pawn | الحصان طيّاش / Sir Tumble | knight | reckless | Promotion |
+| arcane_boss | الفيل فشّار / Bishop Bluster | bishop | braggart | Pin |
+| alien_ufo | عم طوبة / Uncle Brick | rook | stubborn | Skewer |
+| the_wall | الملكة دراما / Queen Drama | queen | drama queen | Back rank |
+
+### 8.2 Talk (facts only)
+Lines live in `characters/boss_character.dart` (per boss) and `talk/boss_lines.dart` (shared reactions), each in Fusha, Egyptian and English, picked with `coachTextFor` (`settings.coachEgyptian`). The controller emits a line only after checking the fact on the board (`talk/boss_facts.dart`):
+- After the player's move: the stage tactic (with the real targets), a phase change, a check, the piece just captured, or a caption of the ability event.
+- After the boss's move: the piece it really captured (a move onto a White piece that is now Black), a check, a shield or wall hit, or a **new** threat ("Your X is under attack": Black has a legal capture of X if it were Black's move).
+- Pre-battle: greeting + the tactic in one sentence (+ an adaptive note), skippable, tap to advance. Post-battle: one line by outcome, also shown in the summary.
+- The HUD queues lines (1.4 s minimum each) and drops stale queued lines when a newer batch arrives.
+
+### 8.3 Phases, Focus, adaptive difficulty
+- **Phases** from Black's material (P1 N3 B3 R5 Q9, Cow 1; 39 at start): phase 2 at 26 or less, phase 3 at 13 or less. Each phase lifts the bot's **search tier** by one (`BossFacts.botTierFor`): Easy→Medium (cap), Medium→Hard. Hard is already the top tier. The "I play stronger" sentence is added only when the tier really rises.
+- **Focus** (0–4): +1 capture, +1 check, +2 stage tactic. **Insight** (2): an arrow with the move `analyzeBest` picks. **Rewind** (3, Medium/Hard only; Easy keeps free Undo): undoes the last move and the reply; Focus after Rewind is `min(focus before that move, focus − 3)`, so it cannot be farmed.
+- **Adaptive**: two rewarded losses in a row on a stage+tier turn off the phase lift for the next battles there (said in the intro and the stage sheet). A rewarded win resets it. Free Play and practice runs are not counted. Key: `boss_adapt_losses_<stage>_<tier>`. The stage sheet starts a player rated 1600+ with no star there on Medium.
+
+### 8.4 After the battle
+Each player move is judged with `analyzeBest` / `analyzeAction` (depth 2, Medium evaluation, no clock, so identical on every device) while the bot thinks. The summary shows the boss's outro line, the stage stars, the tactic and how often it was used, the **best move** (matched the engine's choice and gained the most since the previous move) and the **biggest mistake** (lost 150 cp or more against the engine's choice, with that choice shown; "no big mistake" otherwise). **Retry from your mistake** restarts from the position before that move as a practice run (no XP, stars, streak, unlocks or adaptive count). XP rules (Q13) are unchanged; Free Play still gives nothing.
+
+### 8.5 Effects
+Board effects are flat (no gradients): stage tactic = lines from the attacker to each target; Insight = an arrow drawn in 420 ms that stays until the next move; Rewind = the move's line running backwards. Existing ability effects are unchanged except the per-square ring, now a flat fill. `reduceVisualEffects` turns motion off.
+
+### 8.6 Deep link
+`/boss-battles?stage=<stageId>[&difficulty=easy|medium|hard]` opens the map with that stage's sheet (boss, lesson, champion, difficulty) already open. Unknown values are ignored. A locked stage shows the usual "win the previous stage" message.

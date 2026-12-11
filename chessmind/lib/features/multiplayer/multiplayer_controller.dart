@@ -142,10 +142,15 @@ class MultiplayerController extends Notifier<MultiplayerState> {
   StreamSubscription<String>? _lobbySub;
   StreamSubscription<void>? _lobbyDoneSub;
   Timer? _clockTimer;
+  String? _lowTimeWarnedGameId;
   Timer? _queuePollTimer;
   Timer? _reconnectTimer;
+  Timer? _restPollTimer;
+  bool _restPollInFlight = false;
   final Stopwatch _clockSyncStopwatch = Stopwatch();
   String? _savedGameId;
+  String? _followingRematchId;
+  bool _resumeInFlight = false;
   bool _manualWsClose = false;
   int _reconnectAttempt = 0;
   bool _timeoutClaimed = false;
@@ -161,6 +166,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
     ref.onDispose(() {
       _disposed = true;
       _reconnectTimer?.cancel();
+      _restPollTimer?.cancel();
       _clockTimer?.cancel();
       _queuePollTimer?.cancel();
       if (_inQueue) {
@@ -211,6 +217,34 @@ class MultiplayerController extends Notifier<MultiplayerState> {
     final res = await api.getMpHistory(limit: 15);
     if (!_disposed && res.success && res.data != null) {
       state = state.copyWith(history: res.data);
+    }
+  }
+
+  /// Re-attaches to a live game (or open waiting room) the server still has
+  /// for this account — e.g. after a page refresh or app restart — so the
+  /// player lands back on the board instead of in the lobby.
+  Future<bool> resumeActiveGame() async {
+    if (_disposed || _resumeInFlight) return false;
+    if (state.phase != MultiplayerPhase.lobby) return false;
+    final api = ref.read(chessMindApiClientProvider);
+    if (!api.isConfigured) return false;
+    _resumeInFlight = true;
+    try {
+      if (!api.hasApiKey) {
+        final ok = await api.ensureSession();
+        if (!ok || _disposed) return false;
+      }
+      final res = await api.getMpActiveGame();
+      if (_disposed || state.phase != MultiplayerPhase.lobby) return false;
+      final g = res.data;
+      if (!res.success || g == null) return false;
+      if (g.status != 'playing' && g.status != 'waiting') return false;
+      state = state.copyWith(opponentConnected: true, reconnecting: false);
+      _applyServerGame(g, setOrientationFromSide: true);
+      await _connectSocket(g.gameId);
+      return true;
+    } finally {
+      _resumeInFlight = false;
     }
   }
 
@@ -525,10 +559,11 @@ class MultiplayerController extends Notifier<MultiplayerState> {
   }
 
   Future<void> backToLobby() async {
-    if (state.phase == MultiplayerPhase.waitingRoom && _ws != null && _ws!.isOpen) {
-      _ws!.send(jsonEncode({'type': 'abort'}));
+    if (state.phase == MultiplayerPhase.waitingRoom) {
+      _sendAction('abort');
     }
     _reconnectTimer?.cancel();
+    _restPollTimer?.cancel();
     _queuePollTimer?.cancel();
     _clockTimer?.cancel();
     await _closeSocket(manual: true);
@@ -572,6 +607,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       _wsDoneSub = ws.onDone.listen((_) {
         if (!_disposed) {
           state = state.copyWith(connected: false);
+          if (!_manualWsClose) _startRestPolling(gameId);
           if (!_manualWsClose &&
               (state.phase == MultiplayerPhase.playing ||
                   state.phase == MultiplayerPhase.waitingRoom)) {
@@ -579,12 +615,14 @@ class MultiplayerController extends Notifier<MultiplayerState> {
           }
         }
       });
+      _restPollTimer?.cancel();
       state = state.copyWith(
         connected: true,
         reconnecting: false,
         isBusy: false,
       );
-    } catch (e) {
+    } catch (_) {
+      _startRestPolling(gameId);
       if (!_disposed) {
         final canRetry = !_manualWsClose &&
             (state.phase == MultiplayerPhase.playing ||
@@ -597,7 +635,11 @@ class MultiplayerController extends Notifier<MultiplayerState> {
             connected: false,
             reconnecting: false,
             isBusy: false,
-            errorMessage: 'WebSocket connection failed: $e',
+            // REST polling keeps the game going; explain instead of
+            // surfacing a raw socket exception.
+            errorMessage: ref.read(settingsProvider).isArabic
+                ? 'الاتصال المباشر غير متاح — تتم مزامنة المباراة تلقائياً كل ثانيتين.'
+                : 'Live connection unavailable — the game syncs automatically every 2 s.',
           );
         }
       }
@@ -605,7 +647,12 @@ class MultiplayerController extends Notifier<MultiplayerState> {
   }
 
   void _scheduleReconnect(String gameId) {
-    if (_disposed || _reconnectAttempt >= 5) return;
+    if (_disposed) return;
+    if (_reconnectAttempt >= 5) {
+      // Give up on the socket; REST polling keeps the game in sync.
+      if (state.reconnecting) state = state.copyWith(reconnecting: false);
+      return;
+    }
     _reconnectAttempt++;
     final delayMs = (600 * (1 << (_reconnectAttempt - 1))).clamp(600, 6000);
     state = state.copyWith(reconnecting: true);
@@ -623,6 +670,91 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       }
       await _connectSocket(gameId);
     });
+  }
+
+  /// While the game WebSocket is down, poll the REST snapshot so the waiting
+  /// host still sees the opponent join and both players see moves.
+  void _startRestPolling(String gameId) {
+    if (_disposed || _restPollTimer != null && _restPollTimer!.isActive) return;
+    _restPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      final phase = state.phase;
+      final wsOpen = _ws != null && _ws!.isOpen;
+      if (_disposed ||
+          _manualWsClose ||
+          wsOpen ||
+          (phase != MultiplayerPhase.waitingRoom &&
+              phase != MultiplayerPhase.playing &&
+              // Keep polling on the result screen so a rematch offer from
+              // the opponent still shows up without a socket.
+              phase != MultiplayerPhase.finished) ||
+          state.game?.gameId != gameId) {
+        _restPollTimer?.cancel();
+        _restPollTimer = null;
+        return;
+      }
+      if (_restPollInFlight) return;
+      _restPollInFlight = true;
+      try {
+        final res = await ref.read(chessMindApiClientProvider).getMpGame(gameId);
+        if (_disposed || _manualWsClose || state.game?.gameId != gameId) return;
+        final g = res.data;
+        if (res.success && g != null && _isNewerSnapshot(g)) {
+          _applyServerGame(g, setOrientationFromSide: false);
+        }
+      } finally {
+        _restPollInFlight = false;
+      }
+    });
+  }
+
+  bool _isNewerSnapshot(ApiMpGameState g) {
+    final cur = state.game;
+    if (cur == null) return true;
+    return g.status != cur.status ||
+        g.movesUci.length != cur.movesUci.length ||
+        g.drawOfferBy != cur.drawOfferBy ||
+        g.rematchOfferBy != cur.rematchOfferBy ||
+        g.rematchGameId != cur.rematchGameId;
+  }
+
+  /// Sends an in-game action over the WebSocket, or over REST when the socket
+  /// is unavailable, so a blocked/flaky socket never silently drops a move.
+  void _sendAction(String type, {String? uci}) {
+    final ws = _ws;
+    if (ws != null && ws.isOpen) {
+      ws.send(jsonEncode({'type': type, 'uci': ?uci}));
+      return;
+    }
+    final gameId = state.game?.gameId;
+    if (gameId == null) return;
+    final isAr = ref.read(settingsProvider).isArabic;
+    ref
+        .read(chessMindApiClientProvider)
+        .sendMpGameAction(gameId, type, uci: uci)
+        .then((res) {
+      if (_disposed || state.game?.gameId != gameId) return;
+      final g = res.data;
+      if (res.success && g != null) {
+        _applyServerGame(g, setOrientationFromSide: false);
+      } else {
+        state = state.copyWith(
+          errorMessage: isAr
+              ? 'تعذّر إرسال الإجراء — تحقّق من الاتصال وحاول مجدداً.'
+              : 'Could not send — check your connection and try again.',
+        );
+        // Re-sync so the board drops an unconfirmed move.
+        _sendResync(gameId);
+      }
+    }).ignore();
+  }
+
+  Future<void> _sendResync(String gameId) async {
+    final res = await ref.read(chessMindApiClientProvider).getMpGame(gameId);
+    if (_disposed || state.game?.gameId != gameId) return;
+    final g = res.data;
+    if (res.success && g != null && _isNewerSnapshot(g)) {
+      _applyServerGame(g, setOrientationFromSide: false);
+    }
   }
 
   Future<void> _closeSocket({bool manual = true}) async {
@@ -657,6 +789,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
           decoded['game'] as Map<String, dynamic>,
         );
         _inQueue = false;
+        _followingRematchId = g.gameId;
         state = state.copyWith(
           opponentConnected: true,
           reconnecting: false,
@@ -680,6 +813,7 @@ class MultiplayerController extends Notifier<MultiplayerState> {
   }) {
     final prevMovesLen = state.game?.movesUci.length ?? 0;
     final prevStatus = state.game?.status;
+    final prevGameId = state.game?.gameId;
     final pos = Chess.fromSetup(Setup.parseFen(serverGame.fen));
     final lastMove = serverGame.movesUci.isNotEmpty
         ? Move.parse(serverGame.movesUci.last)
@@ -719,10 +853,25 @@ class MultiplayerController extends Notifier<MultiplayerState> {
 
     _ensureClockTimer(nextPhase);
 
+    // A rematch accepted while the socket is down (REST fallback): the old
+    // game's snapshot names the new game, so follow it. With an open socket
+    // the server's `rematch_started` frame does this instead.
+    final rematchId = serverGame.rematchGameId;
+    if (nextPhase == MultiplayerPhase.finished &&
+        rematchId != null &&
+        rematchId.isNotEmpty &&
+        rematchId != _followingRematchId &&
+        !(_ws != null && _ws!.isOpen)) {
+      _followingRematchId = rematchId;
+      _followRematch(rematchId);
+    }
+
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
 
-    if ((prevStatus == 'waiting' || prevStatus == null) &&
+    if ((prevStatus == 'waiting' ||
+            prevStatus == null ||
+            prevGameId != serverGame.gameId) &&
         serverGame.status == 'playing' &&
         serverGame.movesUci.isEmpty) {
       sound.play(
@@ -823,11 +972,47 @@ class MultiplayerController extends Notifier<MultiplayerState> {
             whiteMs: nextW,
             blackMs: nextB,
           );
+      _maybeWarnLowTime(g, nextW, nextB);
       if (!_timeoutClaimed && (nextW <= 0 || nextB <= 0)) {
         _timeoutClaimed = true;
-        _ws?.send(jsonEncode({'type': 'claim_timeout'}));
+        _sendAction('claim_timeout');
       }
     });
+  }
+
+  /// Plays the low-time cue once per game when *my* clock drops to 15 s
+  /// (skipped for very short time controls where it would fire at once).
+  void _maybeWarnLowTime(ApiMpGameState g, int whiteMs, int blackMs) {
+    final side = state.mySide;
+    if (side == null || _lowTimeWarnedGameId == g.gameId) return;
+    if (g.timeControlMs <= 30000) return;
+    final mine = side == Side.white ? whiteMs : blackMs;
+    if (mine <= 0 || mine > 15000) return;
+    _lowTimeWarnedGameId = g.gameId;
+    final settings = ref.read(settingsProvider);
+    final sound = ref.read(soundServiceProvider);
+    sound.play(
+      ChessSoundType.lowTime,
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    );
+    sound
+        .playVoiceClip(
+          'low_time',
+          isArabic: settings.isArabic,
+          voiceEnabled: settings.voiceCoachEnabled,
+        )
+        .ignore();
+  }
+
+  Future<void> _followRematch(String gameId) async {
+    final res = await ref.read(chessMindApiClientProvider).getMpGame(gameId);
+    if (_disposed) return;
+    final g = res.data;
+    if (!res.success || g == null) return;
+    state = state.copyWith(opponentConnected: true, reconnecting: false);
+    _applyServerGame(g, setOrientationFromSide: true);
+    await _connectSocket(gameId);
   }
 
   void _saveFinishedMpGame(ApiMpGameState g) {
@@ -856,35 +1041,35 @@ class MultiplayerController extends Notifier<MultiplayerState> {
       norm,
       isChess960: state.isChess960,
     );
-    _ws?.send(jsonEncode({'type': 'move', 'uci': uci}));
+    _sendAction('move', uci: uci);
   }
 
   void resign() {
-    _ws?.send(jsonEncode({'type': 'resign'}));
+    _sendAction('resign');
   }
 
   void abort() {
-    _ws?.send(jsonEncode({'type': 'abort'}));
+    _sendAction('abort');
   }
 
   void offerDraw() {
-    _ws?.send(jsonEncode({'type': 'offer_draw'}));
+    _sendAction('offer_draw');
   }
 
   void acceptDraw() {
-    _ws?.send(jsonEncode({'type': 'accept_draw'}));
+    _sendAction('accept_draw');
   }
 
   void declineDraw() {
-    _ws?.send(jsonEncode({'type': 'decline_draw'}));
+    _sendAction('decline_draw');
   }
 
   void offerRematch() {
-    _ws?.send(jsonEncode({'type': 'offer_rematch'}));
+    _sendAction('offer_rematch');
   }
 
   void acceptRematch() {
-    _ws?.send(jsonEncode({'type': 'accept_rematch'}));
+    _sendAction('accept_rematch');
   }
 }
 

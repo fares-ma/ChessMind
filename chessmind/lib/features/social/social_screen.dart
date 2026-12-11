@@ -9,7 +9,11 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../multiplayer/multiplayer_controller.dart';
+import 'boss_challenge_section.dart';
+import 'friend_puzzles.dart';
+import 'rivalry_sheet.dart';
 import 'social_controller.dart';
+import '../../core/audio/app_haptics.dart';
 
 class SocialScreen extends ConsumerStatefulWidget {
   const SocialScreen({super.key, this.initialTab = 0});
@@ -58,11 +62,110 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
       };
 
   Future<void> _challengePlayer(ApiSocialPlayer p) async {
-    HapticFeedback.lightImpact();
+    appHaptic(ref, AppHapticKind.light);
     final mpCtrl = ref.read(multiplayerControllerProvider.notifier);
     await mpCtrl.sendChallenge(p.userId);
     if (!mounted) return;
     context.push('/multiplayer');
+  }
+
+  Future<void> _openRivalry(ApiSocialPlayer friend, bool isAr) async {
+    appHaptic(ref, AppHapticKind.light);
+    final future = ref.read(socialControllerProvider.notifier).loadRivalry(friend.userId);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.88),
+          child: FutureBuilder<ApiRivalry?>(
+            future: future,
+            builder: (ctx, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.all(40),
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final data = snap.data;
+              if (data == null) {
+                return Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Text(
+                    isAr ? 'تعذّر تحميل المنافسة الآن.' : 'Could not load the rivalry right now.',
+                    textAlign: TextAlign.center,
+                  ),
+                );
+              }
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+                child: RivalryView(
+                  rivalry: data,
+                  isArabic: isAr,
+                  bossSection: BossChallengeSection(
+                    friendUserId: friend.userId,
+                    friendName: data.friendName,
+                  ),
+                  onChallenge: friend.presence == 'online'
+                      ? () {
+                          Navigator.of(ctx).pop();
+                          _challengePlayer(friend);
+                        }
+                      : null,
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _rivalryHeroCard(ApiSocialPlayer rival, bool isAr, Color muted) {
+    final lead = rival.h2hWins + rival.h2hDraws * 0.5;
+    final trail = rival.h2hLosses + rival.h2hDraws * 0.5;
+    final leaderLine = rival.h2hGames == 0
+        ? (isAr ? 'لم تلعبا بعد — ابدأ المنافسة!' : 'No games yet — start the rivalry!')
+        : (lead > trail
+            ? (isAr ? 'أنت المتصدّر' : 'You lead')
+            : (lead < trail
+                ? (isAr ? '${rival.displayName} يتصدّر' : '${rival.displayName} leads')
+                : (isAr ? 'متعادلان' : 'All square')));
+    return LotusElevatedCard(
+      key: const ValueKey('rivalry_hero'),
+      padding: const EdgeInsets.all(14),
+      onTap: () => _openRivalry(rival, isAr),
+      child: Row(
+        children: [
+          const Icon(Icons.local_fire_department_rounded, color: AppColors.lotusOrange, size: 30),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isAr ? 'منافسة الأصدقاء: أنت ضد ${rival.displayName}' : 'Friends Rivalry: You vs ${rival.displayName}',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isAr
+                      ? '${rival.h2hWins} فوز • ${rival.h2hDraws} تعادل • ${rival.h2hLosses} خسارة — $leaderLine'
+                      : '${rival.h2hWins}W • ${rival.h2hDraws}D • ${rival.h2hLosses}L — $leaderLine',
+                  style: TextStyle(fontSize: 12.5, color: muted),
+                ),
+                Text(
+                  isAr ? 'اضغط لعرض تحدي الأسبوع وآخر المباريات' : 'Tap for the weekly challenge & last games',
+                  style: const TextStyle(fontSize: 12, color: AppColors.lotusOrange),
+                ),
+              ],
+            ),
+          ),
+          const LotusChevron(),
+        ],
+      ),
+    );
   }
 
   static String _clubColorLabel(String key, bool isAr) => switch (key) {
@@ -174,14 +277,14 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: LotusSegmentedTabs(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: LotusUnderlineTabs(
                   labels: isAr
                       ? const ['الأصدقاء', 'المتصدرون', 'الأندية']
                       : const ['Friends', 'Leaderboard', 'Clubs'],
                   selectedIndex: _tabIndex,
                   onChanged: (idx) {
-                    HapticFeedback.selectionClick();
+                    appHaptic(ref);
                     setState(() => _tabIndex = idx);
                   },
                 ),
@@ -242,7 +345,7 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
               ),
               FilledButton.tonal(
                 onPressed: () {
-                  HapticFeedback.selectionClick();
+                  appHaptic(ref);
                   ctrl.searchUsers(_searchCtrl.text);
                 },
                 child: Text(isAr ? 'بحث' : 'Search'),
@@ -250,6 +353,37 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
             ],
           ),
         ),
+        if (social.myUserId != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            key: const ValueKey('my_player_id'),
+            children: [
+              Icon(Icons.badge_outlined, size: 16, color: muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isAr
+                      ? 'معرّفك لإضافتك كصديق: ${social.myUserId}'
+                      : 'Your friend ID: ${social.myUserId}',
+                  style: TextStyle(fontSize: 12, color: muted),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  await Clipboard.setData(ClipboardData(text: social.myUserId!));
+                  if (!mounted) return;
+                  messenger.showSnackBar(
+                    SnackBar(content: Text(isAr ? 'تم نسخ المعرّف' : 'ID copied')),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: Text(isAr ? 'نسخ' : 'Copy'),
+              ),
+            ],
+          ),
+        ],
         if (social.searchResults.isNotEmpty) ...[
           const SizedBox(height: 14),
           LotusSectionHeader(
@@ -296,7 +430,7 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
                     else
                       FilledButton.icon(
                         onPressed: () {
-                          HapticFeedback.lightImpact();
+                          appHaptic(ref, AppHapticKind.light);
                           ctrl.sendFriendRequest(u.userId);
                         },
                         icon: const Icon(Icons.person_add_rounded, size: 16),
@@ -338,7 +472,7 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
                     ),
                     FilledButton(
                       onPressed: () {
-                        HapticFeedback.lightImpact();
+                        appHaptic(ref, AppHapticKind.light);
                         ctrl.respondFriendRequest(req.userId, accept: true);
                       },
                       child: Text(isAr ? 'قبول' : 'Accept'),
@@ -347,6 +481,15 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
                 ),
               ),
             ),
+        ],
+        const FriendPuzzlesSection(),
+        if (social.friends.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _rivalryHeroCard(
+            social.friends.reduce((a, b) => b.h2hGames > a.h2hGames ? b : a),
+            isAr,
+            muted,
+          ),
         ],
         const SizedBox(height: 16),
         LotusSectionHeader(
@@ -377,6 +520,7 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
               padding: const EdgeInsets.only(bottom: 8),
               child: LotusElevatedCard(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                onTap: () => _openRivalry(f, isAr),
                 child: Row(
                   children: [
                     Container(
@@ -400,6 +544,13 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
                             'Elo ${f.onlineElo} • ${_presenceLabel(f.presence, isAr)}',
                             style: TextStyle(fontSize: 12, color: muted),
                           ),
+                          if (f.h2hGames > 0)
+                            Text(
+                              isAr
+                                  ? 'بينكما: ${f.h2hWins}-${f.h2hDraws}-${f.h2hLosses}'
+                                  : 'H2H: ${f.h2hWins}-${f.h2hDraws}-${f.h2hLosses}',
+                              style: const TextStyle(fontSize: 12, color: AppColors.lotusOrange),
+                            ),
                         ],
                       ),
                     ),
@@ -409,6 +560,11 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
                           : null,
                       icon: const Icon(Icons.sports_esports_rounded, size: 16),
                       label: Text(isAr ? 'تحدي' : 'Challenge'),
+                    ),
+                    IconButton(
+                      tooltip: isAr ? 'المنافسة' : 'Rivalry',
+                      onPressed: () => _openRivalry(f, isAr),
+                      icon: const Icon(Icons.local_fire_department_rounded, size: 20, color: AppColors.lotusOrange),
                     ),
                     IconButton(
                       tooltip: isAr ? 'إزالة' : 'Remove',
@@ -444,7 +600,7 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
               label: Text(k.label(isAr)),
               selected: social.leaderboardKind == k,
               onSelected: (_) {
-                HapticFeedback.selectionClick();
+                appHaptic(ref);
                 ctrl.loadLeaderboard(k);
               },
             );

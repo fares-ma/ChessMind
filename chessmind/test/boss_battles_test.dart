@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:chessmind/core/engine/chess_engine_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
@@ -397,6 +399,127 @@ void main() {
       expect(kHitsWall.state.wallRank, -1);
       expect(kHitsWall.state.blackCastling, 0);
     });
+
+    test('Gambit: old forced mate (Leap e2xe7, Nxe7, Gxd7) no longer mates; summon guards the White king', () {
+      final init =
+          BossEngineDart.initStage(BossStageId.hexKing, BossDifficulty.hard);
+      final w1 = BossEngineDart.applyAction(
+        init.state,
+        const BossAction(from: 12, to: 52, isQueenLeap: true), // e2 x e7+
+      )!;
+      expect(w1.state.outcome, BossOutcome.ongoing);
+      final b1 = BossEngineDart.applyAction(
+        w1.state,
+        const BossAction(from: 62, to: 52), // Ng8xe7 bounces off the shield
+      )!;
+      final gambitSq =
+          b1.state.findKind(BossSide.white, BossPieceKind.hexKing)!;
+      final w2 = BossEngineDart.applyAction(
+        b1.state,
+        BossAction(from: gambitSq, to: 51), // G x d7 (2nd kill -> summon)
+      )!;
+      expect(w2.state.outcome, BossOutcome.ongoing);
+      expect(w2.legalActions, isNotEmpty);
+      final summon = w2.events.firstWhere((e) => e.type == 'hex_summon');
+      final wk = w2.state.findKing(BossSide.white)!;
+      final spawn = summon.squares.single;
+      expect(
+        math.max((spawn % 8 - wk % 8).abs(), (spawn ~/ 8 - wk ~/ 8).abs()),
+        1,
+        reason: 'summon must appear next to the White king',
+      );
+    });
+
+    test('The Wall: Spear Knights cannot be summoned onto rank 8', () {
+      final board = List<BossSlot?>.filled(64, null);
+      board[4] = const BossSlot(side: BossSide.white, kind: BossPieceKind.king);
+      for (var f = 0; f < 8; f++) {
+        board[48 + f] = const BossSlot(
+          side: BossSide.white,
+          kind: BossPieceKind.wallSegment,
+        );
+      }
+      board[63] =
+          const BossSlot(side: BossSide.black, kind: BossPieceKind.king);
+      final s = BossState(
+        stage: BossStageId.theWall,
+        difficulty: BossDifficulty.easy,
+        turn: BossSide.white,
+        turnNumber: 9,
+        whiteKills: 0,
+        queenLeapCd: 0,
+        hiveMarchCd: 0,
+        wallRank: 6,
+        wallHp: 4,
+        wallT5Applied: true,
+        blackCastling: 0,
+        outcome: BossOutcome.ongoing,
+        outcomeReason: '',
+        board: board,
+        historyHashes: const [],
+      );
+      expect(
+        BossEngineDart.legalActionsFast(s)
+            .any((a) => a.kind == BossActionKind.summonSpear),
+        isFalse,
+      );
+      expect(
+        BossEngineDart.applyAction(s, const BossAction.summonSpear(58)),
+        isNull,
+      );
+    });
+
+    test('bot RNG and seeded root choice match the shared Rust vectors', () {
+      final jsonMap = jsonDecode(
+        File('../shared/boss_battles/parity_vectors.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final rngVectors = jsonMap['bot_rng_vectors'] as List<dynamic>;
+      expect(rngVectors, isNotEmpty);
+      for (final raw in rngVectors) {
+        final v = raw as Map<String, dynamic>;
+        expect(
+          BossEngineDart.botRng(v['seed'] as int, v['turn_number'] as int),
+          v['value'],
+          reason: '$v',
+        );
+      }
+      for (final raw in jsonMap['root_choice_vectors'] as List<dynamic>) {
+        final v = raw as Map<String, dynamic>;
+        final scores = (v['scores'] as List<dynamic>).cast<int>();
+        final scored = [
+          for (var i = 0; i < scores.length; i++)
+            (BossAction(from: i, to: i + 8), scores[i]),
+        ];
+        final picked = BossEngineDart.seededRootChoice(
+          scored,
+          BossDifficulty.fromWire(v['difficulty'] as String),
+          v['rng'] as int,
+        )!;
+        expect(picked.$1.from, v['expect_index'], reason: '$v');
+      }
+    });
+
+    test('Bot replies are reproducible per seed and vary between seeds', () {
+      final init =
+          BossEngineDart.initStage(BossStageId.hexKing, BossDifficulty.easy);
+      final afterWhite = BossEngineDart.applyAction(
+        init.state,
+        init.legalActions.first.action,
+      )!
+          .state;
+      final replies = <String>{};
+      for (var seed = 1; seed <= 12; seed++) {
+        final s = afterWhite.copyWith(seed: seed * 7919);
+        final a = BossEngineDart.pickBestMove(s, BossDifficulty.easy)!;
+        final b = BossEngineDart.pickBestMove(s, BossDifficulty.easy)!;
+        if (a.depth == b.depth) {
+          expect(b.chosenAction, a.chosenAction, reason: 'seed $seed');
+        }
+        expect(a.state.seed, s.seed, reason: 'seed survives the reply');
+        replies.add('${a.chosenAction!.from}-${a.chosenAction!.to}');
+      }
+      expect(replies.length, greaterThan(1));
+    });
   });
 
   group('UserStats Boss Progression & XP Economy (Q13)', () {
@@ -507,8 +630,10 @@ void main() {
 
       expect(find.text('Boss Battles'), findsOneWidget);
       expect(find.text('0/15'), findsOneWidget);
-      expect(find.text('1. Gambit'), findsOneWidget);
-      expect(find.text('2. Locust'), findsOneWidget);
+      // Phase 2: stage cards are titled by the boss character (the champion
+      // name moved to the subtitle).
+      expect(find.text('1. King Snooze'), findsOneWidget);
+      expect(find.text('2. Sir Tumble'), findsOneWidget);
     });
 
     testWidgets('BossBattleScreen enables Undo on Easy and hides it on Hard', (tester) async {
@@ -558,6 +683,7 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'settings_locale': 'ar',
         'settings_onboarding_done': true,
+        'intro_seen_play_v1': true, // skip the one-time Play intro card
       });
       final prefs = await SharedPreferences.getInstance();
 
@@ -576,7 +702,11 @@ void main() {
       await tester.tap(find.descendant(of: navBar, matching: find.text('العب')));
       await tester.pumpAndSettle();
 
+      // Featured card before the first move; mid-game it stays reachable
+      // from the "more" menu (minimal app bar).
       expect(find.byIcon(Icons.shield_moon_rounded), findsOneWidget);
+      expect(find.text('معارك الزعماء'), findsOneWidget);
+      expect(find.text('0/15'), findsOneWidget);
     });
 
     testWidgets('BossBattleScreen renders Arcane Boss dock and ProfileScreen shows Boss Stars', (tester) async {
@@ -653,11 +783,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('5. الكاسح'),
+        find.text('5. الملكة دراما'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('5. الكاسح'), findsOneWidget);
+      expect(find.text('5. الملكة دراما'), findsOneWidget);
       expect(find.text('قريباً في المرحلة 3'), findsNothing);
 
       // Phone layout in Arabic RTL
@@ -892,7 +1022,7 @@ void main() {
       expect(prefs.getBool(kBossFreePlayKey), isTrue);
       expect(find.byIcon(Icons.lock_rounded), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('5. Juggernaut'),
+        find.text('5. Queen Drama'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
@@ -982,6 +1112,311 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Free Play battles award no XP, stars or unlocks', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'settings_locale': 'en',
+        kBossFreePlayKey: true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+
+      late BossBattleController ctrl;
+      late WidgetRef capturedRef;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (_, ref, _) {
+                capturedRef = ref;
+                ref.watch(bossBattleProvider);
+                ctrl = ref.read(bossBattleProvider.notifier);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      BossBattleUiState ui() => capturedRef.read(bossBattleProvider);
+      BossState won() => ui().state.copyWith(
+            outcome: BossOutcome.whiteWin,
+            outcomeReason: 'checkmate',
+          );
+
+      ctrl.startBattle(BossStageId.hexKing, BossDifficulty.easy);
+      expect(ui().isFreePlay, isTrue);
+      final xpBefore = capturedRef.read(userStatsProvider).xp;
+      ctrl.debugFinishBattle(won());
+      expect(ui().rewardResult, isNotNull);
+      expect(ui().rewardResult!.xpAwarded, 0);
+      expect(ui().rewardResult!.isNewStar, isFalse);
+      expect(ui().rewardResult!.unlockedNextStageId, isNull);
+      final stats = capturedRef.read(userStatsProvider);
+      expect(stats.xp, xpBefore);
+      expect(stats.totalBossStars, 0);
+      expect(stats.isBossStageUnlocked('alien_pawn'), isFalse);
+
+      // The same win with Free Play off is rewarded normally.
+      await prefs.setBool(kBossFreePlayKey, false);
+      ctrl.startBattle(BossStageId.hexKing, BossDifficulty.easy);
+      expect(ui().isFreePlay, isFalse);
+      ctrl.debugFinishBattle(won());
+      expect(ui().rewardResult!.xpAwarded, 100);
+      expect(
+        capturedRef.read(userStatsProvider).isBossStageUnlocked('alien_pawn'),
+        isTrue,
+      );
+
+      // Summary shows the practice note instead of rewards.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BossSummaryDialog(
+            stage: BossCatalog.byId(BossStageId.hexKing),
+            difficulty: BossDifficulty.easy,
+            outcome: BossOutcome.whiteWin,
+            outcomeReason: 'checkmate',
+            turns: 9,
+            captures: 4,
+            abilitiesUsed: 2,
+            rewardResult: const BossRewardResult(
+              xpAwarded: 0,
+              isNewStar: false,
+              unlockedNextStageId: null,
+              totalStars: 0,
+            ),
+            isFreePlay: true,
+            isArabic: false,
+            onRematch: () {},
+            onBackToMap: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Free Play — no rewards'), findsOneWidget);
+      expect(find.text('Daily replay XP cap reached (3/3)'), findsNothing);
+    });
+
+    testWidgets('Bot reply survives a throwing, hanging or invalid engine', (tester) async {
+      SharedPreferences.setMockInitialValues({'settings_locale': 'en'});
+      final prefs = await SharedPreferences.getInstance();
+      addTearDown(() => BossBattleController.debugBotSearchOverride = null);
+
+      late BossBattleController ctrl;
+      late WidgetRef capturedRef;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (_, ref, _) {
+                capturedRef = ref;
+                ref.watch(bossBattleProvider);
+                ctrl = ref.read(bossBattleProvider.notifier);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      Future<void> playAndExpectOneBlackReply() async {
+        ctrl.startBattle(BossStageId.hexKing, BossDifficulty.easy);
+        ctrl.onSquareTapped(12); // Gambit e2
+        ctrl.onSquareTapped(28); // -> e4
+        expect(capturedRef.read(bossBattleProvider).isBotThinking, isTrue);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump(const Duration(milliseconds: 300));
+        final ui = capturedRef.read(bossBattleProvider);
+        expect(ui.isBotThinking, isFalse);
+        expect(ui.state.outcome, BossOutcome.ongoing);
+        expect(ui.state.turn, BossSide.white);
+        expect(ui.state.turnNumber, 2);
+        // Initial position + White's move + exactly one Black move: White
+        // never gets two moves in a row.
+        expect(ui.state.historyHashes.length, 3);
+        expect(ui.state.findKind(BossSide.white, BossPieceKind.hexKing), 28);
+        expect(ui.legalActions, isNotEmpty);
+      }
+
+      BossBattleController.debugBotSearchOverride =
+          (_) async => throw StateError('native engine crashed');
+      await playAndExpectOneBlackReply();
+
+      BossBattleController.debugBotSearchOverride =
+          (_) => Completer<BossStepResult?>().future; // never answers
+      await playAndExpectOneBlackReply();
+
+      BossBattleController.debugBotSearchOverride = (s) async =>
+          BossStepResult(state: s, legalActions: const []); // still Black's turn
+      await playAndExpectOneBlackReply();
+    });
+
+    testWidgets('Summary captures include Cow abductions on Black\'s turn', (tester) async {
+      SharedPreferences.setMockInitialValues({'settings_locale': 'en'});
+      final prefs = await SharedPreferences.getInstance();
+      // Deterministic Black: the engine "fails" so Black plays its first
+      // legal move through the fallback path.
+      BossBattleController.debugBotSearchOverride =
+          (_) async => throw StateError('use fallback');
+      addTearDown(() => BossBattleController.debugBotSearchOverride = null);
+
+      late BossBattleController ctrl;
+      late WidgetRef capturedRef;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (_, ref, _) {
+                capturedRef = ref;
+                ref.watch(bossBattleProvider);
+                ctrl = ref.read(bossBattleProvider.notifier);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      ctrl.startBattle(BossStageId.alienUfo, BossDifficulty.easy);
+      ctrl.onSquareTapped(12); // UFO e2
+      ctrl.onSquareTapped(63); // Tractor Beam on h8 rook (cow, 2 turns)
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(capturedRef.read(bossBattleProvider).capturesCount, 0);
+      ctrl.onSquareTapped(4); // King e1
+      ctrl.onSquareTapped(3); // -> d1
+      await tester.pump(const Duration(milliseconds: 400));
+      final ui = capturedRef.read(bossBattleProvider);
+      expect(ui.recentEvents.any((e) => e.type == 'cow_abduct'), isTrue);
+      expect(ui.capturesCount, 1);
+    });
+
+    testWidgets('A new battle never renders the previous battle', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'settings_locale': 'en',
+        'boss_briefing_seen_hex_king': true,
+        'boss_briefing_seen_alien_pawn': true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+
+      late BossBattleController ctrl;
+      late WidgetRef capturedRef;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (_, ref, _) {
+                capturedRef = ref;
+                ref.watch(bossBattleProvider);
+                ctrl = ref.read(bossBattleProvider.notifier);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      // Leave a finished Gambit battle in the global provider.
+      ctrl.startBattle(BossStageId.hexKing, BossDifficulty.easy);
+      ctrl.debugFinishBattle(
+        capturedRef.read(bossBattleProvider).state.copyWith(
+              outcome: BossOutcome.whiteWin,
+              outcomeReason: 'checkmate',
+            ),
+      );
+      await tester.pump();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: const MaterialApp(
+            home: BossBattleScreen(
+              stageId: BossStageId.alienPawn,
+              difficulty: BossDifficulty.easy,
+            ),
+          ),
+        ),
+      );
+      // First frame: a loading placeholder, not the finished Gambit board.
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(BossBoardWidget), findsNothing);
+      expect(find.text('View Boss Summary'), findsNothing);
+
+      await tester.pumpAndSettle();
+      expect(find.byType(BossBoardWidget), findsOneWidget);
+      expect(find.text('View Boss Summary'), findsNothing);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(BossBattleScreen)),
+      );
+      final ui = container.read(bossBattleProvider);
+      expect(ui.state.stage, BossStageId.alienPawn);
+      expect(ui.state.turnNumber, 1);
+      expect(ui.isGameOver, isFalse);
+    });
+
+    testWidgets('Check glow comes from the board state, not from events', (tester) async {
+      final board = List<BossSlot?>.filled(64, null);
+      board[4] = const BossSlot(side: BossSide.white, kind: BossPieceKind.king);
+      board[12] =
+          const BossSlot(side: BossSide.white, kind: BossPieceKind.hexRook);
+      board[60] =
+          const BossSlot(side: BossSide.black, kind: BossPieceKind.king);
+      final inCheck = BossState(
+        stage: BossStageId.hexKing,
+        difficulty: BossDifficulty.easy,
+        turn: BossSide.black,
+        turnNumber: 6,
+        whiteKills: 2,
+        queenLeapCd: 0,
+        hiveMarchCd: 0,
+        blackCastling: 0,
+        outcome: BossOutcome.ongoing,
+        outcomeReason: '',
+        board: board,
+        historyHashes: const [],
+      );
+      final quietBoard = List<BossSlot?>.from(board)
+        ..[12] = null
+        ..[8] =
+            const BossSlot(side: BossSide.white, kind: BossPieceKind.hexBishop);
+      final quiet = inCheck.copyWith(board: quietBoard);
+      expect(BossEngineDart.isInCheck(inCheck, BossSide.black), isTrue);
+      expect(BossEngineDart.isInCheck(quiet, BossSide.black), isFalse);
+
+      Finder checkGlow() => find.byWidgetPredicate(
+            (w) =>
+                w is Container &&
+                w.decoration is BoxDecoration &&
+                (w.decoration! as BoxDecoration).gradient is RadialGradient &&
+                (w.decoration! as BoxDecoration).shape == BoxShape.rectangle,
+          );
+
+      Future<void> pumpBoard(BossState s) => tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: Center(
+                  child: BossBoardWidget(
+                    size: 320,
+                    state: s,
+                    legalActions: const [],
+                    boardTheme: BoardThemeOption.green,
+                    pieceSet: PieceSetOption.cburnett,
+                    // No 'check' event (e.g. right after Undo).
+                    recentEvents: const [],
+                    onSquareTap: (_) {},
+                    onDragMove: (_, _) {},
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      await pumpBoard(inCheck);
+      expect(checkGlow(), findsOneWidget);
+      await pumpBoard(quiet);
+      expect(checkGlow(), findsNothing);
     });
   });
 }

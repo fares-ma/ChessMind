@@ -11,13 +11,21 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../../data/binary_opening_book.dart';
+import '../../data/eco_database_loader.dart';
 import '../../data/opening_stats_loader.dart';
 import '../../data/openings_data.dart';
-import 'dynamic_opening_course_service.dart';
+import '../account/connect_accounts_sheet.dart';
 import 'lichess_explorer_service.dart';
 import 'openings_controller.dart';
+import 'training/crushing_lines.dart';
+import 'training/flash_session.dart';
+import 'training/move_ideas.dart';
+import 'training/opening_rank_service.dart';
+import 'training/position_deck.dart';
+import 'training/repertoire_from_games.dart';
 
 part 'openings_screen_widgets.dart';
+part 'openings_training_widgets.dart';
 
 class OpeningsScreen extends ConsumerStatefulWidget {
   const OpeningsScreen({super.key, this.embedded = false});
@@ -32,7 +40,8 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
   String _catalogQuery = '';
   Side? _catalogSideFilter;
   Side? _repertoireSideFilter;
-  bool _crushingOnlyFilter = false;
+  bool _crushingOnly = false;
+  OpeningSessionMode? _chosenMode;
   ExplorerSource _explorerSource = ExplorerSource.offline;
   OpeningRatingBand _ratingBand = OpeningRatingBand.all;
   String? _deepStatsKey;
@@ -516,7 +525,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
             ctrl,
           ),
           tooltip: isAr ? 'توليد كورس عملي' : 'Generate Course',
-          icon: const Icon(Icons.auto_awesome_rounded),
+          icon: const Icon(Icons.playlist_add_rounded),
         ),
       ],
     );
@@ -869,10 +878,15 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     final allRep = oState.repertoireLines;
     final whiteCount = allRep.where((l) => l.side == Side.white).length;
     final blackCount = allRep.where((l) => l.side == Side.black).length;
+    final crushingCount = allRep.where(isCrushingLine).length;
+    final due = oState.dueCount;
+    final newCount = oState.newLines.length;
+    final hint = Theme.of(context).hintColor;
 
-    final filtered = _repertoireSideFilter == null
-        ? allRep
-        : allRep.where((l) => l.side == _repertoireSideFilter).toList();
+    final filtered = allRep.where((l) {
+      if (_crushingOnly) return isCrushingLine(l);
+      return _repertoireSideFilter == null || l.side == _repertoireSideFilter;
+    }).toList();
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -881,23 +895,93 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         final isWide = constraints.maxWidth >= 680;
         final cardWidth = isWide ? (contentWidth - 10) / 2 : contentWidth;
 
+        Widget featureTile({
+          required Key key,
+          required IconData icon,
+          required Color color,
+          required String title,
+          required String subtitle,
+          required VoidCallback onTap,
+        }) =>
+            LotusElevatedCard(
+              key: key,
+              onTap: onTap,
+              padding: const EdgeInsets.all(12),
+              radius: 14,
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(icon, color: color, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                          ),
+                        ),
+                        Text(
+                          subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: hint),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+
+        final crushingTile = featureTile(
+          key: const ValueKey('openings_crushing_tile'),
+          icon: Icons.flash_on_rounded,
+          color: AppColors.coral,
+          title: isAr
+              ? 'خطوط ساحقة (${kCrushingLines.length})'
+              : 'Crushing lines (${kCrushingLines.length})',
+          subtitle: isAr
+              ? 'فخاخ تحسم المباراة قبل النقلة 15'
+              : 'Traps that win before move 15',
+          onTap: () => _CrushingLinesSheet.show(context),
+        );
+        final gamesTile = featureTile(
+          key: const ValueKey('openings_from_games_tile'),
+          icon: Icons.auto_graph_rounded,
+          color: AppColors.emerald,
+          title: isAr ? 'ترسانتي من مبارياتي' : 'My repertoire from my games',
+          subtitle: isAr
+              ? 'أين تخسر وأين تخرج عن ترسانتك'
+              : 'Where you lose and leave your repertoire',
+          onTap: () => _RepertoireFromGamesSheet.show(context),
+        );
+
         return ListView(
           padding: EdgeInsets.fromLTRB(horizontalPad, 10, horizontalPad, 24),
           children: [
             // Repertoire Summary Card
             Container(
               padding: const EdgeInsets.all(14),
+              // Flat card, hairline border (no gradient / multi-hue frame).
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    AppColors.emerald.withValues(alpha: 0.16),
-                    AppColors.amber.withValues(alpha: 0.10),
-                  ],
-                ),
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? AppColors.darkSurface
+                    : AppColors.lightSurface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: AppColors.emerald.withValues(alpha: 0.4),
-                ),
+                border: Border.all(color: Theme.of(context).dividerColor),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -908,7 +992,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                         child: _StatPill(
                           label: s.whiteRepertoire,
                           value: '$whiteCount',
-                          color: AppColors.emerald,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -916,228 +1000,116 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                         child: _StatPill(
                           label: s.blackRepertoire,
                           value: '$blackCount',
-                          color: AppColors.sky,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: _StatPill(
-                          label: s.dueCardsLabel,
-                          value: '${oState.dueCount}',
-                          color: AppColors.amber,
+                          label: isAr ? 'مواقف مستحقة' : 'Due positions',
+                          value: '$due',
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: allRep.isEmpty
-                              ? null
-                              : () => ctrl.startFlashSession(
-                                  practiceAll: oState.dueCount == 0,
-                                ),
-                          icon: const Icon(Icons.bolt_rounded, size: 18),
-                          label: Text(
-                            oState.dueCount > 0
-                                ? '${s.startFlashSession} (${oState.dueCount})'
-                                : s.practiceAllCards,
-                          ),
-                        ),
-                      ),
-                    ],
+                  FilledButton.icon(
+                    onPressed: allRep.isEmpty
+                        ? null
+                        : () {
+                            if (due > 0) {
+                              ctrl.startSession(OpeningSessionMode.rehearse);
+                            } else if (newCount > 0) {
+                              ctrl.startSession(OpeningSessionMode.discover);
+                            } else {
+                              ctrl.startFlashSession(practiceAll: true);
+                            }
+                          },
+                    icon: Icon(
+                      due > 0
+                          ? Icons.bolt_rounded
+                          : (newCount > 0
+                              ? Icons.school_rounded
+                              : Icons.replay_rounded),
+                      size: 18,
+                    ),
+                    label: Text(
+                      due > 0
+                          ? (isAr ? 'راجع $due مواقف' : 'Rehearse $due positions')
+                          : (newCount > 0
+                              ? (isAr
+                                  ? 'تعلّم خطوطاً جديدة ($newCount)'
+                                  : 'Learn new lines ($newCount)')
+                              : s.practiceAllCards),
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
-
-            // Lotus Opening Ranks Progression Card (رتب الافتتاحيات)
-            Builder(
-              builder: (context) {
-                var masteredWhite = 0;
-                var masteredBlack = 0;
-                for (final line in allRep) {
-                  final pct = oState.sm2Cards[line.id]?.masteryPct ?? 0.0;
-                  if (pct >= 60.0) {
-                    if (line.side == Side.white) {
-                      masteredWhite++;
-                    } else {
-                      masteredBlack++;
-                    }
-                  }
-                }
-                final rankTier = math.min(
-                  masteredWhite,
-                  masteredBlack ~/ 2,
-                );
-                const ranksEn = [
-                  'Starter',
-                  'Beginner',
-                  'Novice',
-                  'Apprentice',
-                  'Adept',
-                  'Graduate',
-                  'Expert',
-                  'Master',
-                  'Grandmaster',
-                  'Legend',
-                ];
-                const ranksAr = [
-                  'مبتدئ',
-                  'هاوٍ',
-                  'متدرّب',
-                  'واعد',
-                  'ماهر',
-                  'متفوّق',
-                  'خبير',
-                  'أستاذ',
-                  'أستاذ كبير',
-                  'أسطورة',
-                ];
-                final idx = rankTier.clamp(0, ranksEn.length - 1);
-                final curRank = isAr ? ranksAr[idx] : ranksEn[idx];
-                final nextRank = idx + 1 < ranksEn.length
-                    ? (isAr ? ranksAr[idx + 1] : ranksEn[idx + 1])
-                    : null;
-
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: LotusElevatedCard(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    radius: 16,
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: AppColors.amber.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: const Icon(
-                            Icons.workspace_premium_rounded,
-                            color: AppColors.amber,
-                            size: 21,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${isAr ? 'رتب الافتتاحيات' : 'Opening Ranks'}: $curRank',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                nextRank != null
-                                    ? (isAr
-                                        ? 'الرتبة القادمة: $nextRank (متقَن: $masteredWhite أبيض • $masteredBlack أسود)'
-                                        : 'Next rank: $nextRank (mastered: $masteredWhite White • $masteredBlack Black)')
-                                    : (isAr
-                                        ? 'وصلت إلى أعلى رتبة في الافتتاحيات!'
-                                        : 'Maximum Opening Rank achieved!'),
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: Theme.of(context).hintColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-
-            // Side + Crushing Lines filter chips (official Lotus: الكل | الأبيض | الأسود | حاسمة)
+            if (isWide)
+              Row(
+                children: [
+                  Expanded(child: crushingTile),
+                  const SizedBox(width: 10),
+                  Expanded(child: gamesTile),
+                ],
+              )
+            else ...[
+              crushingTile,
+              const SizedBox(height: 8),
+              gamesTile,
+            ],
+            const SizedBox(height: 12),
+            _OpeningRankCard(isAr: isAr),
+            const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 6,
               children: [
                 ChoiceChip(
                   label: Text('${s.allThemes} (${allRep.length})'),
-                  selected: _repertoireSideFilter == null && !_crushingOnlyFilter,
+                  selected: _repertoireSideFilter == null && !_crushingOnly,
                   onSelected: (_) => setState(() {
                     _repertoireSideFilter = null;
-                    _crushingOnlyFilter = false;
+                    _crushingOnly = false;
                   }),
                 ),
                 ChoiceChip(
                   label: Text('${s.white} ($whiteCount)'),
-                  selected: _repertoireSideFilter == Side.white && !_crushingOnlyFilter,
+                  selected: _repertoireSideFilter == Side.white && !_crushingOnly,
                   onSelected: (_) => setState(() {
                     _repertoireSideFilter = Side.white;
-                    _crushingOnlyFilter = false;
+                    _crushingOnly = false;
                   }),
                 ),
                 ChoiceChip(
                   label: Text('${s.black} ($blackCount)'),
-                  selected: _repertoireSideFilter == Side.black && !_crushingOnlyFilter,
+                  selected: _repertoireSideFilter == Side.black && !_crushingOnly,
                   onSelected: (_) => setState(() {
                     _repertoireSideFilter = Side.black;
-                    _crushingOnlyFilter = false;
+                    _crushingOnly = false;
                   }),
                 ),
                 ChoiceChip(
-                  avatar: const Icon(
-                    Icons.local_fire_department_rounded,
-                    size: 16,
-                    color: AppColors.orange,
+                  key: const ValueKey('openings_crushing_filter'),
+                  label: Text(
+                    isAr ? 'ساحقة ($crushingCount)' : 'Crushing ($crushingCount)',
                   ),
-                  label: Text(isAr ? 'حاسمة' : 'Crushing'),
-                  selected: _crushingOnlyFilter,
+                  selected: _crushingOnly,
                   onSelected: (_) => setState(() {
-                    _crushingOnlyFilter = !_crushingOnlyFilter;
-                    if (_crushingOnlyFilter) _repertoireSideFilter = null;
+                    _crushingOnly = true;
+                    _repertoireSideFilter = null;
                   }),
                 ),
               ],
             ),
             const SizedBox(height: 10),
-
-            // 4-State Confidence Breakdown Strip (New | Mistake | Unsure | Mastered)
-            Builder(
-              builder: (context) {
-                final counts = <OpeningConfidenceState, int>{
-                  for (final st in OpeningConfidenceState.values) st: 0,
-                };
-                for (final line in allRep) {
-                  final st = classifyOpeningConfidence(oState.sm2Cards[line.id]);
-                  counts[st] = (counts[st] ?? 0) + 1;
-                }
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < OpeningConfidenceState.values.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 6),
-                        Expanded(
-                          child: _StatPill(
-                            label: OpeningConfidenceState.values[i].label(isAr),
-                            value: '${counts[OpeningConfidenceState.values[i]] ?? 0}',
-                            color: OpeningConfidenceState.values[i].color,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              },
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _PilesStrip(oState: oState, isAr: isAr),
             ),
-
             if (filtered.isEmpty)
               Container(
                 padding: const EdgeInsets.all(20),
@@ -1148,18 +1120,18 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                 ),
                 child: Column(
                   children: [
-                    Icon(
-                      Icons.menu_book_rounded,
-                      size: 36,
-                      color: Theme.of(context).hintColor,
-                    ),
+                    Icon(Icons.menu_book_rounded, size: 36, color: hint),
                     const SizedBox(height: 8),
                     Text(
-                      isAr
-                          ? 'لا توجد افتتاحيات في هذا القسم بعد. أضف خطوطاً من المستكشف!'
-                          : 'No lines in this repertoire filter yet. Add openings from the Explorer!',
+                      _crushingOnly
+                          ? (isAr
+                              ? 'لا توجد خطوط ساحقة في ترسانتك بعد. افتح "خطوط ساحقة" وتعلّم واحداً!'
+                              : 'No crushing lines in your repertoire yet. Open "Crushing lines" and learn one!')
+                          : (isAr
+                              ? 'لا توجد افتتاحيات في هذا القسم بعد. أضف خطوطاً من المستكشف!'
+                              : 'No lines in this repertoire filter yet. Add openings from the Explorer!'),
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Theme.of(context).hintColor),
+                      style: TextStyle(color: hint),
                     ),
                   ],
                 ),
@@ -1168,234 +1140,13 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
-                children: (_crushingOnlyFilter
-                        ? filtered.where(
-                            (l) =>
-                                l.keyTrap(isAr).trim().isNotEmpty ||
-                                l.movesUci.length <= 10,
-                          )
-                        : filtered)
-                    .map((line) {
-                  final card = oState.sm2Cards[line.id];
-                  final mastery = card?.masteryPct ?? 0.0;
-                  final isDue = card == null || card.isDue(DateTime.now());
-                  final confidence = classifyOpeningConfidence(card);
-
-                  return SizedBox(
-                    width: cardWidth,
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isDue
-                              ? AppColors.amber.withValues(alpha: 0.45)
-                              : Theme.of(context).dividerColor,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              _EcoBadge(eco: line.eco, side: line.side),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            line.name(isAr),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 14,
-                                            ),
-                                          ),
-                                        ),
-                                        if (line.isCustom) ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: AppColors.sky.withValues(
-                                                alpha: 0.16,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Text(
-                                              s.customLine,
-                                              style: const TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w700,
-                                                color: AppColors.sky,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      _formatSanLine(line.movesSan),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: Theme.of(context).hintColor,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Align(
-                                      alignment: AlignmentDirectional.centerStart,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: confidence.color
-                                              .withValues(alpha: 0.14),
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          confidence.label(isAr),
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w800,
-                                            color: confidence.color,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    if (line.idea(isAr).trim().isNotEmpty) ...[
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        '${isAr ? 'الخطة' : 'The plan'}: ${line.idea(isAr)}',
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: AppColors.emerald
-                                              .withValues(alpha: 0.9),
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color:
-                                      (isDue
-                                              ? AppColors.amber
-                                              : AppColors.emerald)
-                                          .withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  isDue
-                                      ? (isAr ? 'مستحقة' : 'Due')
-                                      : (isAr
-                                            ? '${card.intervalDays} ي'
-                                            : '${card.intervalDays}d'),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDue
-                                        ? AppColors.amber
-                                        : AppColors.emerald,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Text(
-                                '${s.cardMastery}: ${mastery.round()}%',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: Theme.of(context).hintColor,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: LinearProgressIndicator(
-                                    value: (mastery / 100.0).clamp(0.0, 1.0),
-                                    minHeight: 6,
-                                    backgroundColor:
-                                        Theme.of(context).dividerColor,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      mastery >= 70
-                                          ? AppColors.emerald
-                                          : AppColors.amber,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: 4,
-                            runSpacing: 2,
-                            children: [
-                              TextButton.icon(
-                                onPressed: () => ctrl.loadLineInExplorer(line),
-                                icon: const Icon(
-                                  Icons.play_arrow_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(s.playLine),
-                              ),
-                              TextButton.icon(
-                                onPressed: () => line.isCustom
-                                    ? ctrl.deleteCustomLine(line.id)
-                                    : ctrl.toggleRepertoire(line.id),
-                                icon: Icon(
-                                  line.isCustom
-                                      ? Icons.delete_outline_rounded
-                                      : Icons.bookmark_remove_outlined,
-                                  size: 18,
-                                  color: AppColors.coral,
-                                ),
-                                label: Text(
-                                  line.isCustom
-                                      ? s.delete
-                                      : s.removeFromRepertoire,
-                                  style: const TextStyle(
-                                    color: AppColors.coral,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                children: [
+                  for (final line in filtered)
+                    SizedBox(
+                      width: cardWidth,
+                      child: _buildLineCard(context, isAr, s, oState, ctrl, line),
                     ),
-                  );
-                }).toList(),
+                ],
               ),
           ],
         );
@@ -1403,8 +1154,241 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     );
   }
 
+  Widget _buildLineCard(
+    BuildContext context,
+    bool isAr,
+    AppStrings s,
+    OpeningsState oState,
+    OpeningsController ctrl,
+    OpeningLine line,
+  ) {
+    final hint = Theme.of(context).hintColor;
+    final learned = oState.isLearned(line.id);
+    final mastery = oState.lineMastery(line);
+    final pile = oState.linePile(line);
+    final now = DateTime.now();
+    final duePlies =
+        learned ? oState.deck.duePliesOfLine(line, now).length : 0;
+    final nextDue = learned ? oState.deck.nextDueOfLine(line) : null;
+    final isDue = duePlies > 0;
+    final statusText = !learned
+        ? (isAr ? 'جديد' : 'New')
+        : isDue
+            ? (isAr ? 'مستحق ($duePlies)' : 'Due ($duePlies)')
+            : (nextDue != null
+                ? _durationLabel(nextDue.difference(now.toUtc()), isAr)
+                : (isAr ? 'متعلَّم' : 'Learned'));
+    final statusColor = !learned
+        ? AppColors.sky
+        : (isDue ? AppColors.amber : AppColors.emerald);
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDue
+              ? AppColors.amber.withValues(alpha: 0.45)
+              : Theme.of(context).dividerColor,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _EcoBadge(eco: line.eco, side: line.side),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            line.name(isAr),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        if (isCrushingLine(line) || line.isCustom) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: (isCrushingLine(line)
+                                      ? AppColors.coral
+                                      : AppColors.sky)
+                                  .withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              isCrushingLine(line)
+                                  ? (isAr ? 'ساحق' : 'Crushing')
+                                  : s.customLine,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: isCrushingLine(line)
+                                    ? AppColors.coral
+                                    : AppColors.sky,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        _formatSanLine(line.movesSan),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: hint),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _pileColor(pile).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          pile.label(isAr),
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: _pileColor(pile),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (line.idea(isAr).trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        '${isAr ? 'الخطة' : 'The plan'}: ${line.idea(isAr)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.emerald.withValues(alpha: 0.9),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  statusText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                '${isAr ? 'الإتقان' : 'Mastery'}: $mastery/10',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: hint,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: (mastery / 10.0).clamp(0.0, 1.0),
+                    minHeight: 6,
+                    backgroundColor: Theme.of(context).dividerColor,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      mastery >= 7 ? AppColors.emerald : AppColors.amber,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 4,
+            runSpacing: 2,
+            children: [
+              TextButton.icon(
+                onPressed: () => ctrl.startLearnLine(line),
+                icon: Icon(
+                  learned ? Icons.bolt_rounded : Icons.school_rounded,
+                  size: 18,
+                ),
+                label: Text(
+                  learned
+                      ? (isAr ? 'تدرّب' : 'Practice')
+                      : (isAr ? 'تعلّم' : 'Learn'),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => ctrl.loadLineInExplorer(line),
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: Text(s.playLine),
+              ),
+              TextButton.icon(
+                onPressed: () => line.isCustom && !isCrushingLine(line)
+                    ? ctrl.deleteCustomLine(line.id)
+                    : ctrl.toggleRepertoire(line.id),
+                icon: Icon(
+                  line.isCustom && !isCrushingLine(line)
+                      ? Icons.delete_outline_rounded
+                      : Icons.bookmark_remove_outlined,
+                  size: 18,
+                  color: AppColors.coral,
+                ),
+                label: Text(
+                  line.isCustom && !isCrushingLine(line)
+                      ? s.delete
+                      : s.removeFromRepertoire,
+                  style: const TextStyle(color: AppColors.coral),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   // =========================================================================
-  // TAB 2: FLASH MODE (SM-2)
+  // TAB 2: TRAINING (learn phase, position flash deck, rank test)
   // =========================================================================
 
   Widget _buildFlashTab(
@@ -1415,13 +1399,12 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     OpeningsState oState,
     OpeningsController ctrl,
   ) {
-    final card = oState.currentFlashCard;
-    if (oState.flashStatus == FlashStatus.idle || card == null) {
+    final item = oState.currentFlashItem;
+    if (oState.flashStatus == FlashStatus.idle || item == null) {
       return _buildFlashIdleView(context, isAr, s, oState, ctrl);
     }
-
-    final progress = oState.sm2Cards[card.id];
-    final mastery = progress?.masteryPct.round() ?? 0;
+    final card = item.line;
+    final mastery = oState.lineMastery(card);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1429,7 +1412,37 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
             constraints.maxWidth > constraints.maxHeight * 0.95;
         final isCompleted = oState.flashStatus == FlashStatus.completed;
         final isWrong = oState.flashStatus == FlashStatus.wrong;
-        final canUserMove = !isCompleted && oState.flashPos.turn == card.side;
+        final canUserMove = !isCompleted &&
+            !oState.judging &&
+            oState.flashPos.turn == card.side;
+
+        final header = _buildFlashHeaderCard(
+          context: context,
+          oState: oState,
+          item: item,
+          mastery: mastery,
+          isCompleted: isCompleted,
+          isWrong: isWrong,
+          isAr: isAr,
+          s: s,
+        );
+        // Quiet "why this move" line right under the board, then feedback.
+        final feedback = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _MoveIdeaLine(oState: oState, item: item),
+            _buildFeedback(context, oState, item, isAr),
+          ],
+        );
+        final controls = _buildFlashControlsRow(
+          oState: oState,
+          item: item,
+          isCompleted: isCompleted,
+          isAr: isAr,
+          s: s,
+          ctrl: ctrl,
+        );
+        final showIdea = isCompleted && item.mode != FlashItemMode.rankTest;
 
         if (isSplit) {
           final boardSize = math
@@ -1458,24 +1471,12 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _buildFlashHeaderCard(
-                        context: context,
-                        oState: oState,
-                        card: card,
-                        mastery: mastery,
-                        isCompleted: isCompleted,
-                        isWrong: isWrong,
-                        isAr: isAr,
-                        s: s,
-                      ),
+                      header,
+                      const SizedBox(height: 10),
+                      feedback,
                       const SizedBox(height: 12),
-                      _buildFlashControlsRow(
-                        isCompleted: isCompleted,
-                        isAr: isAr,
-                        s: s,
-                        ctrl: ctrl,
-                      ),
-                      if (isCompleted) ...[
+                      controls,
+                      if (showIdea) ...[
                         const SizedBox(height: 12),
                         _IdeaTrapCard(opening: card, isAr: isAr, s: s),
                       ],
@@ -1501,16 +1502,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _buildFlashHeaderCard(
-                      context: context,
-                      oState: oState,
-                      card: card,
-                      mastery: mastery,
-                      isCompleted: isCompleted,
-                      isWrong: isWrong,
-                      isAr: isAr,
-                      s: s,
-                    ),
+                    child: header,
                   ),
                   const SizedBox(height: 10),
                   Center(
@@ -1524,37 +1516,19 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                       edgeToEdge: constraints.maxWidth < 600,
                     ),
                   ),
-                  if (isCompleted)
-                    LotusFeedbackBanner(
-                      isSuccess: true,
-                      text: isAr ? 'أحسنت!' : 'Well done',
-                    )
-                  else if (isWrong)
-                    LotusFeedbackBanner(
-                      isSuccess: false,
-                      text: isAr
-                          ? 'نقلة غير صحيحة — حاول مجدداً'
-                          : 'Not quite — try again',
-                    )
-                  else
-                    LotusExplanationBar(
-                      text: isAr
-                          ? 'العب النقلة الصحيحة التي تعلمتها'
-                          : 'Play the move you learned',
-                    ),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: feedback,
+                  ),
                   const SizedBox(height: 12),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _buildFlashControlsRow(
-                          isCompleted: isCompleted,
-                          isAr: isAr,
-                          s: s,
-                          ctrl: ctrl,
-                        ),
-                        if (isCompleted) ...[
+                        controls,
+                        if (showIdea) ...[
                           const SizedBox(height: 12),
                           _IdeaTrapCard(opening: card, isAr: isAr, s: s),
                         ],
@@ -1567,6 +1541,94 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildFeedback(
+    BuildContext context,
+    OpeningsState oState,
+    FlashItem item,
+    bool isAr,
+  ) {
+    final verdict = oState.lastVerdict;
+    final status = oState.flashStatus;
+    String text;
+    Color color;
+    IconData icon;
+    if (oState.judging) {
+      text = isAr ? 'جارٍ تقييم النقلة…' : 'Checking your move…';
+      color = AppColors.sky;
+      icon = Icons.hourglass_top_rounded;
+    } else if (status == FlashStatus.completed) {
+      if (item.mode == FlashItemMode.rankTest) {
+        if (verdict == null || verdict.isCorrect) {
+          text = isAr ? 'صحيح!' : 'Correct!';
+          color = AppColors.emerald;
+          icon = Icons.check_circle_rounded;
+        } else {
+          text =
+              '${verdict.title(isAr)} — ${isAr ? 'السهم يُظهر نقلة ترسانتك.' : 'the arrow shows your repertoire move.'}';
+          color = verdict.isAlternative ? AppColors.amber : AppColors.coral;
+          icon = verdict.isAlternative
+              ? Icons.info_outline_rounded
+              : Icons.cancel_rounded;
+        }
+      } else if (item.mode == FlashItemMode.learn) {
+        text = isAr
+            ? 'تعلّمت الخط! دخلت مواقفه إلى مجموعة المراجعة، وأول مراجعة بعد 5 دقائق.'
+            : 'Line learned! Its positions joined your review deck; first review in 5 minutes.';
+        color = AppColors.emerald;
+        icon = Icons.school_rounded;
+      } else {
+        text = isAr
+            ? 'أحسنت! تم تحديث ثقة مواقف هذا الخط.'
+            : 'Well done! The confidence of this line\'s positions was updated.';
+        color = AppColors.emerald;
+        icon = Icons.check_circle_rounded;
+      }
+    } else if (status == FlashStatus.wrong && verdict != null) {
+      text = '${verdict.title(isAr)}: ${verdict.message(isAr)}';
+      color = verdict.isAlternative ? AppColors.amber : AppColors.coral;
+      icon = verdict.isAlternative
+          ? Icons.info_outline_rounded
+          : Icons.cancel_rounded;
+    } else {
+      switch (item.mode) {
+        case FlashItemMode.learn:
+          text = oState.learnPhase.instruction(isAr);
+        case FlashItemMode.review:
+          text = isAr
+              ? 'العب نقلة ترسانتك من هذا الموقف.'
+              : 'Play your repertoire move from this position.';
+        case FlashItemMode.rankTest:
+          text = isAr
+              ? 'اختبار الرتبة: محاولة واحدة لكل موقف.'
+              : 'Rank test: one try per position.';
+      }
+      color = AppColors.sky;
+      icon = Icons.lightbulb_outline_rounded;
+    }
+    return Container(
+      key: const ValueKey('openings_flash_feedback'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 13, height: 1.35),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1607,13 +1669,27 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
   Widget _buildFlashHeaderCard({
     required BuildContext context,
     required OpeningsState oState,
-    required OpeningLine card,
+    required FlashItem item,
     required int mastery,
     required bool isCompleted,
     required bool isWrong,
     required bool isAr,
     required AppStrings s,
   }) {
+    final card = item.line;
+    final String status;
+    switch (item.mode) {
+      case FlashItemMode.learn:
+        status = isAr
+            ? 'تعلّم خط جديد — الخطوة ${oState.learnPhase.step}/4: ${oState.learnPhase.title(true)}'
+            : 'New line — step ${oState.learnPhase.step}/4: ${oState.learnPhase.title(false)}';
+      case FlashItemMode.review:
+        status = isAr ? 'مراجعة المواقف المستحقة' : 'Rehearsing due positions';
+      case FlashItemMode.rankTest:
+        status = isAr
+            ? 'اختبار الرتبة — صحيح ${oState.rankTestCorrect}/${oState.rankTestAnswered}'
+            : 'Rank test — ${oState.rankTestCorrect}/${oState.rankTestAnswered} correct';
+    }
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1637,7 +1713,9 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      card.name(isAr),
+                      item.mode == FlashItemMode.rankTest
+                          ? (isAr ? 'اختبار الرتبة' : 'Rank test')
+                          : card.name(isAr),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1647,7 +1725,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _flashStatusText(oState, card, isAr, s),
+                      status,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -1660,16 +1738,15 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppColors.emerald.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  '${oState.flashIndex + 1}/${oState.flashQueue.length} • $mastery%',
+                  item.mode == FlashItemMode.rankTest
+                      ? '${oState.flashIndex + 1}/${oState.flashItems.length}'
+                      : '${oState.flashIndex + 1}/${oState.flashItems.length} • $mastery/10',
                   style: const TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -1679,13 +1756,29 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
               ),
             ],
           ),
+          if (isCrushingLine(card) && item.mode == FlashItemMode.learn) ...[
+            const SizedBox(height: 8),
+            Text(
+              card.idea(isAr),
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).hintColor,
+                height: 1.35,
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
-              value: card.movesUci.isEmpty
-                  ? 0
-                  : (oState.flashCursor / card.movesUci.length).clamp(0.0, 1.0),
+              value: item.mode == FlashItemMode.rankTest
+                  ? ((oState.flashIndex + (isCompleted ? 1 : 0)) /
+                          math.max(1, oState.flashItems.length))
+                      .clamp(0.0, 1.0)
+                  : (card.movesUci.isEmpty
+                      ? 0
+                      : (oState.flashCursor / card.movesUci.length)
+                          .clamp(0.0, 1.0)),
               minHeight: 5,
               backgroundColor: Theme.of(context).dividerColor,
               valueColor: const AlwaysStoppedAnimation<Color>(
@@ -1699,63 +1792,100 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
   }
 
   Widget _buildFlashControlsRow({
+    required OpeningsState oState,
+    required FlashItem item,
     required bool isCompleted,
     required bool isAr,
     required AppStrings s,
     required OpeningsController ctrl,
   }) {
-    return Row(
+    final verdict = oState.lastVerdict;
+    final canSwitch = item.mode != FlashItemMode.rankTest &&
+        oState.flashStatus == FlashStatus.wrong &&
+        verdict != null &&
+        verdict.canSwitchLine;
+    final guided = item.mode == FlashItemMode.learn &&
+        oState.learnPhase == LearnPhase.guided;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          child: OutlinedButton.icon(
-            onPressed: isCompleted ? null : ctrl.showFlashHint,
-            icon: const Icon(
-              Icons.lightbulb_outline_rounded,
-              size: 18,
-            ),
-            label: Text(
-              s.hint,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: OutlinedButton.icon(
-            onPressed: ctrl.retryFlashCard,
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: Text(
-              s.retry,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: isCompleted
-              ? FilledButton.icon(
-                  onPressed: ctrl.nextFlashCard,
-                  icon: const Icon(
-                    Icons.arrow_forward_rounded,
-                    size: 18,
-                  ),
-                  label: Text(
-                    isAr ? 'التالي' : 'Next',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                )
-              : OutlinedButton.icon(
-                  onPressed: ctrl.nextFlashCard,
-                  icon: const Icon(Icons.skip_next_rounded, size: 18),
-                  label: Text(
-                    isAr ? 'تخطي' : 'Skip',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+        if (canSwitch) ...[
+          FilledButton.tonalIcon(
+            key: const ValueKey('openings_switch_line'),
+            onPressed: () {
+              final target = ctrl.switchToPlayedMove();
+              if (target == null) return;
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    isAr
+                        ? 'انتقلت إلى ${verdict.playedSan}. تعلّم خطك الجديد الآن.'
+                        : 'Switched to ${verdict.playedSan}. Learn your new line now.',
                   ),
                 ),
+              );
+            },
+            icon: const Icon(Icons.alt_route_rounded, size: 18),
+            label: Text(
+              isAr
+                  ? 'انتقل إلى هذا الخط (${verdict.playedSan})'
+                  : 'Switch to this line (${verdict.playedSan})',
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: isCompleted || guided ? null : ctrl.showFlashHint,
+                icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
+                label: Text(s.hint, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: item.mode == FlashItemMode.rankTest
+                    ? null
+                    : ctrl.retryFlashCard,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(s.retry, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: isCompleted
+                  ? FilledButton.icon(
+                      onPressed: ctrl.nextFlashCard,
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                      label: Text(
+                        isAr ? 'التالي' : 'Next',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: ctrl.nextFlashCard,
+                      icon: const Icon(Icons.skip_next_rounded, size: 18),
+                      label: Text(
+                        isAr ? 'تخطي' : 'Skip',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: TextButton.icon(
+            key: const ValueKey('openings_end_session'),
+            onPressed: ctrl.endSession,
+            icon: const Icon(Icons.stop_circle_outlined, size: 18),
+            label: Text(isAr ? 'إنهاء الجلسة' : 'End session'),
+          ),
         ),
       ],
     );
@@ -1768,9 +1898,85 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     OpeningsState oState,
     OpeningsController ctrl,
   ) {
-    final stats = ref.watch(userStatsProvider);
     final due = oState.dueCount;
-    final total = oState.repertoireLines.length;
+    final dueLines = oState.dueLinesCount;
+    final newCount = oState.newLines.length;
+    final trained = oState.trainedLines.length;
+    final hint = Theme.of(context).hintColor;
+    final mode = _chosenMode ??
+        (due > 0 || newCount == 0
+            ? OpeningSessionMode.rehearse
+            : OpeningSessionMode.discover);
+    final cap = oState.newLinesCap;
+    final canStart = mode == OpeningSessionMode.rehearse ? dueLines > 0 : newCount > 0;
+    final summary = oState.lastSummary;
+
+    Widget modeTile({
+      required OpeningSessionMode value,
+      required IconData icon,
+      required Color color,
+      required String title,
+      required String subtitle,
+      required String badge,
+    }) {
+      final selected = mode == value;
+      return InkWell(
+        key: ValueKey('openings_mode_${value.name}'),
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => setState(() => _chosenMode = value),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: selected
+                ? color.withValues(alpha: 0.12)
+                : Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? color : Theme.of(context).dividerColor,
+              width: selected ? 1.6 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: color),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(subtitle, style: TextStyle(fontSize: 11.5, color: hint)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  badge,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Align(
       alignment: Alignment.topCenter,
@@ -1779,141 +1985,122 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (summary != null) ...[
+              _SessionSummaryCard(
+                summary: summary,
+                isAr: isAr,
+                onDismiss: ctrl.dismissSessionSummary,
+              ),
+              const SizedBox(height: 12),
+            ],
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: due > 0
-                      ? AppColors.amber.withValues(alpha: 0.5)
-                      : AppColors.emerald.withValues(alpha: 0.5),
+                  color: (due > 0 ? AppColors.amber : AppColors.emerald)
+                      .withValues(alpha: 0.5),
                 ),
               ),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: (due > 0 ? AppColors.amber : AppColors.emerald)
-                          .withValues(alpha: 0.14),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      due > 0 ? Icons.bolt_rounded : Icons.verified_rounded,
-                      size: 38,
-                      color: due > 0 ? AppColors.amber : AppColors.emerald,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
                   Text(
-                    due > 0
-                        ? (isAr
-                              ? '$due بطاقة مستحقة للمراجعة اليوم'
-                              : '$due Cards Due for Review Today')
-                        : s.noDueCards,
-                    textAlign: TextAlign.center,
+                    isAr ? 'اختر جلستك' : 'Choose your session',
                     style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    isAr
-                        ? 'خوارزمية SM-2 للتكرار المتباعد تعزّز حفظك للنقلات المفتاحية تلقائياً.'
-                        : 'SM-2 spaced repetition schedules every repertoire line right before you forget it.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(context).hintColor,
-                    ),
+                  const SizedBox(height: 10),
+                  modeTile(
+                    value: OpeningSessionMode.rehearse,
+                    icon: Icons.bolt_rounded,
+                    color: AppColors.amber,
+                    title: isAr ? 'مراجعة' : 'Rehearse',
+                    subtitle: isAr
+                        ? '$due موقف مستحق في $dueLines خط (من $trained خطاً متعلَّماً)'
+                        : '$due due positions in $dueLines lines ($trained trained lines)',
+                    badge: isAr ? 'متدرَّب $trained' : 'TRAINED $trained',
                   ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _StatPill(
-                          label: s.dueCardsLabel,
-                          value: '$due',
-                          color: AppColors.amber,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _StatPill(
-                          label: s.repertoireTab,
-                          value: '$total',
-                          color: AppColors.emerald,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _StatPill(
-                          label: isAr ? 'مراجعات' : 'Reviews',
-                          value: '${stats.flashReviewsCompleted}',
-                          color: AppColors.sky,
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 8),
+                  modeTile(
+                    value: OpeningSessionMode.discover,
+                    icon: Icons.school_rounded,
+                    color: AppColors.sky,
+                    title: isAr ? 'اكتشف الجديد' : 'Discover new',
+                    subtitle: isAr
+                        ? 'تعلّم بالسهم ثم من الذاكرة ثم صحّح أخطاءك — حتى $cap خطوط في الجلسة'
+                        : 'Arrows, then memory, then fix mistakes — up to $cap lines per session',
+                    badge: isAr ? 'جديد $newCount' : 'NEW $newCount',
                   ),
-                  const SizedBox(height: 18),
-                  if (due > 0)
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: () =>
-                            ctrl.startFlashSession(practiceAll: false),
-                        icon: const Icon(Icons.play_arrow_rounded),
-                        label: Text(s.startFlashSession),
-                      ),
+                  if (mode == OpeningSessionMode.discover) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          isAr ? 'خطوط جديدة لكل جلسة:' : 'New lines per session:',
+                          style: TextStyle(fontSize: 12, color: hint),
+                        ),
+                        for (final n in const [1, 3, 5])
+                          ChoiceChip(
+                            label: Text('$n'),
+                            selected: cap == n,
+                            onSelected: (_) => ctrl.setNewLinesCap(n),
+                          ),
+                      ],
                     ),
-                  if (due > 0 && total > 0) const SizedBox(height: 8),
-                  if (total > 0)
-                    SizedBox(
-                      width: double.infinity,
-                      child: due == 0
-                          ? FilledButton.icon(
-                              onPressed: () =>
-                                  ctrl.startFlashSession(practiceAll: true),
-                              icon: const Icon(Icons.replay_rounded),
-                              label: Text(s.practiceAllCards),
-                            )
-                          : OutlinedButton.icon(
-                              onPressed: () =>
-                                  ctrl.startFlashSession(practiceAll: true),
-                              icon: const Icon(Icons.replay_rounded),
-                              label: Text(s.practiceAllCards),
-                            ),
+                  ],
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: canStart ? () => ctrl.startSession(mode) : null,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(s.startFlashSession),
+                  ),
+                  if (trained > 0) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => ctrl.startFlashSession(practiceAll: true),
+                      icon: const Icon(Icons.replay_rounded),
+                      label: Text(s.practiceAllCards),
+                    ),
+                  ],
+                  if (!canStart)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        mode == OpeningSessionMode.rehearse
+                            ? (trained == 0
+                                ? (isAr
+                                    ? 'لا توجد خطوط متعلَّمة بعد. ابدأ بـ "اكتشف الجديد".'
+                                    : 'No learned lines yet. Start with "Discover new".')
+                                : s.noDueCards)
+                            : (isAr
+                                ? 'تعلّمت كل خطوط ترسانتك. أضف خطوطاً جديدة من المستكشف.'
+                                : 'You learned every line in your repertoire. Add new ones from the Explorer.'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: hint),
+                      ),
                     ),
                 ],
               ),
+            ),
+            const SizedBox(height: 12),
+            _PilesStrip(oState: oState, isAr: isAr),
+            const SizedBox(height: 10),
+            Text(
+              isAr
+                  ? 'لكل موقف ثقة على سلّم زمني: 5 د ← 30 د ← 2 س ← 8 س ← 24 س ← 3 أيام ← 7 أيام ← شهر. الإجابة الصحيحة في موعدها ترفعه درجة، والخطأ يعيده إلى 5 دقائق. إتقان الخط (0–10) هو متوسط ثقة مواقفه.'
+                  : 'Every position has a confidence time ladder: 5m → 30m → 2h → 8h → 24h → 3d → 7d → 1mo. A correct answer when due climbs one rung; a mistake sends it back to 5 minutes. Line mastery (0–10) is the average confidence of its positions.',
+              style: TextStyle(fontSize: 12, color: hint, height: 1.4),
             ),
           ],
         ),
       ),
     );
-  }
-
-  String _flashStatusText(
-    OpeningsState oState,
-    OpeningLine card,
-    bool isAr,
-    AppStrings s,
-  ) {
-    if (oState.flashStatus == FlashStatus.completed) {
-      final days = oState.lastSm2IntervalDays ?? 1;
-      return isAr
-          ? 'أحسنت! المراجعة القادمة بعد $days يوم'
-          : 'Line mastered! Next review in ${days}d';
-    }
-    if (oState.flashStatus == FlashStatus.wrong) {
-      return s.wrongMove;
-    }
-    final sideText = card.side == Side.white ? s.white : s.black;
-    return isAr
-        ? 'دورك ($sideText) — تذكّر نقلة الترسانة'
-        : 'Your turn ($sideText) — recall repertoire move';
   }
 
   Future<void> _showSaveCustomLineDialog(
@@ -2030,7 +2217,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
               Row(
                 children: [
                   Icon(
-                    Icons.auto_awesome_rounded,
+                    Icons.playlist_add_rounded,
                     color: Theme.of(ctx).colorScheme.primary,
                   ),
                   const SizedBox(width: 8),

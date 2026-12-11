@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:chessmind/core/audio/chess_sound_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
 import 'package:chessmind/data/openings_data.dart';
 import 'package:chessmind/features/openings/openings_controller.dart';
 import 'package:chessmind/features/openings/openings_screen.dart';
+import 'package:chessmind/features/openings/training/flash_session.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -226,7 +229,10 @@ void main() {
         state.repertoireLines.where((l) => l.side == Side.black).length,
         3,
       );
-      expect(state.dueCount, 6);
+      // Never-learned lines are NEW (learn phase first), not due for recall.
+      // The old expectation (6 due) was the "test before teaching" bug.
+      expect(state.dueCount, 0);
+      expect(state.newLines.length, 6);
     });
 
     test('Explorer move, undo, reset, load, and custom line work', () async {
@@ -265,7 +271,20 @@ void main() {
       );
     });
 
-    test('Flash Mode auto-plays opponent moves for Black and records SM-2', () async {
+    /// Marks every position card as due (simulates time passing).
+    Future<void> makeAllDue(ProviderContainer c) async {
+      final prefs = c.read(sharedPreferencesProvider);
+      final raw = prefs.getString('openings_position_deck_v1') ?? '{}';
+      final deck = jsonDecode(raw) as Map<String, dynamic>;
+      for (final v in deck.values) {
+        (v as Map<String, dynamic>)['due'] =
+            DateTime.now().toUtc().subtract(const Duration(minutes: 1)).toIso8601String();
+      }
+      await prefs.setString('openings_position_deck_v1', jsonEncode(deck));
+      c.invalidate(openingsControllerProvider);
+    }
+
+    test('Flash Mode: Black line is learned first, then reviewed per position', () async {
       final container = await createContainer();
       addTearDown(container.dispose);
 
@@ -279,7 +298,6 @@ void main() {
 
       final customCard =
           container.read(openingsControllerProvider).customLines.single;
-      // Remove all others so queue has only this Black card
       for (final id
           in List<String>.from(
             container.read(openingsControllerProvider).repertoireIds,
@@ -292,28 +310,87 @@ void main() {
       ctrl.startFlashSession();
       final started = container.read(openingsControllerProvider);
       expect(started.currentFlashCard?.id, customCard.id);
+      expect(started.currentFlashItem?.mode, FlashItemMode.learn);
       // White's 1.e4 should already be auto-played so it is Black's turn!
       expect(started.flashPos.turn, Side.black);
       expect(started.flashCursor, 1);
 
-      // Wrong move first
+      // Guided -> unguided (wrong book move recorded) -> fix -> replay.
+      await ctrl.onFlashUserMove(Move.parse('c7c5')!);
+      expect(container.read(openingsControllerProvider).learnPhase,
+          LearnPhase.unguided);
       await ctrl.onFlashUserMove(Move.parse('e7e5')!);
       expect(
         container.read(openingsControllerProvider).flashStatus,
         FlashStatus.wrong,
       );
-      expect(container.read(openingsControllerProvider).flashMistakes, 1);
-
-      // Correct move completes the card and updates SM-2
       await ctrl.onFlashUserMove(Move.parse('c7c5')!);
+      expect(container.read(openingsControllerProvider).learnPhase,
+          LearnPhase.fixMistakes);
+      await ctrl.onFlashUserMove(Move.parse('c7c5')!);
+      expect(container.read(openingsControllerProvider).learnPhase,
+          LearnPhase.replay);
+      await ctrl.onFlashUserMove(Move.parse('c7c5')!);
+      final learned = container.read(openingsControllerProvider);
+      expect(learned.flashStatus, FlashStatus.completed);
+      expect(learned.isLearned(customCard.id), isTrue);
+      expect(learned.dueCount, 0, reason: 'first review is in 5 minutes');
+      expect(container.read(userStatsProvider).flashReviewsCompleted, 1);
+
+      // Five minutes later the position is due and is rehearsed.
+      await makeAllDue(container);
+      expect(container.read(openingsControllerProvider).dueCount, 1);
+      container.read(openingsControllerProvider.notifier).startFlashSession();
+      final review = container.read(openingsControllerProvider);
+      expect(review.currentFlashItem?.mode, FlashItemMode.review);
+      expect(review.flashCursor, 1);
+      final ctrl2 = container.read(openingsControllerProvider.notifier);
+      await ctrl2.onFlashUserMove(Move.parse('c7c5')!);
       final done = container.read(openingsControllerProvider);
       expect(done.flashStatus, FlashStatus.completed);
       expect(done.dueCount, 0);
-      expect(done.sm2Cards[customCard.id]?.repetitions, 1);
-      expect(
-        container.read(userStatsProvider).flashReviewsCompleted,
-        1,
+      expect(done.sm2Cards[customCard.id]?.totalReviews, 2);
+      expect(container.read(userStatsProvider).flashReviewsCompleted, 2);
+    });
+
+    test('Retrying a reviewed card does not re-grade its positions', () async {
+      final container = await createContainer();
+      addTearDown(container.dispose);
+      final ctrl = container.read(openingsControllerProvider.notifier);
+      ctrl.addCustomLine(
+        nameEn: 'Retry Test',
+        side: Side.black,
+        movesUci: const ['e2e4', 'c7c5'],
       );
+      final card = container.read(openingsControllerProvider).customLines.single;
+      for (final id in List<String>.from(
+        container.read(openingsControllerProvider).repertoireIds,
+      )) {
+        if (id != card.id) ctrl.toggleRepertoire(id);
+      }
+      // Learn cleanly (guided + unguided).
+      ctrl.startFlashSession();
+      await ctrl.onFlashUserMove(Move.parse('c7c5')!);
+      await ctrl.onFlashUserMove(Move.parse('c7c5')!);
+      expect(
+        container.read(openingsControllerProvider).isLearned(card.id),
+        isTrue,
+      );
+      await makeAllDue(container);
+      final c2 = container.read(openingsControllerProvider.notifier);
+      c2.startFlashSession();
+      await c2.onFlashUserMove(Move.parse('c7c5')!); // graded once
+      final first = container.read(openingsControllerProvider).deck.cards.values.single;
+
+      for (var i = 0; i < 3; i++) {
+        c2.retryFlashCard();
+        await c2.onFlashUserMove(Move.parse('c7c5')!);
+      }
+      final after = container.read(openingsControllerProvider).deck.cards.values.single;
+      expect(after.level, first.level);
+      expect(after.dueAtIso, first.dueAtIso);
+      expect(after.reviews, first.reviews);
+      expect(container.read(userStatsProvider).flashReviewsCompleted, 2);
     });
   });
 

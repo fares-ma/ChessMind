@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/coach/coach_text.dart';
 import '../../../core/storage/app_storage.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/lotus_components.dart';
@@ -12,6 +13,7 @@ import '../boss_controller.dart';
 import '../engine/boss_models.dart';
 import '../widgets/boss_board_widget.dart';
 import '../widgets/boss_briefing_sheet.dart';
+import '../widgets/boss_hud.dart';
 import '../widgets/boss_summary_dialog.dart';
 
 class BossBattleScreen extends ConsumerStatefulWidget {
@@ -31,6 +33,11 @@ class BossBattleScreen extends ConsumerStatefulWidget {
 class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
   bool _summaryShownForCurrentGame = false;
 
+  /// False until this screen's own battle has been started. The provider is
+  /// global, so until then it still holds the previous battle (or the
+  /// default board) and must not be rendered.
+  bool _battleReady = false;
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +46,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
       ref
           .read(bossBattleProvider.notifier)
           .startBattle(widget.stageId, widget.difficulty);
+      setState(() => _battleReady = true);
       _maybeShowInitialBriefing();
     });
   }
@@ -49,11 +57,13 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
     if (oldWidget.stageId != widget.stageId ||
         oldWidget.difficulty != widget.difficulty) {
       _summaryShownForCurrentGame = false;
+      _battleReady = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ref
             .read(bossBattleProvider.notifier)
             .startBattle(widget.stageId, widget.difficulty);
+        setState(() => _battleReady = true);
         if (oldWidget.stageId != widget.stageId) {
           _maybeShowInitialBriefing();
         }
@@ -111,6 +121,20 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
       }
     });
 
+    if (!_battleReady) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(
+            BossCatalog.byId(widget.stageId).name(isAr),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
+          ),
+        ),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -118,7 +142,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
           children: [
             Flexible(
               child: Text(
-                stage.name(isAr),
+                ui.character.name(isAr),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
@@ -157,7 +181,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
             ),
           ),
           IconButton(
-            tooltip: isAr ? 'شرح الشخصية' : 'Boss Briefing',
+            tooltip: isAr ? 'شرح قدرات بطلك' : "Your champion's powers",
             onPressed: () =>
                 showBossBriefingSheet(context, stage: stage, isArabic: isAr),
             icon: const Icon(Icons.help_outline_rounded),
@@ -187,9 +211,11 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                   );
             final boardSize = math.max(220.0, boardMax);
 
-            final hud = _TopStatusBar(
+            final hud = BossHud(
               ui: ui,
-              isArabic: isAr,
+              settings: settings,
+              onAdvanceIntro: ctrl.advanceIntro,
+              onSkipIntro: ctrl.skipIntro,
             );
             final dock = _ActiveAbilityDock(
               ui: ui,
@@ -200,9 +226,10 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                   : null,
             );
 
-            final board = Center(
+            Widget boardOf(double size) => Center(
               child: BossBoardWidget(
-                size: boardSize,
+                size: size,
+                hint: ui.hint,
                 state: ui.state,
                 legalActions: ui.legalActions,
                 boardTheme: settings.boardTheme,
@@ -224,6 +251,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                 onDragMove: ctrl.onDragMove,
               ),
             );
+            final board = boardOf(boardSize);
 
             if (isWide) {
               return Row(
@@ -273,7 +301,17 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
                   child: hud,
                 ),
-                Expanded(child: board),
+                // The board takes whatever height the HUD and dock leave.
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, c) => boardOf(
+                      math.max(
+                        160.0,
+                        math.min(c.maxWidth - 20, c.maxHeight - 4),
+                      ),
+                    ),
+                  ),
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                   child: dock,
@@ -316,6 +354,18 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
         captures: ui.capturesCount,
         abilitiesUsed: ui.abilitiesUsedCount,
         rewardResult: ui.rewardResult,
+        isFreePlay: ui.isFreePlay,
+        isPractice: ui.isPractice,
+        review: ui.review,
+        stageStars: ref.read(userStatsProvider).bossProgress[stage.id.wire]?.stars ?? 0,
+        register: coachRegisterOf(ref.read(settingsProvider)),
+        onRetryFromMistake: ui.review?.worst != null
+            ? () {
+                Navigator.of(ctx).pop();
+                _summaryShownForCurrentGame = false;
+                ctrl.retryFromMistake();
+              }
+            : null,
         isArabic: isAr,
         onRematch: () {
           Navigator.of(ctx).pop();
@@ -344,132 +394,6 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
   }
 }
 
-class _TopStatusBar extends StatelessWidget {
-  const _TopStatusBar({
-    required this.ui,
-    required this.isArabic,
-  });
-
-  final BossBattleUiState ui;
-  final bool isArabic;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = ui.state;
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
-    final surfaceElevated =
-        isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
-
-    final statusSummary = switch (s.stage) {
-      BossStageId.hexKing => isArabic
-          ? 'أكلات ${s.whiteKills} · حارس خلال ${s.killsUntilNextSummon}${s.whiteKills >= 5 ? " · تجميد محيط" : ""}'
-          : 'Kills ${s.whiteKills} · Guard in ${s.killsUntilNextSummon}${s.whiteKills >= 5 ? " · AoE Chill" : ""}',
-      BossStageId.alienPawn => isArabic
-          ? 'السرب ${s.alienCount}/14 · طفرات ${s.mutateCharges}'
-          : 'Swarm ${s.alienCount}/14 · Mutates ${s.mutateCharges}',
-      BossStageId.arcaneBoss => isArabic
-          ? 'الطاقة ${s.arcaneEnergy}/20 · الدرع ${s.arcaneShieldHp}'
-          : 'Energy ${s.arcaneEnergy}/20 · Shield ${s.arcaneShieldHp}',
-      BossStageId.alienUfo => isArabic
-          ? 'الأبقار ${s.cowCount} · الإنقاذ ${s.mothershipUsed ? "مُستهلَك" : "جاهز"}'
-          : 'Cows ${s.cowCount} · Rescue ${s.mothershipUsed ? "Used" : "Ready"}',
-      BossStageId.theWall => s.wallHp > 0
-          ? (isArabic
-              ? 'الحصن ${s.wallHp} HP · صف ${s.wallRank + 1}'
-              : 'Bastion ${s.wallHp} HP · Rank ${s.wallRank + 1}')
-          : (isArabic
-              ? 'الجدار منهار · احمِ الملك'
-              : 'Wall Collapsed · Guard King'),
-    };
-    final callout = ui.combatCallout(isArabic);
-
-    return LotusElevatedCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      radius: 14,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: ui.isBotThinking ? AppColors.amber : AppColors.emerald,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  statusSummary,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                ui.isBotThinking
-                    ? (isArabic ? 'الخصم يفكر…' : 'Bot thinking…')
-                    : '${isArabic ? 'دور' : 'Turn'} ${s.turnNumber}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: muted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-          if (s.stage == BossStageId.arcaneBoss) ...[
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: (s.arcaneEnergy / 20.0).clamp(0.0, 1.0),
-                minHeight: 4,
-                backgroundColor: surfaceElevated,
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  theme.colorScheme.primary,
-                ),
-              ),
-            ),
-          ],
-          if (callout != null) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Icon(
-                  Icons.info_outline_rounded,
-                  size: 14,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    callout,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 class _ActiveAbilityDock extends StatelessWidget {
   const _ActiveAbilityDock({
     required this.ui,
@@ -493,8 +417,35 @@ class _ActiveAbilityDock extends StatelessWidget {
         isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurface;
     final undoBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
+    final playing = onShowSummary == null;
     return Row(
       children: [
+        if (playing && s.difficulty != BossDifficulty.easy) ...[
+          _FocusAbilityButton(
+            icon: Icons.history_rounded,
+            cost: kBossRewindCost,
+            focus: ui.focus,
+            enabled: ui.canRewind,
+            tooltip: isArabic
+                ? 'رجعة: تلغي نقلتك الأخيرة ورد الزعيم ($kBossRewindCost تركيز)'
+                : 'Rewind: take back your last move and the boss reply ($kBossRewindCost Focus)',
+            onTap: ctrl.useRewind,
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (playing) ...[
+          _FocusAbilityButton(
+            icon: Icons.lightbulb_outline_rounded,
+            cost: kBossInsightCost,
+            focus: ui.focus,
+            enabled: ui.canInsight,
+            tooltip: isArabic
+                ? 'بصيرة: سهم بأحسن نقلة حسب المحرك ($kBossInsightCost تركيز)'
+                : "Insight: an arrow shows the engine's best move ($kBossInsightCost Focus)",
+            onTap: ctrl.useInsight,
+          ),
+          const SizedBox(width: 8),
+        ],
         if (s.difficulty == BossDifficulty.easy) ...[
           Tooltip(
             message: isArabic ? 'تراجع (السهل فقط)' : 'Undo (Easy only)',
@@ -890,6 +841,82 @@ class _AbilityMiniBtn extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A Focus ability: icon plus one dot per Focus point it costs.
+class _FocusAbilityButton extends StatelessWidget {
+  const _FocusAbilityButton({
+    required this.icon,
+    required this.cost,
+    required this.focus,
+    required this.enabled,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final int cost;
+  final int focus;
+  final bool enabled;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final surface = isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurface;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final primary = theme.colorScheme.primary;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: tooltip,
+        child: Opacity(
+          opacity: enabled ? 1.0 : 0.45,
+          child: Material(
+            color: surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: border.withValues(alpha: 0.8), width: 0.75),
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: enabled ? onTap : null,
+              child: SizedBox(
+                width: 48,
+                height: 52,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 20, color: primary),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < cost; i++)
+                          Container(
+                            width: 4,
+                            height: 4,
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: i < focus ? primary : border,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

@@ -134,9 +134,11 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
           .ignore();
     }
 
-    // Optional cloud server sync (only when explicitly enabled in Advanced Settings;
-    // 100% Local-First Autonomous Mode runs with zero server calls by default).
-    if (mounted && ref.read(settingsProvider).useCloudServer) {
+    // Cloud progress sync: when the optional server is enabled in Advanced
+    // Settings, or when the player signed into an email account (creating an
+    // account is an explicit request to keep progress synced). Pure guests
+    // with the server off still make zero server calls.
+    if (mounted && _cloudSyncWanted()) {
       try {
         final api = ref.read(chessMindApiClientProvider);
         final ok = await api.ensureSession();
@@ -148,6 +150,11 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
         }
       } catch (_) {}
     }
+  }
+
+  bool _cloudSyncWanted() {
+    final settings = ref.read(settingsProvider);
+    return settings.useCloudServer || settings.isRegisteredAccount;
   }
 
   @override
@@ -163,7 +170,7 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
             minInterval: const Duration(minutes: 5),
           )
           .ignore();
-      if (ref.read(settingsProvider).useCloudServer) {
+      if (_cloudSyncWanted()) {
         final stats = ref.read(userStatsProvider);
         if (stats.pendingSyncDirty) {
           ref.read(userStatsProvider.notifier).syncNow().ignore();

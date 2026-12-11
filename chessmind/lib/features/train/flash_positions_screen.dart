@@ -164,14 +164,18 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
       if (correct) _correct++;
     });
 
-    await Future<void>.delayed(const Duration(milliseconds: 950));
+    // A miss shows the green answer arrow: leave time to actually see it.
+    await Future<void>.delayed(Duration(milliseconds: correct ? 950 : 2200));
     if (!mounted || token != _deckToken) return;
     if (_index + 1 < _deck.length) {
       _loadCard(_index + 1);
     } else {
-      final xp = 15 + _correct * 10;
+      // recordFlashReview awards `xpReward` only on success (otherwise a
+      // flat 3 XP); the summary must show what was actually credited.
+      final success = _correct >= (_deck.length ~/ 2);
+      final xp = success ? 15 + _correct * 10 : 3;
       ref.read(userStatsProvider.notifier).recordFlashReview(
-            success: _correct >= (_deck.length ~/ 2),
+            success: success,
             xpReward: xp,
           );
       await SessionSummaryDialog.show(
@@ -208,6 +212,7 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: isAr ? 'مجموعة جديدة' : 'New set',
             onPressed: _startNewDeck,
             icon: const Icon(Icons.refresh_rounded),
           ),

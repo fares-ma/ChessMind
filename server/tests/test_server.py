@@ -1282,10 +1282,11 @@ def test_wave2_multiplayer_daily_percentiles_and_web_share() -> None:
         assert q1_poll.status_code == 200 and q1_poll.json()["game_id"] == matched_gid
 
         # 3) Daily Puzzle Percentiles
-        d1 = client.post("/v1/daily/attempt", headers=h1, json={"day_utc": "2026-12-09", "solved": True, "time_ms": 12000, "mistakes": 0})
-        d2 = client.post("/v1/daily/attempt", headers=h2, json={"day_utc": "2026-12-09", "solved": True, "time_ms": 30000, "mistakes": 1})
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        d1 = client.post("/v1/daily/attempt", headers=h1, json={"day_utc": today_utc, "solved": True, "time_ms": 12000, "mistakes": 0})
+        d2 = client.post("/v1/daily/attempt", headers=h2, json={"day_utc": today_utc, "solved": True, "time_ms": 30000, "mistakes": 1})
         assert d1.status_code == 200 and d2.status_code == 200
-        stats1 = client.get("/v1/daily/stats?day_utc=2026-12-09", headers=h1)
+        stats1 = client.get(f"/v1/daily/stats?day_utc={today_utc}", headers=h1)
         assert stats1.status_code == 200
         sj = stats1.json()
         assert sj["total_players"] == 2
@@ -1682,7 +1683,9 @@ def test_v89_social_chess960_and_auth_reset_endpoints() -> None:
                 "client_updated_at": "2026-12-09T12:00:00Z",
                 "state": {
                     "xp": 1450,
-                    "solved_puzzles": ["p1", "p2", "p3"],
+                    # 20 solved puzzles: Elo 1680 is reachable (each rated
+                    # puzzle moves it by at most 28 points).
+                    "solved_puzzles": [f"p{i}" for i in range(1, 21)],
                     "profile_stats": {"puzzle_elo": 1680, "updated_at": "2026-12-09T12:00:00Z"},
                 },
             },
@@ -1694,6 +1697,28 @@ def test_v89_social_chess960_and_auth_reset_endpoints() -> None:
         lb_xp = client.get("/v1/social/leaderboard?board=xp", headers=h1)
         assert lb_xp.status_code == 200
         assert any(e["user_id"] == u1_id and e["score"] == 1450 for e in lb_xp.json()["entries"])
+
+        # 6c-bis) Forged client values are clamped on the leaderboard.
+        forged = client.post(
+            "/v1/sync",
+            headers=h1,
+            json={
+                "schema_version": 1,
+                "client_app": "flutter",
+                "device_id": "test_dev_1",
+                "platform": "web",
+                "client_updated_at": "2026-12-09T12:05:00Z",
+                "state": {
+                    "xp": 999999999,
+                    "profile_stats": {"puzzle_elo": 3500, "updated_at": "2026-12-09T12:05:00Z"},
+                },
+            },
+        )
+        assert forged.status_code == 200
+        lb_xp2 = client.get("/v1/social/leaderboard?board=xp", headers=h1).json()["entries"]
+        assert all(e["score"] <= 5000 for e in lb_xp2 if e["user_id"] == u1_id)
+        lb_puz2 = client.get("/v1/social/leaderboard?board=puzzle_elo", headers=h1).json()["entries"]
+        assert all(e["score"] <= 2800 for e in lb_puz2 if e["user_id"] == u1_id)
 
         # 6d) Password reset 5-attempt lockout
         fg2 = client.post("/v1/auth/password/forgot", json={"email": "omar_social@example.com"}).json()
@@ -1973,6 +1998,38 @@ def test_wave1_deep_audit_security_and_edge_regressions() -> None:
                     },
                 )
                 assert resp.status_code == 422
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
+def test_delete_account_removes_user_sessions_and_data() -> None:
+    client, db_file = _make_client()
+    try:
+        with client:
+            g = client.post(
+                "/v1/auth/guest",
+                json={"device_id": "fl_delete_me", "device_secret": "d" * 64, "platform": "android"},
+            )
+            assert g.status_code == 200
+            tok = g.json()["session_token"]
+            uid = g.json()["user_id"]
+            hdr = {"Authorization": f"Bearer {tok}"}
+            assert client.get("/v1/auth/me", headers=hdr).status_code == 200
+
+            d = client.delete("/v1/account", headers=hdr)
+            assert d.status_code == 200
+            assert d.json()["status"] == "deleted"
+            # The session is gone with the account.
+            assert client.get("/v1/auth/me", headers=hdr).status_code in (401, 403)
+
+        conn = sqlite3.connect(db_file)
+        try:
+            for table in ("users", "auth_sessions", "sync_states", "user_leaderboard_stats"):
+                n = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE user_id = ?", (uid,)).fetchone()[0]
+                assert n == 0, table
+        finally:
+            conn.close()
     finally:
         if os.path.exists(db_file):
             os.remove(db_file)

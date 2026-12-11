@@ -22,6 +22,16 @@ class EndgameDrill {
     required this.goalEn,
     required this.tipAr,
     required this.tipEn,
+    this.goalKind,
+    this.groupId,
+    this.groupAr = '',
+    this.groupEn = '',
+    this.chapterAr = '',
+    this.chapterEn = '',
+    this.sectionAr = '',
+    this.sectionEn = '',
+    this.source = 'chessmind',
+    this.solutionUci = const [],
   });
 
   final String id;
@@ -36,6 +46,40 @@ class EndgameDrill {
   final String goalEn;
   final String tipAr;
   final String tipEn;
+
+  /// Lotus-style playout goal (`mate`, `promote`, `advantage`, `hold`) for
+  /// drills imported from the Lotus endgame course; null for the core drills
+  /// (which use the classic win = checkmate / draw = survive rules).
+  final String? goalKind;
+
+  /// Lesson group (e.g. `endgame_7:building_a_bridge`) the drill came from.
+  final String? groupId;
+  final String groupAr;
+  final String groupEn;
+  final String chapterAr;
+  final String chapterEn;
+
+  /// Course section the lesson belongs to (e.g. "Promotion with Two Pawns").
+  final String sectionAr;
+  final String sectionEn;
+
+  /// Provenance tag (`lotus_chess_4.0.6` for imported drills).
+  final String source;
+
+  /// Model solution (UCI) when the source ships one (endgame_8 strict mode).
+  final List<String> solutionUci;
+
+  bool get isLotusPlayout => goalKind != null;
+
+  String group(bool isArabic) => isArabic && groupAr.isNotEmpty ? groupAr : groupEn;
+  String chapter(bool isArabic) =>
+      isArabic && chapterAr.isNotEmpty ? chapterAr : chapterEn;
+
+  /// Section title when known, else the chapter title.
+  String section(bool isArabic) {
+    final v = isArabic ? sectionAr : sectionEn;
+    return v.isNotEmpty ? v : chapter(isArabic);
+  }
 
   String title(bool isArabic) => isArabic ? titleAr : titleEn;
   String goalText(bool isArabic) => isArabic ? goalAr : goalEn;
@@ -129,28 +173,28 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'pawnEndgames',
     fen: '8/5ppp/2k5/5PPP/8/3K4/8/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
-    titleAr: 'اختراق البيادق (3 ضد 3)',
-    titleEn: 'Pawn Breakthrough (3 vs 3)',
-    goalAr: 'ضحِّ ببيدق أو اثنين لفتح الطريق أمام ترقية بيدق.',
-    goalEn: 'Sacrifice pawns tactically to create an unstoppable passed pawn.',
-    tipAr: 'ابدأ بالنقلة المركزية g6! لفتح ثغرة حاسمة في جدار البيادق.',
-    tipEn: 'Strike with g6! to shatter the pawn chain and force a promotion.',
+    titleAr: 'اختراق البيادق؟ (3 ضد 3)',
+    titleEn: 'Pawn Breakthrough? (3 vs 3)',
+    goalAr: 'ملك الأسود قريب بما يكفي لإيقاف الاختراق، لذلك يقيّم المحرك الوضعية تعادلًا. حافظ على التعادل دون أن تخسر بيادقك.',
+    goalEn: 'Black\'s king is close enough to stop the breakthrough, so Stockfish rates this a draw. Hold it without losing your pawns.',
+    tipAr: 'اختراق g6 لا يفوز إلا إذا كان ملك الأسود بعيدًا. هنا قرّب ملكك (Kd4 أو Ke4).',
+    tipEn: 'The g6 breakthrough only wins when Black\'s king is far away. Here bring your king up (Kd4 or Ke4).',
   ),
   EndgameDrill(
     id: 'pawn_outside_passer',
     category: 'pawnEndgames',
     fen: '8/8/1p2k3/p7/P2K4/1P6/8/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
     titleAr: 'التقاط البيادق بالملك النشيط',
     titleEn: 'Active King Penetration',
-    goalAr: 'تسلّل بملكك لالتهام بيادق الخصم والفوز.',
-    goalEn: 'Infiltrate with your active king to win the opponent\'s pawns.',
-    tipAr: 'تجنّب خسارة التقابل وتقدّم نحو مربعات الاختراق c4-b5 أو e5.',
-    tipEn: 'Keep the opposition and outflank toward c4/b5 or e5.',
+    goalAr: 'ملك الأسود يدافع في الوقت المناسب، لذلك يقيّم المحرك الوضعية تعادلًا. أبقِ ملكك نشطًا ولا تخسر أي بيدق.',
+    goalEn: 'Black\'s king defends in time, so Stockfish rates this a draw. Keep your king active and do not lose a pawn.',
+    tipAr: 'Kc4 ثم Kb5 يحافظان على الضغط، لكن ملك الأسود يصمد على جناح الوزير.',
+    tipEn: 'Kc4 and Kb5 keep the pressure, but Black\'s king holds the queenside.',
   ),
   EndgameDrill(
     id: 'pawn_stalemate_defense',
@@ -291,14 +335,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'pawnEndgames',
     fen: '4k3/8/8/8/3P4/8/8/4K3 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
     titleAr: 'التقابل البعيد في نهايات البيادق',
     titleEn: 'Distant Opposition',
-    goalAr: 'اكسب التقابل البعيد بالملك وتقدّم لترقية البيدق.',
-    goalEn: 'Seize distant opposition with your king and escort the pawn to promotion.',
-    tipAr: 'اترك عدداً فردياً من المربعات بين الملكين (Ke2!) ثم حوّل للتقابل المباشر.',
-    tipEn: 'Leave an odd number of squares between the kings (Ke2!) and convert to direct opposition.',
+    goalAr: 'ملك الأسود أمام بيدقك، لذلك فإن الملك والبيدق ضد الملك تعادل هنا. احتفظ ببيدقك ولا تخسره.',
+    goalEn: 'Black\'s king is in front of your pawn, so king and pawn against king is a draw here. Keep your pawn and do not lose it.',
+    tipAr: 'Ke2 أو Kf2 يقرّبان ملكك؛ ويحافظ الأسود على التقابل أمام البيدق.',
+    tipEn: 'Ke2 or Kf2 bring your king up; Black keeps the opposition in front of the pawn.',
   ),
   EndgameDrill(
     id: 'pawn_rule_of_square',
@@ -317,7 +361,7 @@ const kEndgameDrills = <EndgameDrill>[
   EndgameDrill(
     id: 'rook_vancura',
     category: 'rookEndgames',
-    fen: '2R5/K5k1/P7/8/8/5r2/8/8 b - - 0 1',
+    fen: 'R7/6k1/P7/8/8/1K6/8/5r2 b - - 0 1',
     playerSide: Side.black,
     goal: EndgameGoal.draw,
     difficulty: 3,
@@ -325,8 +369,8 @@ const kEndgameDrills = <EndgameDrill>[
     titleEn: 'Vancura Rook Defense',
     goalAr: 'هاجم البيدق من الجانب واعطِ كشات جانبية لتعادل النهاية.',
     goalEn: 'Attack the rook pawn laterally and give side checks to hold the draw.',
-    tipAr: 'العب Rf6 لمهاجمة a6 من الجانب؛ وإذا تقدّم الملك إلى b7 أعطِ كشات من العمود f.',
-    tipEn: 'Play Rf6 to pressure a6 laterally; whenever the king steps to b7, check from the f-file.',
+    tipAr: 'العب \u200ERf6!\u200E لمهاجمة a6 من الجانب (والكش أولًا يصمد أيضًا)؛ أما Ra1 أو Re1 فتخسران.',
+    tipEn: 'Play Rf6! to attack a6 from the side (a check first also holds); Ra1? or Re1? lose.',
   ),
   EndgameDrill(
     id: 'rook_connected_pawns',
@@ -395,7 +439,7 @@ const kEndgameDrills = <EndgameDrill>[
     titleEn: 'Queen vs Rook (Philidor Position)',
     goalAr: 'ابعد الرخ عن ملكه بالشوكات والكشات المتتالية حتى تربحه أو تنفّذ المات.',
     goalEn: 'Separate the rook from its king with forcing checks and forks to win.',
-    tipAr: 'ابدأ بكش Qc8+ لإجبار الرخ على الرجوع، ثم هاجم بالوزير وملكك معاً.',
+    tipAr: 'ابدأ بكش \u200EQc8+\u200E لإجبار الرخ على الرجوع، ثم هاجم بالوزير وملكك معاً.',
     tipEn: 'Check with Qc8+ to drive the rook back, then coordinate queen forks and mating threats.',
   ),
 
@@ -411,7 +455,7 @@ const kEndgameDrills = <EndgameDrill>[
     titleEn: 'Triangulation & Zugzwang',
     goalAr: 'تسلّل إلى المربعات المفتاحية وضع الملك الأسود في زوغزوانغ لربح البيدق a6.',
     goalEn: 'Maneuver onto the key squares and place Black in zugzwang to win the a6 pawn.',
-    tipAr: 'حافظ على التقابل واجبر الملك الأسود على التراجع من d7 عند دفع d6+.',
+    tipAr: 'حافظ على التقابل واجبر الملك الأسود على التراجع من d7 عند دفع \u200Ed6+\u200E.',
     tipEn: 'Seize the key squares around d5/c6 so Black must abandon the a6 pawn.',
   ),
   EndgameDrill(
@@ -447,14 +491,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'rookEndgames',
     fen: '5k2/8/8/4P3/4K3/8/6r1/3R4 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
     titleAr: 'العزل الأفقي على الصف السابع',
     titleEn: 'Back-Rank Horizontal Cutoff',
-    goalAr: 'احبس الملك الأسود على الصف الثامن ورافق بيدق e5 نحو الترقية.',
-    goalEn: 'Trap the black king on the 8th rank and escort the e5 pawn to promotion.',
-    tipAr: 'ابدأ بالنقلة Rd7 لحبس الملك، وحافظ على رخّك في الصف السابع.',
-    tipEn: 'Start with Rd7 to cut off the king horizontally and keep the rook active on the 7th.',
+    goalAr: 'رخ الأسود وملكه يدافعان جيدًا، لذلك يقيّم المحرك الوضعية تعادلًا. حافظ على التعادل دون أن تخسر بيدق e.',
+    goalEn: 'Black\'s rook and king defend well enough, so Stockfish rates this a draw. Hold it without losing your e-pawn.',
+    tipAr: 'Rd7 يُبقي ملك الأسود على الصف الأخير؛ أبقِ ملكك قريبًا من البيدق.',
+    tipEn: 'Rd7 keeps Black\'s king on the back rank; keep your king close to the pawn.',
   ),
   EndgameDrill(
     id: 'minor_knight_vs_pawns',
@@ -467,7 +511,7 @@ const kEndgameDrills = <EndgameDrill>[
     titleEn: 'Knight vs Two Pawns Draw',
     goalAr: 'أوقف البيدقين بالحصان والملك وانتزع التعادل بالحصار أو التضحية.',
     goalEn: 'Blockade both pawns with your king and knight to secure the draw.',
-    tipAr: 'استخدم كشات الحصان (Ne2+) لتعطيل تقدّم الملك والبيادق واقتناص أحدهما.',
+    tipAr: 'استخدم كشات الحصان (\u200ENe2+\u200E) لتعطيل تقدّم الملك والبيادق واقتناص أحدهما.',
     tipEn: 'Use knight checks like Ne2+ to disrupt the pawns and sacrifice for the last pawn if needed.',
   ),
   EndgameDrill(
@@ -475,14 +519,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'queenEndgames',
     fen: '8/8/8/8/Q2K4/8/2p5/1k6 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 3,
     titleAr: 'الوزير ضد بيدق الفيل على الصف السابع',
     titleEn: 'Queen vs Bishop Pawn on 7th',
-    goalAr: 'اقترب بملكك وتفادَ فخ التعادل لترقية بيدق c2 والفوز.',
-    goalEn: 'Bring your king in and avoid the stalemate trap against the c2 pawn to win.',
-    tipAr: 'لا تأخذ البيدق مباشرة إذا كان الملك في الزاوية a1؛ قيّد الملك بالكشات ثم قرّب ملكك.',
-    tipEn: 'Avoid Qxc2 stalemate tricks if the king hides on a1; check and bring your king to c3.',
+    goalAr: 'ملكك بعيد جدًا: بيدق c في الصف السابع يضمن التعادل بحيل الجمود. لا تخسر: استمر في الكش ولا تسمح للأسود بالترقية.',
+    goalEn: 'Your king is too far away: the c-pawn on the 7th holds a draw with stalemate tricks. Do not lose: keep checking and never let Black promote.',
+    tipAr: 'الكشات مثل \u200EQb3+\u200E تُشغل الأسود. أخذ البيدق على c2 وملك الأسود على a1 جمود.',
+    tipEn: 'Checks like Qb3+ keep Black busy. Taking on c2 when Black\'s king is on a1 is stalemate.',
   ),
   // --- v5 Expansion: Drills 31-60 ---
   EndgameDrill(
@@ -496,7 +540,7 @@ const kEndgameDrills = <EndgameDrill>[
     titleEn: 'Double Rook Ladder Precision',
     goalAr: 'ادفع الملك الأسود إلى الصف الثامن بالتناوب السليم بين الرخّين.',
     goalEn: 'Alternate both rooks cleanly up the ranks to force checkmate.',
-    tipAr: 'ابدأ بـ Ra7 لقطع الصف السابع، ثم Rb8+ لإتمام السُلّم.',
+    tipAr: 'ابدأ بـ Ra7 لقطع الصف السابع، ثم \u200ERb8+\u200E لإتمام السُلّم.',
     tipEn: 'Cut the 7th rank with Ra7 first, then deliver the ladder with Rb8+.',
   ),
   EndgameDrill(
@@ -510,7 +554,7 @@ const kEndgameDrills = <EndgameDrill>[
     titleEn: 'Queen & King Final Mate Net',
     goalAr: 'نفّذ كش مات في نقلة واحدة مع تجنّب أي خنق للملك.',
     goalEn: 'Deliver immediate checkmate without falling for stalemate.',
-    tipAr: 'الوزير محمي بالملك على f7، لذا Qg7# أو Qh5# أو Qg8# يحسم الدور.',
+    tipAr: 'الوزير محمي بالملك على f7، لذا \u200EQg7#\u200E أو \u200EQh5#\u200E أو \u200EQg8#\u200E يحسم الدور.',
     tipEn: 'With f7 supported by your king, Qg7# or Qg8# finishes cleanly.',
   ),
   EndgameDrill(
@@ -560,14 +604,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'pawnEndgames',
     fen: '8/8/3k4/3p4/2PK4/8/8/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
     titleAr: 'كسر التعادل حول البيدق الساقط',
     titleEn: 'Outflanking Around the Center Pawn',
-    goalAr: 'اكسب التقابل والتف على بيدق d5 لتربح البيدق وتترقى.',
-    goalEn: 'Seize the opposition, win the d5 pawn, and promote cleanly.',
-    tipAr: 'التبديل أو الالتفاف بالملك يضع الأسود في زوكزوانج إجباري.',
-    tipEn: 'Use key squares around c5/e5 to force Black into zugzwang.',
+    goalAr: 'يدافع الأسود عن بيدق d5 في الوقت المناسب، لذلك يقيّم المحرك الوضعية تعادلًا. حافظ على التعادل دون أن تخسر بيدقك.',
+    goalEn: 'Black defends the d5 pawn in time, so Stockfish rates this a draw. Hold it without losing your pawn.',
+    tipAr: 'cxd5 هو الأبسط؛ وبعدها أبقِ ملكك بجانب البيدق.',
+    tipEn: 'cxd5 is the simplest; afterwards keep your king next to the pawn.',
   ),
   EndgameDrill(
     id: 'pawn_three_vs_two_wing',
@@ -602,14 +646,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'pawnEndgames',
     fen: '8/8/2k5/8/P2K4/8/8/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 1,
-    titleAr: 'الدفع بالكتف (Shouldering)',
-    titleEn: 'King Shouldering to Promote',
-    goalAr: 'امنع الملك الأسود من اللحاق ببيدق a4 ورافقه حتى الترقية.',
-    goalEn: 'Shoulder Black\'s king away from the a-pawn and promote.',
-    tipAr: 'العب Kc5/Kc4 لإبعاد الملك الأسود ومنعه من إغلاق مربع a8.',
-    tipEn: 'Shoulder the black king sideways while escorting the a-pawn to a8.',
+    titleAr: 'الملك وبيدق a ضد الملك',
+    titleEn: 'King and a-Pawn vs King',
+    goalAr: 'لا يمكن ترقية بيدق a إذا وصل ملك الأسود إلى الزاوية، لذلك الوضعية تعادل. احتفظ ببيدقك ولا تخسر.',
+    goalEn: 'An a-pawn cannot promote once Black\'s king reaches the corner, so this is a draw. Keep your pawn and do not lose.',
+    tipAr: 'Kc4 ثم Kb4 يحميان البيدق؛ وملك الأسود يتجه إلى a8.',
+    tipEn: 'Kc4 and Kb4 keep the pawn protected; Black\'s king heads for a8.',
   ),
   EndgameDrill(
     id: 'pawn_trebuchet_zugzwang',
@@ -644,14 +688,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'pawnEndgames',
     fen: '4k3/ppp5/8/PPP5/8/4K3/8/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
-    titleAr: 'تضحية الاختراق الثلاثية على جناح الوزير',
-    titleEn: 'Queenside 3 vs 3 Breakthrough',
-    goalAr: 'ضحِّ ببيدق لاختراق حاجز البيادق الثلاثة قبل وصول ملك الأسود.',
-    goalEn: 'Sacrifice a pawn for an unstoppable breakthrough before Black arrives.',
-    tipAr: 'ابدأ بـ b6 لكسر الترابط ثم ادفع الناجي بعد الأكل.',
-    tipEn: 'Launch b6! to shatter the pawn chain and sprint to promotion.',
+    titleAr: 'اختراق 3 ضد 3 على جناح الوزير؟',
+    titleEn: 'Queenside 3 vs 3 Breakthrough?',
+    goalAr: 'ملك الأسود على e8 قريب بما يكفي لإيقاف b6، لذلك يقيّم المحرك الوضعية تعادلًا. حافظ على التعادل دون أن تخسر بيادقك.',
+    goalEn: 'Black\'s king on e8 is close enough to stop b6, so Stockfish rates this a draw. Hold it without losing pawns.',
+    tipAr: 'b6 لا يفوز إلا إذا كان ملك الأسود بعيدًا. هنا قدّم ملكك (Kd4 أو Ke4).',
+    tipEn: 'b6 only wins when Black\'s king is far away. Here bring your king forward (Kd4 or Ke4).',
   ),
   EndgameDrill(
     id: 'rook_lucena_black',
@@ -670,30 +714,30 @@ const kEndgameDrills = <EndgameDrill>[
   EndgameDrill(
     id: 'rook_vancura_draw',
     category: 'rookEndgames',
-    fen: '8/8/P6k/R7/8/1r6/6K1/8 b - - 0 1',
+    fen: 'R7/6k1/P7/8/8/1r6/2K5/8 b - - 0 1',
     playerSide: Side.black,
     goal: EndgameGoal.draw,
     difficulty: 3,
     titleAr: 'دفاع فانكورا ضد بيدق الرخ',
     titleEn: 'Vancura Lateral Rook Defense',
-    goalAr: 'هاجم بيدق a6 جانبيًا ولا تترك للرخ الأبيض فرصة الخروج.',
-    goalEn: 'Pin the a-pawn laterally from the side to hold the draw.',
-    tipAr: 'أبقِ رخّك يضغط على الصف السادس وكشّ الملك جانبًا.',
-    tipEn: 'Attack a6 from the 6th rank (Rf6/Ra6) rather than passive behind- checks.',
+    goalAr: 'هاجم بيدق a من الجانب لتحافظ على التعادل.',
+    goalEn: 'Attack the a-pawn from the side to hold the draw.',
+    tipAr: '\u200ERb6!\u200E يهاجم a6 من الصف السادس ويصمد؛ أما Ra3 أو Rg3 فتخسران.',
+    tipEn: 'Rb6! attacks a6 from the 6th rank and holds; Ra3? or Rg3? lose.',
   ),
   EndgameDrill(
     id: 'rook_active_seventh',
     category: 'rookEndgames',
     fen: '3rk3/p4ppp/8/8/8/1P3PPP/1R4K1/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
     titleAr: 'النشاط على الصف السابع أولوية قصوى',
     titleEn: 'Active Rook on the 7th Rank',
-    goalAr: 'اكتسح الصف السابع وأربِك دفاع الأسود قبل تفعيل رخّه.',
-    goalEn: 'Invade the 7th rank immediately and harvest weak pawns.',
-    tipAr: 'انقل الرخ إلى الصف السابع بأسرع ما يمكن واضغط على الجناحين.',
-    tipEn: 'Prioritize rook activity (Re2-Re7 / Rb7) over passive pawn defense.',
+    goalAr: 'المادة متساوية ويقيّم المحرك الوضعية تعادلًا. أبقِ رخك نشطًا ولا تخسر بيادقك.',
+    goalEn: 'Material is equal and Stockfish rates this a draw. Keep your rook active and do not lose pawns.',
+    tipAr: '\u200ERe2+\u200E أو Ra2 ينشّطان رخك.',
+    tipEn: 'Re2+ or Ra2 activate your rook.',
   ),
   EndgameDrill(
     id: 'rook_kling_horwitz_cutoff',
@@ -714,28 +758,28 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'rookEndgames',
     fen: '8/1R6/8/p7/8/4k1P1/4p3/6K1 b - - 0 1',
     playerSide: Side.black,
-    goal: EndgameGoal.draw,
+    goal: EndgameGoal.win,
     difficulty: 3,
-    titleAr: 'القتال ببيدقين ضد الرخ النشط',
-    titleEn: 'Connected Pawns Defense vs Rook',
-    goalAr: 'حافظ على بيدق e2 محميًا واصمد بالتعادل أو ابتكر تهديد ترقية.',
-    goalEn: 'Keep the e2 passer alive and counterplay with the a-pawn to draw.',
-    tipAr: 'لا تسمح للملك الأبيض بأكل e2 مجانًا؛ أشغِل الرخ بتقدّم a4 مع حماية الملك.',
-    tipEn: 'Use your active king near e2 and advance a4 to tie down White\'s rook.',
+    titleAr: 'سباق البيدق ضد الرخ: رقِّ أولًا',
+    titleEn: 'Pawn Race vs Rook: Promote First',
+    goalAr: 'يبيّن المحرك أنك (الأسود) تفوز: رقِّ بيدق e واستخدم الوزير الجديد لإنهاء المباراة.',
+    goalEn: 'Stockfish shows that you (Black) win: promote the e-pawn and use the new queen to finish the game.',
+    tipAr: '\u200Ee1=Q+\u200E يفوز؛ أما الترقية إلى قطعة أخرى فلا.',
+    tipEn: 'e1=Q+ wins; promoting to another piece does not.',
   ),
   EndgameDrill(
     id: 'rook_king_cut_three_files',
     category: 'rookEndgames',
     fen: '4k3/4P3/8/8/8/2K5/5r2/6R1 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
-    titleAr: 'كسر تثبيت الملك بالرخ النشط',
-    titleEn: 'Relieving the Front Pin to Promote',
-    goalAr: 'استخدم الكشات لإبعاد الملك عن e8 أو استدرجه للانحراف.',
-    goalEn: 'Force Black\'s king off the promotion square with rook checks.',
-    tipAr: 'Rg8+ تجبر الملك على مغادرة e8 أو التخلي عن حراسة الترقية.',
-    tipEn: 'Check along the 8th rank to kick the black king away from e8.',
+    titleAr: 'بيدق على e7 ضد الرخ',
+    titleEn: 'Pawn on e7 vs Rook',
+    goalAr: 'يستطيع رخ الأسود دائمًا كسب بيدقك على e7، لذلك يقيّم المحرك الوضعية تعادلًا. لا تخسر: أبقِ رخك في أمان.',
+    goalEn: 'Black\'s rook can always win your e7 pawn, so Stockfish rates this a draw. Do not lose: keep your rook safe.',
+    tipAr: 'Re1 يحمي البيدق مؤقتًا؛ و‏\u200ERg8+\u200E ثم Kxe7 تعادل أيضًا.',
+    tipEn: 'Re1 protects the pawn for now; Rg8+ Kxe7 is also a draw.',
   ),
   EndgameDrill(
     id: 'rook_passive_defense_lesson',
@@ -758,7 +802,7 @@ const kEndgameDrills = <EndgameDrill>[
     playerSide: Side.white,
     goal: EndgameGoal.win,
     difficulty: 2,
-    titleAr: 'فيل الزاوية الصحيحة! (h8 مربع أبيض)',
+    titleAr: 'فيل الزاوية الصحيحة! (h8 مربع داكن)',
     titleEn: 'Right-Color Bishop Pawn Win',
     goalAr: 'فيل e3 يسيطر على المربع الداكن أم الفاتح؟ تأكّد وأتمم الترقية!',
     goalEn: 'Check whether h8 matches your bishop color (light/dark) and convert.',
@@ -784,14 +828,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'minorPieces',
     fen: '4k3/8/4K3/2P5/4B3/8/1b6/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
-    titleAr: 'فيلان متعاكسان مع كسر الحصار بالملك',
-    titleEn: 'Opposite Bishops With Active King',
-    goalAr: 'امنع فيل الأسود من السيطرة على c8 وادعم بيدق c5 للترقية.',
-    goalEn: 'Drive the enemy king back and guide the c-pawn forward.',
-    tipAr: 'الملك المتقدم على d6/d7 يحسم حتى مع اختلاف لون الفيلين.',
-    tipEn: 'Use your dominant king ahead of the pawn to overwhelm the blockade.',
+    titleAr: 'فيلان مختلفا اللون: بيدق واحد لا يكفي',
+    titleEn: 'Opposite Bishops: One Pawn Is Not Enough',
+    goalAr: 'مع فيلين مختلفي اللون وبيدق واحد، يستطيع الأسود التضحية بفيله مقابل البيدق، لذلك الوضعية تعادل. حافظ على التعادل دون أن تخسر فيلك.',
+    goalEn: 'With opposite-colored bishops and one pawn, Black can give the bishop for the pawn, so this is a draw. Hold it without losing your bishop.',
+    tipAr: 'أبقِ بيدقك وفيلك في أمان؛ \u200EBg6+\u200E و‏Kd6 نقلتان جيدتان.',
+    tipEn: 'Keep your pawn and bishop safe; Bg6+ and Kd6 are fine.',
   ),
   EndgameDrill(
     id: 'minor_knight_edge_pawn',
@@ -826,14 +870,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'minorPieces',
     fen: '8/5pk1/6p1/7p/4B3/6K1/5PP1/8 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.draw,
+    goal: EndgameGoal.win,
     difficulty: 1,
-    titleAr: 'صناعة حصن بالفيل في نهاية متوازنة',
-    titleEn: 'Balanced Bishop Structure Hold',
-    goalAr: 'اضبط بيادقك على مربعات مخالفة لفيلك وامنَع أي اختراق أسود.',
-    goalEn: 'Place pawns on opposite colors to your bishop and keep a solid fortress.',
-    tipAr: 'أبقِ الملك على f3/g2 والفيل يراقب الأقطار المفتوحة.',
-    tipEn: 'Place pawns securely and hold the open diagonals passively.',
+    titleAr: 'الفيل ضد البيادق: حوّل القطعة الزائدة إلى فوز',
+    titleEn: 'Bishop vs Pawns: Convert the Extra Piece',
+    goalAr: 'أنت متقدم بفيل ويقيّم المحرك الوضعية فوزًا: استخدم ملكك وفيلك لكسب بيادق الأسود.',
+    goalEn: 'You are a bishop up and Stockfish rates this winning: use your king and bishop to win Black\'s pawns.',
+    tipAr: 'Kf4 مع Bc2 أو Bd3 يهاجمان بيادق الأسود.',
+    tipEn: 'Kf4 together with Bc2 or Bd3 attacks the black pawns.',
   ),
   EndgameDrill(
     id: 'minor_knight_fork_endgame',
@@ -868,14 +912,14 @@ const kEndgameDrills = <EndgameDrill>[
     category: 'queenEndgames',
     fen: '6k1/8/6P1/5Q2/8/1q6/8/6K1 w - - 0 1',
     playerSide: Side.white,
-    goal: EndgameGoal.win,
+    goal: EndgameGoal.draw,
     difficulty: 2,
-    titleAr: 'الوزير والبيدق السالك ضد الوزير',
-    titleEn: 'Queen + G6 Passer Conversion',
-    goalAr: 'قدّم البيدق نحو g7-g8 مع تغطية الكشات المعاكسة لوزير الأسود.',
-    goalEn: 'Push the g-pawn toward promotion while shielding your king from checks.',
-    tipAr: 'احرص على وجود كشات مضادة تغلق خط وزير الأسود فور ظهور أي تهديد.',
-    tipEn: 'Advance g7 safely and use cross-checks to force a queen trade.',
+    titleAr: 'وزير وبيدق g ضد وزير',
+    titleEn: 'Queen and g-Pawn vs Queen',
+    goalAr: 'يستطيع وزير الأسود الاستمرار في الكش، لذلك يقيّم المحرك الوضعية تعادلًا. احتفظ ببيدق g ولا تخسر وزيرك.',
+    goalEn: 'Black\'s queen can keep checking, so Stockfish rates this a draw. Keep your g-pawn and do not lose your queen.',
+    tipAr: 'Qf6 يحمي البيدق؛ أبعد ملكك عن الكشات (Kf1 أو Kh1).',
+    tipEn: 'Qf6 guards the pawn; hide your king from the checks (Kf1 or Kh1).',
   ),
   EndgameDrill(
     id: 'queen_perpetual_rescue',
@@ -907,9 +951,11 @@ const kEndgameDrills = <EndgameDrill>[
   ),
 ];
 
-List<EndgameDrill> _decodeEndgamesGz(Uint8List gzBytes) {
+/// Decodes an endgame pack (`endgames_60` or `endgames_lotus` schema).
+List<EndgameDrill> decodeEndgamesGz(Uint8List gzBytes) {
   final bytes = gzipDecodeBytes(gzBytes);
   final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+  final packSource = decoded['source'] as String?;
   final rawItems = decoded['items'] as List<dynamic>? ?? const [];
   final drills = <EndgameDrill>[];
   final seen = <String>{};
@@ -933,25 +979,62 @@ List<EndgameDrill> _decodeEndgamesGz(Uint8List gzBytes) {
         goalEn: item['description_en'] as String? ?? '',
         tipAr: item['hint_ar'] as String? ?? '',
         tipEn: item['hint_en'] as String? ?? '',
+        goalKind: item['goal_kind'] as String?,
+        groupId: item['group_id'] as String?,
+        groupAr: item['group_ar'] as String? ?? '',
+        groupEn: item['group_en'] as String? ?? '',
+        chapterAr: item['chapter_ar'] as String? ?? '',
+        chapterEn: item['chapter_en'] as String? ?? '',
+        sectionAr: item['section_ar'] as String? ?? '',
+        sectionEn: item['section_en'] as String? ?? '',
+        source: item['source'] as String? ?? packSource ?? 'chessmind',
+        solutionUci: (item['solution_uci'] as List<dynamic>? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
       ),
     );
   }
   return drills;
 }
 
+/// Merges the core pack with imported drills, dropping duplicate ids and
+/// duplicate start positions (board + side to move).
+List<EndgameDrill> mergeEndgamePacks(
+  List<EndgameDrill> core,
+  List<EndgameDrill> extra,
+) {
+  String key(EndgameDrill d) => d.fen.split(' ').take(2).join(' ');
+  final ids = <String>{};
+  final fens = <String>{};
+  final out = <EndgameDrill>[];
+  for (final d in [...core, ...extra]) {
+    if (!ids.add(d.id) || !fens.add(key(d))) continue;
+    out.add(d);
+  }
+  return out;
+}
+
+Future<List<EndgameDrill>> _loadPack(String asset) async {
+  final data = await rootBundle.load(asset);
+  final gzBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  return kIsWeb
+      ? decodeEndgamesGz(gzBytes)
+      : await runCompute(() => decodeEndgamesGz(gzBytes));
+}
+
 /// Loads the canonical 64-drill endgames pack from `assets/data/endgames_60.json.gz`
-/// on a background isolate, falling back cleanly to [kEndgameDrills].
+/// plus the 204 Lotus endgame-course playouts (`endgames_lotus.json.gz`,
+/// `"source": "lotus_chess_4.0.6"`), falling back cleanly to [kEndgameDrills].
 final endgamesDatabaseProvider = FutureProvider<List<EndgameDrill>>((ref) async {
+  var core = kEndgameDrills;
   try {
-    final data = await rootBundle.load('assets/data/endgames_60.json.gz');
-    final gzBytes = data.buffer.asUint8List(
-      data.offsetInBytes,
-      data.lengthInBytes,
-    );
-    final drills = kIsWeb
-        ? _decodeEndgamesGz(gzBytes)
-        : await runCompute(() => _decodeEndgamesGz(gzBytes));
-    if (drills.length >= 60) return drills;
+    final drills = await _loadPack('assets/data/endgames_60.json.gz');
+    if (drills.length >= 60) core = drills;
   } catch (_) {}
-  return kEndgameDrills;
+  try {
+    final lotus = await _loadPack('assets/data/endgames_lotus.json.gz');
+    return mergeEndgamePacks(core, lotus);
+  } catch (_) {
+    return core;
+  }
 });

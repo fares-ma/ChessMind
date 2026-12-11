@@ -1,12 +1,33 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/storage/app_storage.dart';
+import 'characters/boss_character.dart';
 import 'engine/boss_engine_client.dart';
 import 'engine/boss_engine_dart.dart';
 import 'engine/boss_models.dart';
+import 'review/boss_review.dart';
+import 'talk/boss_facts.dart';
+import 'talk/boss_lines.dart';
+
+/// Global "Free Play" switch on the Boss map: unlocks every stage for
+/// practice. Battles started while it is on award no XP, stars or unlocks.
+const kBossFreePlayKey = 'boss_free_play_unlocked';
+
+/// Consecutive rewarded losses on one stage and difficulty. Two or more turn
+/// on adaptive easing: the boss does not power up in later phases.
+String bossAdaptiveLossesKey(BossStageId stage, BossDifficulty diff) =>
+    'boss_adapt_losses_${stage.wire}_${diff.wire}';
+
+/// Focus meter: earned by captures, checks and the stage tactic; spent on
+/// the two player abilities.
+const kBossFocusMax = 4;
+const kBossInsightCost = 2;
+const kBossRewindCost = 3;
 
 enum BossTargetingMode {
   none,
@@ -57,6 +78,19 @@ class BossBattleUiState {
     this.capturesCount = 0,
     this.abilitiesUsedCount = 0,
     this.rewardResult,
+    this.isFreePlay = false,
+    this.isPractice = false,
+    this.history = const [],
+    this.focus = 0,
+    this.tacticUses = 0,
+    this.maxPhase = 1,
+    this.adaptiveEased = false,
+    this.introIndex = -1,
+    this.lines = const [],
+    this.lineSeq = 0,
+    this.hint,
+    this.review,
+    this.threatened = const {},
   });
 
   final BossState state;
@@ -76,6 +110,93 @@ class BossBattleUiState {
   final int abilitiesUsedCount;
   final BossRewardResult? rewardResult;
 
+  /// Started with the Free Play switch on: practice only, no rewards.
+  final bool isFreePlay;
+
+  /// Restarted from a mistake ("retry from your mistake"): no rewards.
+  final bool isPractice;
+
+  /// Every player turn of this battle, oldest first (all difficulties).
+  final List<BossMoveRecord> history;
+
+  /// Focus meter, 0..[kBossFocusMax].
+  final int focus;
+
+  /// How often the player played this stage's tactic.
+  final int tacticUses;
+
+  /// Highest boss phase already announced (1..3).
+  final int maxPhase;
+
+  /// Adaptive difficulty: after repeated losses the boss does not power up.
+  final bool adaptiveEased;
+
+  /// Index into [introLines] while the pre-battle dialogue runs, else -1.
+  final int introIndex;
+
+  /// Latest batch of boss lines and its sequence number (the HUD queues
+  /// them so each stays readable).
+  final List<BossLine> lines;
+  final int lineSeq;
+
+  /// Engine suggestion shown by the Insight ability until the next move.
+  final BossAction? hint;
+
+  /// After-battle review (best / worst move, tactic use).
+  final BossBattleReview? review;
+
+  /// White pieces Black could take on its next move, as of White's turn.
+  final Set<int> threatened;
+
+  BossCharacter get character => BossCharacters.forStage(state.stage);
+
+  /// No XP, stars, streak or unlocks for this battle.
+  bool get noRewards => isFreePlay || isPractice;
+
+  int get phase => BossFacts.phaseOf(state);
+
+  /// The tier the bot searches at right now.
+  BossDifficulty get botTier =>
+      BossFacts.botTierFor(state.difficulty, phase, eased: adaptiveEased);
+
+  List<BossLine> get introLines => isPractice
+      ? const [
+          BossLine(
+            kind: BossLineKind.retryIntro,
+            expression: BossExpression.neutral,
+          ),
+        ]
+      : [
+          const BossLine(
+            kind: BossLineKind.greeting,
+            expression: BossExpression.neutral,
+          ),
+          const BossLine(
+            kind: BossLineKind.tacticIntro,
+            expression: BossExpression.neutral,
+          ),
+          if (adaptiveEased)
+            const BossLine(
+              kind: BossLineKind.easedIntro,
+              expression: BossExpression.neutral,
+            ),
+        ];
+
+  bool get introActive => introIndex >= 0 && introIndex < introLines.length;
+
+  bool get _playerToMove =>
+      !isBotThinking && !isGameOver && state.turn == BossSide.white;
+
+  bool get canInsight =>
+      _playerToMove && focus >= kBossInsightCost && hint == null;
+
+  /// Rewind is the paid take-back on Medium and Hard (Easy has free Undo).
+  bool get canRewind =>
+      _playerToMove &&
+      state.difficulty != BossDifficulty.easy &&
+      focus >= kBossRewindCost &&
+      history.isNotEmpty;
+
   bool get queenLeapArmed => targetingMode == BossTargetingMode.queenLeap;
 
   bool get canUndo =>
@@ -87,60 +208,9 @@ class BossBattleUiState {
   bool get isGameOver => state.outcome != BossOutcome.ongoing;
 
   String? combatCallout(bool isArabic) {
-    if (recentEvents.isEmpty) return null;
     for (final ev in recentEvents) {
-      switch (ev.type) {
-        case 'mothership_sacrifice':
-          return isArabic
-              ? 'إنقاذ السفينة الأم: 3 رخاخ تحرس الملك'
-              : 'Mothership rescue: 3 guarding Rooks deployed';
-        case 'hex_summon':
-          return isArabic
-              ? 'استدعاء حارس جديد إلى الميدان'
-              : 'Allied guard summoned to the board';
-        case 'gravity_pull':
-          return isArabic
-              ? 'تفعيل السحب وتجميد الهدف'
-              : 'Gravity pull and frost activated';
-        case 'warp_swap':
-          return isArabic
-              ? 'تم تبديل الموقع بنجاح'
-              : 'Dimensional warp swap executed';
-        case 'shield_break':
-          return isArabic
-              ? 'الدرع صدّ الهجوم وارتدّ المهاجم'
-              : 'Shield absorbed hit and bounced attacker';
-        case 'arcane_blast':
-          return isArabic
-              ? 'انفجار 3×3 أصاب المنطقة'
-              : '3×3 Arcane Blast detonated';
-        case 'frost_lock':
-          return isArabic
-              ? (ev.squares.length > 1
-                  ? 'تجميد مزدوج (${ev.squares.length} قطع)'
-                  : 'تم تجميد القطعة المستهدفة')
-              : (ev.squares.length > 1
-                  ? 'Twin Frost Lock (${ev.squares.length} targets)'
-                  : 'Frost Lock applied');
-        case 'arcane_shield':
-          return isArabic ? 'درع الرون جاهز (1 HP)' : 'Rune Shield active (1 HP)';
-        case 'tractor_beam':
-          return isArabic
-              ? 'شعاع المسخ: اختطاف خلال دورين'
-              : 'Tractor Beam: abducting in 2 turns';
-        case 'cow_abduct':
-          return isArabic ? 'اكتمل الاختطاف من الرقعة' : 'Target abducted from the board';
-        case 'alien_evolve':
-          return isArabic ? 'ترقية إلى طليعة السرب' : 'Evolved into Swarm Vanguard';
-        case 'lancer_promote':
-          return isArabic ? 'ترقية إلى الفارس الملكي' : 'Promoted to Royal Lancer';
-        case 'wall_crush':
-          return isArabic ? 'سحق عند حافة الرقعة' : 'Edge crush by Juggernaut';
-        case 'wall_upgrade':
-          return isArabic ? 'تعزيز الحصن (+2 HP)' : 'Bastion reinforced (+2 HP)';
-        case 'wall_collapse':
-          return isArabic ? 'تحطّم الجدار الواقي' : 'Bastion barrier collapsed';
-      }
+      final text = bossEventCaption(ev.type, ev.squares.length, isArabic);
+      if (text != null) return text;
     }
     return null;
   }
@@ -166,6 +236,21 @@ class BossBattleUiState {
     int? abilitiesUsedCount,
     BossRewardResult? rewardResult,
     bool clearReward = false,
+    bool? isFreePlay,
+    bool? isPractice,
+    List<BossMoveRecord>? history,
+    int? focus,
+    int? tacticUses,
+    int? maxPhase,
+    bool? adaptiveEased,
+    int? introIndex,
+    List<BossLine>? lines,
+    int? lineSeq,
+    BossAction? hint,
+    bool clearHint = false,
+    BossBattleReview? review,
+    bool clearReview = false,
+    Set<int>? threatened,
   }) =>
       BossBattleUiState(
         state: state ?? this.state,
@@ -189,14 +274,64 @@ class BossBattleUiState {
         abilitiesUsedCount: abilitiesUsedCount ?? this.abilitiesUsedCount,
         rewardResult:
             clearReward ? null : (rewardResult ?? this.rewardResult),
+        isFreePlay: isFreePlay ?? this.isFreePlay,
+        isPractice: isPractice ?? this.isPractice,
+        history: history ?? this.history,
+        focus: focus ?? this.focus,
+        tacticUses: tacticUses ?? this.tacticUses,
+        maxPhase: maxPhase ?? this.maxPhase,
+        adaptiveEased: adaptiveEased ?? this.adaptiveEased,
+        introIndex: introIndex ?? this.introIndex,
+        lines: lines ?? this.lines,
+        lineSeq: lineSeq ?? this.lineSeq,
+        hint: clearHint ? null : (hint ?? this.hint),
+        review: clearReview ? null : (review ?? this.review),
+        threatened: threatened ?? this.threatened,
       );
 }
 
 class BossBattleController extends Notifier<BossBattleUiState> {
   int _sessionNonce = 0;
 
+  static final _seedRng = math.Random();
+
+  /// Upper bound for one bot reply (search budget + isolate / FFI overhead).
+  static const botReplyTimeout = Duration(seconds: 4);
+
+  /// Pending bot-reply timeout. Kept as a field so it can be cancelled as
+  /// soon as the search finishes and when the controller is disposed (a
+  /// dangling `Future.timeout` timer outlived the battle screen).
+  Timer? _botTimeoutTimer;
+
+  Future<T?> _withBotTimeout<T>(Future<T?> search) {
+    final done = Completer<T?>();
+    _botTimeoutTimer?.cancel();
+    _botTimeoutTimer = Timer(botReplyTimeout, () {
+      if (!done.isCompleted) {
+        done.completeError(TimeoutException('boss bot reply', botReplyTimeout));
+      }
+    });
+    search.then(
+      (value) {
+        _botTimeoutTimer?.cancel();
+        if (!done.isCompleted) done.complete(value);
+      },
+      onError: (Object e, StackTrace st) {
+        _botTimeoutTimer?.cancel();
+        if (!done.isCompleted) done.completeError(e, st);
+      },
+    );
+    return done.future;
+  }
+
+  /// Test seam: replaces the engine search for the bot reply.
+  @visibleForTesting
+  static Future<BossStepResult?> Function(BossState state)?
+      debugBotSearchOverride;
+
   @override
   BossBattleUiState build() {
+    ref.onDispose(() => _botTimeoutTimer?.cancel());
     final init = BossEngineClient.initStage(
       BossStageId.hexKing,
       BossDifficulty.easy,
@@ -210,10 +345,135 @@ class BossBattleController extends Notifier<BossBattleUiState> {
   void startBattle(BossStageId stage, BossDifficulty difficulty) {
     _sessionNonce++;
     final init = BossEngineClient.initStage(stage, difficulty);
+    final prefs = ref.read(sharedPreferencesProvider);
+    final freePlay = prefs.getBool(kBossFreePlayKey) ?? false;
+    final losses = prefs.getInt(bossAdaptiveLossesKey(stage, difficulty)) ?? 0;
     state = BossBattleUiState(
-      state: init.state,
+      // Fresh seed per match: the bot's tie-breaks and Easy noise vary
+      // between games but stay reproducible for a given seed.
+      state: init.state.copyWith(seed: _seedRng.nextInt(0x7FFFFFFF) + 1),
       legalActions: init.legalActions,
       showStalemateWarning: state.showStalemateWarning,
+      isFreePlay: freePlay,
+      adaptiveEased: !freePlay && losses >= 2,
+      introIndex: 0,
+      lineSeq: state.lineSeq + 1,
+      threatened: BossFacts.threatenedWhite(init.state),
+    );
+    _playSound(ChessSoundType.gameStart);
+  }
+
+  /// Shows the next pre-battle line; past the last one the dialogue ends.
+  void advanceIntro() {
+    if (!state.introActive) return;
+    final next = state.introIndex + 1;
+    state = state.copyWith(
+      introIndex: next >= state.introLines.length ? -1 : next,
+    );
+  }
+
+  void skipIntro() {
+    if (!state.introActive) return;
+    state = state.copyWith(introIndex: -1);
+  }
+
+  /// Insight: shows the engine's best move for White (fixed-depth search,
+  /// the same one that judges moves after the battle).
+  void useInsight() {
+    if (!state.canInsight) return;
+    final best = BossEngineDart.analyzeBest(state.state);
+    if (best == null) return;
+    final act = best.$1;
+    state = state.copyWith(
+      focus: state.focus - kBossInsightCost,
+      hint: act,
+      introIndex: -1,
+      lines: const [
+        BossLine(kind: BossLineKind.insight, expression: BossExpression.shocked),
+      ],
+      lineSeq: state.lineSeq + 1,
+      recentEvents: [
+        BossVisualEvent(
+          type: 'ui_insight',
+          squares: [if (act.from >= 0) act.from, if (act.to >= 0) act.to],
+        ),
+      ],
+      fxRevision: state.fxRevision + 1,
+    );
+    _playSound(ChessSoundType.hint);
+  }
+
+  /// Rewind: takes back the player's last move and the boss's reply.
+  void useRewind() {
+    if (!state.canRewind) return;
+    _sessionNonce++;
+    final rec = state.history.last;
+    final hist = state.history.sublist(0, state.history.length - 1);
+    final act = rec.action;
+    state = state.copyWith(
+      state: rec.before,
+      legalActions: rec.legalBefore,
+      history: hist,
+      playerMovesCount: rec.playerMovesCount,
+      capturesCount: rec.capturesCount,
+      abilitiesUsedCount: rec.abilitiesUsedCount,
+      focus: math.min(rec.focus, state.focus - kBossRewindCost),
+      tacticUses: rec.tacticUses,
+      lastMoveFrom: rec.lastMoveFrom,
+      lastMoveTo: rec.lastMoveTo,
+      clearLastMove: rec.lastMoveFrom == null || rec.lastMoveTo == null,
+      clearSelection: true,
+      targetingMode: BossTargetingMode.none,
+      clearBlastPreview: true,
+      clearHint: true,
+      recentEvents: [
+        BossVisualEvent(
+          type: 'ui_rewind',
+          squares: [
+            if (act.to >= 0) act.to,
+            if (act.from >= 0) act.from,
+          ],
+        ),
+      ],
+      fxRevision: state.fxRevision + 1,
+      lines: const [
+        BossLine(kind: BossLineKind.rewind, expression: BossExpression.angry),
+      ],
+      lineSeq: state.lineSeq + 1,
+      threatened: BossFacts.threatenedWhite(rec.before),
+    );
+    _playSound(ChessSoundType.premove);
+  }
+
+  /// Restarts from the position before the worst move of the finished
+  /// battle. A practice run: no rewards and no adaptive bookkeeping.
+  void retryFromMistake() {
+    final worst = state.review?.worst;
+    if (worst == null || !state.isGameOver) return;
+    _sessionNonce++;
+    state = BossBattleUiState(
+      state: worst.before.copyWith(seed: _seedRng.nextInt(0x7FFFFFFF) + 1),
+      legalActions: worst.legalBefore,
+      showStalemateWarning: state.showStalemateWarning,
+      isFreePlay: state.isFreePlay,
+      isPractice: true,
+      adaptiveEased: state.adaptiveEased,
+      history: [
+        for (final r in state.history)
+          if (r.ply < worst.ply) r,
+      ],
+      playerMovesCount: worst.playerMovesCount,
+      capturesCount: worst.capturesCount,
+      abilitiesUsedCount: worst.abilitiesUsedCount,
+      focus: worst.focus,
+      tacticUses: worst.tacticUses,
+      maxPhase: BossFacts.phaseOf(worst.before),
+      lastMoveFrom: worst.lastMoveFrom,
+      lastMoveTo: worst.lastMoveTo,
+      introIndex: 0,
+      lineSeq: state.lineSeq + 1,
+      fxRevision: state.fxRevision + 1,
+      threatened: BossFacts.threatenedWhite(worst.before),
     );
     _playSound(ChessSoundType.gameStart);
   }
@@ -600,7 +860,14 @@ class BossBattleController extends Notifier<BossBattleUiState> {
     _sessionNonce++;
     final stack = List<BossUndoSnapshot>.from(state.undoStack);
     final snap = stack.removeLast();
+    final hist = List<BossMoveRecord>.from(state.history);
+    final rec = hist.isNotEmpty ? hist.removeLast() : null;
     state = state.copyWith(
+      history: hist,
+      focus: rec?.focus,
+      tacticUses: rec?.tacticUses,
+      clearHint: true,
+      threatened: BossFacts.threatenedWhite(snap.state),
       state: snap.state,
       legalActions: snap.legalActions,
       undoStack: stack,
@@ -651,39 +918,83 @@ class BossBattleController extends Notifier<BossBattleUiState> {
       lastMoveTo: state.lastMoveTo,
     );
 
-    final res = BossEngineClient.applyAction(state.state, legal.action);
+    final before = state.state;
+    final res = BossEngineClient.applyAction(before, legal.action);
     if (res == null) {
       _playSound(ChessSoundType.illegal);
       return;
     }
 
-    final blackLost = (_countSidePieces(state.state, BossSide.black) -
+    final blackLost = (_countSidePieces(before, BossSide.black) -
             _countSidePieces(res.state, BossSide.black))
         .clamp(0, 16);
     final captureGain = blackLost > 0 ? blackLost : (legal.isCapture ? 1 : 0);
     final usedAbility = legal.action.isQueenLeap ||
         legal.action.kind != BossActionKind.move;
-    final nextStack = state.state.difficulty == BossDifficulty.easy
+    final nextStack = before.difficulty == BossDifficulty.easy
         ? [...state.undoStack, snapshot]
         : const <BossUndoSnapshot>[];
 
-    final hasFromTo = legal.action.from >= 0 && legal.action.to >= 0;
+    final act = legal.action;
+    final victim = (act.kind == BossActionKind.move && act.to >= 0)
+        ? before.board[act.to]
+        : null;
+    final capturedKind =
+        victim != null && victim.side == BossSide.black ? victim.kind : null;
+
+    final record = BossMoveRecord(
+      ply: state.history.length + 1,
+      before: before,
+      legalBefore: state.legalActions,
+      action: act,
+      playerMovesCount: state.playerMovesCount,
+      capturesCount: state.capturesCount,
+      abilitiesUsedCount: state.abilitiesUsedCount,
+      focus: state.focus,
+      tacticUses: state.tacticUses,
+      lastMoveFrom: state.lastMoveFrom,
+      lastMoveTo: state.lastMoveTo,
+      capturedKind: capturedKind,
+    );
+
+    final talk = _reactToPlayerMove(
+      before: before,
+      action: act,
+      after: res.state,
+      events: res.events,
+      capturedKind: capturedKind,
+      captureGain: captureGain,
+    );
+
+    final hasFromTo = act.from >= 0 && act.to >= 0;
     state = state.copyWith(
       state: res.state,
       legalActions: res.legalActions,
       clearSelection: true,
       targetingMode: BossTargetingMode.none,
       clearBlastPreview: true,
-      lastMoveFrom: hasFromTo ? legal.action.from : null,
-      lastMoveTo: hasFromTo ? legal.action.to : null,
+      lastMoveFrom: hasFromTo ? act.from : null,
+      lastMoveTo: hasFromTo ? act.to : null,
       clearLastMove: !hasFromTo,
-      recentEvents: res.events,
+      recentEvents: [
+        ...res.events,
+        if (talk.tacticSquares != null)
+          BossVisualEvent(type: 'ui_tactic', squares: talk.tacticSquares!),
+      ],
       fxRevision: state.fxRevision + 1,
       undoStack: nextStack,
       playerMovesCount: state.playerMovesCount + 1,
       capturesCount: state.capturesCount + captureGain,
       abilitiesUsedCount: state.abilitiesUsedCount + (usedAbility ? 1 : 0),
       isBotThinking: res.state.outcome == BossOutcome.ongoing,
+      history: [...state.history, record],
+      focus: math.min(kBossFocusMax, state.focus + talk.focusGain),
+      tacticUses: state.tacticUses + (talk.tacticSquares != null ? 1 : 0),
+      maxPhase: math.max(state.maxPhase, BossFacts.phaseOf(res.state)),
+      introIndex: -1,
+      clearHint: true,
+      lines: talk.lines.isEmpty ? null : talk.lines,
+      lineSeq: talk.lines.isEmpty ? null : state.lineSeq + 1,
     );
 
     if (res.state.outcome != BossOutcome.ongoing) {
@@ -695,37 +1006,219 @@ class BossBattleController extends Notifier<BossBattleUiState> {
     unawaited(_runBotReply(_sessionNonce, res.state));
   }
 
-  Future<void> _runBotReply(int nonce, BossState current) async {
-    final sw = Stopwatch()..start();
-    var res = await BossEngineClient.pickBestMoveAsync(
-      current,
-      current.difficulty,
-      budgetMs: 180,
-    );
-    if (!ref.mounted || nonce != _sessionNonce) return;
+  /// Boss lines after the player's move, the focus it earns and the
+  /// squares of the stage tactic it played (if any). Facts only.
+  ({List<BossLine> lines, int focusGain, List<int>? tacticSquares})
+      _reactToPlayerMove({
+    required BossState before,
+    required BossAction action,
+    required BossState after,
+    required List<BossVisualEvent> events,
+    required BossPieceKind? capturedKind,
+    required int captureGain,
+  }) {
+    final character = BossCharacters.forStage(before.stage);
+    final tacticSquares =
+        BossFacts.detectTactic(character.tactic, before, action, after);
+    final gaveCheck = after.outcome == BossOutcome.ongoing &&
+        BossEngineDart.isInCheck(after, BossSide.black);
+    final lines = <BossLine>[];
 
-    if (res == null) {
-      final fallbackLegal = BossEngineDart.legalActionsFast(current);
-      if (fallbackLegal.isNotEmpty) {
-        res = BossEngineClient.applyAction(current, fallbackLegal.first);
+    if (tacticSquares != null) {
+      final named = switch (character.tactic) {
+        BossTactic.fork => tacticSquares.skip(1).take(2),
+        BossTactic.pin || BossTactic.skewer => tacticSquares.skip(1).take(2),
+        _ => const <int>[],
+      };
+      lines.add(BossLine(
+        kind: BossLineKind.tactic,
+        expression: BossExpression.shocked,
+        tactic: character.tactic,
+        pieces: [
+          for (final sq in named)
+            if (after.board[sq] != null) after.board[sq]!.kind,
+        ],
+      ));
+    }
+
+    final newPhase = BossFacts.phaseOf(after);
+    if (after.outcome == BossOutcome.ongoing && newPhase > state.maxPhase) {
+      final base = before.difficulty;
+      final stronger = BossFacts.botTierFor(base, newPhase,
+              eased: state.adaptiveEased) !=
+          BossFacts.botTierFor(base, state.maxPhase,
+              eased: state.adaptiveEased);
+      lines.add(BossLine(
+        kind: BossLineKind.phase,
+        expression: BossExpression.angry,
+        phase: newPhase,
+        stronger: stronger,
+      ));
+    }
+
+    if (lines.isEmpty && after.outcome == BossOutcome.ongoing) {
+      String? abilityType;
+      var abilityCount = 1;
+      for (final ev in events) {
+        if (bossEventCaption(ev.type, ev.squares.length, false) != null) {
+          abilityType = ev.type;
+          abilityCount = ev.squares.length;
+          break;
+        }
+      }
+      if (gaveCheck) {
+        lines.add(const BossLine(
+          kind: BossLineKind.playerCheck,
+          expression: BossExpression.shocked,
+        ));
+      } else if (capturedKind != null) {
+        lines.add(BossLine(
+          kind: BossLineKind.playerCapture,
+          expression: BossExpression.angry,
+          pieces: [capturedKind],
+        ));
+      } else if (abilityType != null) {
+        lines.add(BossLine(
+          kind: BossLineKind.ability,
+          expression: BossExpression.shocked,
+          eventType: abilityType,
+          eventCount: abilityCount,
+        ));
       }
     }
-    if (res == null) {
-      final terminal = BossEngineDart.applyAction(
-        current,
-        const BossAction(),
-      );
-      if (terminal != null) {
-        res = terminal;
-      } else {
-        final fallbackTurn = current.copyWith(turn: BossSide.white);
-        state = state.copyWith(
-          state: fallbackTurn,
-          legalActions: BossEngineClient.legalActions(fallbackTurn),
-          isBotThinking: false,
-        );
-        return;
+
+    final focusGain = (captureGain > 0 ? 1 : 0) +
+        (gaveCheck ? 1 : 0) +
+        (tacticSquares != null ? 2 : 0);
+    return (lines: lines, focusGain: focusGain, tacticSquares: tacticSquares);
+  }
+
+  /// Boss lines after its own move: what it took, a check, or a new threat.
+  List<BossLine> _reactToBotMove(
+    BossState before,
+    BossAction? act,
+    BossState after,
+    List<BossVisualEvent> events,
+  ) {
+    if (after.outcome != BossOutcome.ongoing) return const [];
+    final types = events.map((e) => e.type).toSet();
+    final victim = (act != null && act.kind == BossActionKind.move && act.to >= 0)
+        ? before.board[act.to]
+        : null;
+    final after2 = act != null && act.to >= 0 ? after.board[act.to] : null;
+    if (victim != null &&
+        victim.side == BossSide.white &&
+        victim.kind != BossPieceKind.wallSegment &&
+        after2 != null &&
+        after2.side == BossSide.black &&
+        !types.contains('mothership_sacrifice')) {
+      return [
+        BossLine(
+          kind: BossLineKind.botCapture,
+          expression: BossExpression.happy,
+          pieces: [victim.kind],
+        ),
+      ];
+    }
+    if (BossEngineDart.isInCheck(after, BossSide.white)) {
+      return const [
+        BossLine(kind: BossLineKind.botCheck, expression: BossExpression.happy),
+      ];
+    }
+    if (types.contains('shield_break')) {
+      return const [
+        BossLine(kind: BossLineKind.shieldHit, expression: BossExpression.happy),
+      ];
+    }
+    if (types.contains('wall_hit')) {
+      return const [
+        BossLine(kind: BossLineKind.wallHit, expression: BossExpression.happy),
+      ];
+    }
+    for (final ev in events) {
+      if (bossEventCaption(ev.type, ev.squares.length, false) != null) {
+        return [
+          BossLine(
+            kind: BossLineKind.ability,
+            expression: switch (ev.type) {
+              'cow_abduct' => BossExpression.angry,
+              'wall_collapse' => BossExpression.happy,
+              _ => BossExpression.shocked,
+            },
+            eventType: ev.type,
+            eventCount: ev.squares.length,
+          ),
+        ];
       }
+    }
+    final fresh = BossFacts.threatenedWhite(after)
+        .difference(state.threatened)
+        .toList()
+      ..sort((a, b) => after.board[b]!.kind.valueCp
+          .compareTo(after.board[a]!.kind.valueCp));
+    if (fresh.isNotEmpty) {
+      return [
+        BossLine(
+          kind: BossLineKind.threat,
+          expression: BossExpression.happy,
+          pieces: [after.board[fresh.first]!.kind],
+        ),
+      ];
+    }
+    return const [];
+  }
+
+  /// Judges the newest unjudged player move with the fixed-depth engine.
+  void _judgePendingMoves() {
+    if (!state.history.any((r) => !r.judged)) return;
+    state = state.copyWith(
+      history: [for (final r in state.history) r.judged ? r : r.judge()],
+    );
+  }
+
+  Future<void> _runBotReply(int nonce, BossState current) async {
+    try {
+      await _runBotReplyGuarded(nonce, current);
+    } catch (_) {
+      // Never leave the board locked on "Bot thinking...".
+      if (ref.mounted && nonce == _sessionNonce && state.isBotThinking) {
+        _endWithEngineError(current);
+      }
+    }
+  }
+
+  Future<void> _runBotReplyGuarded(int nonce, BossState current) async {
+    final sw = Stopwatch()..start();
+    BossStepResult? res;
+    try {
+      final override = debugBotSearchOverride;
+      // Boss phases: the bot searches one tier stronger per phase (see
+      // BossFacts.botTierFor), unless adaptive easing is on.
+      final search = override != null
+          ? override(current)
+          : BossEngineClient.pickBestMoveAsync(
+              current,
+              state.botTier,
+              budgetMs: 180,
+            );
+      // Judge the player's move while native search runs in its isolate.
+      _judgePendingMoves();
+      res = await _withBotTimeout<BossStepResult>(search);
+    } catch (_) {
+      res = null; // FFI / isolate / JSON failure or timeout.
+    }
+    if (!ref.mounted || nonce != _sessionNonce) return;
+
+    // A usable reply hands the move back to White or ends the game.
+    if (res != null &&
+        res.state.outcome == BossOutcome.ongoing &&
+        res.state.turn != BossSide.white) {
+      res = null;
+    }
+    res ??= _firstLegalBotReply(current);
+    if (res == null) {
+      _endWithEngineError(current);
+      return;
     }
 
     final remaining = 180 - sw.elapsedMilliseconds;
@@ -739,15 +1232,26 @@ class BossBattleController extends Notifier<BossBattleUiState> {
         act.kind == BossActionKind.move &&
         act.to >= 0 &&
         current.board[act.to] != null;
+    // Black's own move can only lose Black pieces through Cow abduction;
+    // count those as kills in the summary.
+    final abducted = (_countSidePieces(current, BossSide.black) -
+            _countSidePieces(res.state, BossSide.black))
+        .clamp(0, 16);
 
+    final botLines = _reactToBotMove(current, act, res.state, res.events);
     state = state.copyWith(
       state: res.state,
       legalActions: res.legalActions,
       lastMoveFrom: (act != null && act.from >= 0) ? act.from : null,
       lastMoveTo: (act != null && act.to >= 0) ? act.to : null,
+      clearLastMove: act == null || act.from < 0 || act.to < 0,
       recentEvents: res.events,
       fxRevision: state.fxRevision + 1,
+      capturesCount: state.capturesCount + abducted,
       isBotThinking: false,
+      lines: botLines.isEmpty ? null : botLines,
+      lineSeq: botLines.isEmpty ? null : state.lineSeq + 1,
+      threatened: BossFacts.threatenedWhite(res.state),
     );
 
     if (res.state.outcome != BossOutcome.ongoing) {
@@ -757,15 +1261,116 @@ class BossBattleController extends Notifier<BossBattleUiState> {
     _playSoundsForEvents(res.events, isCapture: wasCap);
   }
 
+  /// Fallback when the engine search fails: Black plays its first legal
+  /// action, using the pure-Dart rules engine.
+  static BossStepResult? _firstLegalBotReply(BossState current) {
+    try {
+      for (final act in BossEngineDart.legalActionsFast(current)) {
+        final res = BossEngineDart.applyAction(current, act);
+        if (res != null) return res;
+      }
+    } catch (_) {
+      // Fall through to the error ending.
+    }
+    return null;
+  }
+
+  /// Last resort: no Black move could be produced. End the battle with an
+  /// explanation instead of soft-locking or handing White a second move.
+  void _endWithEngineError(BossState current) {
+    state = state.copyWith(
+      state: current.copyWith(
+        outcome: BossOutcome.draw,
+        outcomeReason: 'engine_error',
+      ),
+      legalActions: const [],
+      recentEvents: const [],
+      isBotThinking: false,
+      rewardResult: _noRewardResult(),
+    );
+    _playSound(ChessSoundType.gameDraw);
+  }
+
+  BossRewardResult _noRewardResult() => BossRewardResult(
+        xpAwarded: 0,
+        isNewStar: false,
+        unlockedNextStageId: null,
+        totalStars: ref.read(userStatsProvider).totalBossStars,
+      );
+
+  /// Test seam: ends the current battle with [finalState] through the
+  /// normal reward path.
+  @visibleForTesting
+  void debugFinishBattle(BossState finalState) {
+    _sessionNonce++;
+    state = state.copyWith(
+      state: finalState,
+      legalActions: const [],
+      isBotThinking: false,
+    );
+    _finalizeMatchOutcome(finalState);
+  }
+
+  /// Test seam: continues the current battle from [position] (White to
+  /// move), keeping the battle's flags (Free Play, adaptive easing).
+  @visibleForTesting
+  void debugLoadPosition(BossState position, {int focus = 0}) {
+    _sessionNonce++;
+    state = state.copyWith(
+      state: position,
+      legalActions: BossEngineDart.legalActionsDetailed(position),
+      isBotThinking: false,
+      focus: focus,
+      maxPhase: BossFacts.phaseOf(position),
+      introIndex: -1,
+      threatened: BossFacts.threatenedWhite(position),
+      clearSelection: true,
+      clearLastMove: true,
+      clearHint: true,
+    );
+  }
+
   void _finalizeMatchOutcome(BossState finalState) {
     final won = finalState.outcome == BossOutcome.whiteWin;
+    final lost = finalState.outcome == BossOutcome.blackWin;
     if (won) {
       _playSound(ChessSoundType.gameWin);
-    } else if (finalState.outcome == BossOutcome.blackWin) {
+    } else if (lost) {
       _playSound(ChessSoundType.gameLoss);
     } else {
       _playSound(ChessSoundType.gameDraw);
     }
+
+    _judgePendingMoves();
+    state = state.copyWith(
+      review: BossBattleReview.build(state.history, state.tacticUses),
+      introIndex: -1,
+      clearHint: true,
+      lines: [
+        if (won)
+          const BossLine(
+            kind: BossLineKind.bossLost,
+            expression: BossExpression.defeated,
+          )
+        else if (lost)
+          const BossLine(
+            kind: BossLineKind.bossWon,
+            expression: BossExpression.happy,
+          )
+        else
+          const BossLine(kind: BossLineKind.draw, expression: BossExpression.neutral),
+      ],
+      lineSeq: state.lineSeq + 1,
+    );
+
+    if (state.noRewards) {
+      // Free Play or a retry from a mistake: no XP, stars, streak credit,
+      // stage unlocks or adaptive bookkeeping.
+      state = state.copyWith(rewardResult: _noRewardResult());
+      return;
+    }
+
+    _recordAdaptiveResult(finalState, won: won, lost: lost);
 
     final reward = ref.read(userStatsProvider.notifier).recordBossBattleResult(
           stageId: finalState.stage.wire,
@@ -774,6 +1379,22 @@ class BossBattleController extends Notifier<BossBattleUiState> {
           turns: state.playerMovesCount,
         );
     state = state.copyWith(rewardResult: reward);
+  }
+
+  /// Adaptive difficulty: counts consecutive losses per stage and tier. A
+  /// win resets the count; a draw leaves it unchanged.
+  void _recordAdaptiveResult(
+    BossState finalState, {
+    required bool won,
+    required bool lost,
+  }) {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final key = bossAdaptiveLossesKey(finalState.stage, finalState.difficulty);
+    if (won) {
+      unawaited(prefs.setInt(key, 0));
+    } else if (lost) {
+      unawaited(prefs.setInt(key, (prefs.getInt(key) ?? 0) + 1));
+    }
   }
 
   void _playSoundsForEvents(

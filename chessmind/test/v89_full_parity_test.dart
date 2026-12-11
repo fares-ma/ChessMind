@@ -197,7 +197,10 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    SharedPreferences.setMockInitialValues({'settings_locale': 'en'});
+    SharedPreferences.setMockInitialValues({
+      'settings_locale': 'en',
+      'intro_seen_play_v1': true, // skip the one-time Play intro card
+    });
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(
       ProviderScope(

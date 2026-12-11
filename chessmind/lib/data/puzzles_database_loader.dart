@@ -8,11 +8,18 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/storage/local_chess_db.dart';
+import 'puzzle_theme_catalog.dart';
 import 'puzzles_data.dart';
 
 const String _puzzlesAssetPath = 'assets/data/puzzles_cc0.tsv.gz';
 const String _puzzlesShardDir = 'assets/data/puzzles';
 const int _maxLruPuzzleShards = 4;
+const int _maxLruLotusShards = 6;
+
+/// Lotus Chess 4.0.6 taxonomy shards (`lotus_<theme>.tsv.gz`, 24 themes ×
+/// 13 rating bands) — provenance `lotus_chess_4.0.6` in every row.
+const String kLotusShardPrefix = 'assets/data/puzzles/lotus_';
+const String kLotusManifestAsset = 'assets/data/puzzles/lotus_manifest.json';
 
 const List<String> kAll24PuzzleThemes = <String>[
   'mateIn1',
@@ -288,6 +295,55 @@ class PuzzlesDatabase {
   final Map<String, Future<List<ChessPuzzle>>> _inFlightShards =
       <String, Future<List<ChessPuzzle>>>{};
 
+  final LinkedHashMap<String, List<ChessPuzzle>> _lotusCache =
+      LinkedHashMap<String, List<ChessPuzzle>>();
+  final Map<String, Future<List<ChessPuzzle>>> _lotusInFlight =
+      <String, Future<List<ChessPuzzle>>>{};
+
+  /// Whether [theme] has a Lotus taxonomy shard.
+  static bool isLotusTheme(String? theme) =>
+      theme != null && kLotusPuzzleThemes.contains(theme);
+
+  /// Lazily loads (and LRU-caches) the Lotus shard for [theme].
+  Future<List<ChessPuzzle>> loadLotusTheme(String theme) async {
+    if (!isLotusTheme(theme)) return const <ChessPuzzle>[];
+    final cached = _lotusCache[theme];
+    if (cached != null) {
+      _touchLotus(theme, cached);
+      return cached;
+    }
+    final pending = _lotusInFlight[theme];
+    if (pending != null) return pending;
+    final future = () async {
+      try {
+        final data = await rootBundle.load('$kLotusShardPrefix$theme.tsv.gz');
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        return await runCompute(() => decodeLotusShardBytes(bytes, theme));
+      } catch (_) {
+        return const <ChessPuzzle>[];
+      }
+    }();
+    _lotusInFlight[theme] = future;
+    try {
+      final list = await future;
+      if (list.isNotEmpty) _touchLotus(theme, list);
+      return list;
+    } finally {
+      _lotusInFlight.remove(theme);
+    }
+  }
+
+  void _touchLotus(String key, List<ChessPuzzle> list) {
+    _lotusCache.remove(key);
+    _lotusCache[key] = list;
+    while (_lotusCache.length > _maxLruLotusShards) {
+      _lotusCache.remove(_lotusCache.keys.first);
+    }
+  }
+
   /// Full unique puzzle pool available across core + lazy disk theme shards.
   int get totalAvailableCount {
     final m = _manifestTotalUnique ?? 0;
@@ -375,6 +431,17 @@ class PuzzlesDatabase {
   /// Queries puzzles optionally filtered by [theme] and inclusive [minElo]/[maxElo].
   /// Checks cached theme shard first, then fast in-memory index.
   List<ChessPuzzle> query({String? theme, int? minElo, int? maxElo}) {
+    final lotus = theme == null ? null : _lotusCache[theme];
+    if (lotus != null) {
+      return mergePuzzleLists(
+        _filterElo(lotus, minElo: minElo, maxElo: maxElo),
+        _queryBase(theme: theme, minElo: minElo, maxElo: maxElo),
+      );
+    }
+    return _queryBase(theme: theme, minElo: minElo, maxElo: maxElo);
+  }
+
+  List<ChessPuzzle> _queryBase({String? theme, int? minElo, int? maxElo}) {
     if (theme != null && theme.isNotEmpty) {
       final shardKey = _normalizeShardTheme(theme);
       final cachedShard = _shardCache[shardKey];
@@ -392,6 +459,42 @@ class PuzzlesDatabase {
   /// Queries indexed local SQLite (`chessmind_local.db`) first for instant
   /// low-RAM tablet performance, falling back to lazy `.tsv.gz` theme shards.
   Future<List<ChessPuzzle>> queryAsync({
+    String? theme,
+    int? minElo,
+    int? maxElo,
+    Set<String> excludeIds = const {},
+    bool randomize = true,
+  }) async {
+    if (!isLotusTheme(theme)) {
+      return _queryAsyncBase(
+        theme: theme,
+        minElo: minElo,
+        maxElo: maxElo,
+        excludeIds: excludeIds,
+        randomize: randomize,
+      );
+    }
+    // Lotus taxonomy theme: the Lotus shard (13 rating bands) merged with
+    // whatever the CC0 pool / SQLite library has under the same tag.
+    final lotus = await loadLotusTheme(theme!);
+    final lotusPart = _finalizeFallback(
+      _filterElo(lotus, minElo: minElo, maxElo: maxElo),
+      excludeIds: excludeIds,
+      randomize: randomize,
+    );
+    final base = await _queryAsyncBase(
+      theme: theme,
+      minElo: minElo,
+      maxElo: maxElo,
+      excludeIds: excludeIds,
+      randomize: randomize,
+    );
+    final merged = mergePuzzleLists(lotusPart, base);
+    if (randomize && merged.length > 1) merged.shuffle(math.Random());
+    return merged;
+  }
+
+  Future<List<ChessPuzzle>> _queryAsyncBase({
     String? theme,
     int? minElo,
     int? maxElo,
@@ -571,6 +674,39 @@ List<ChessPuzzle> decodeShardBytes(Uint8List gzBytes) {
   return out;
 }
 
+/// Decodes a Lotus taxonomy shard; every puzzle's primary theme is [theme].
+List<ChessPuzzle> decodeLotusShardBytes(Uint8List gzBytes, String theme) {
+  final base = decodeShardBytes(gzBytes);
+  return [
+    for (final p in base)
+      ChessPuzzle(
+        id: p.id,
+        fen: p.fen,
+        movesUci: p.movesUci,
+        theme: theme,
+        rating: p.rating,
+        titleAr: '${puzzleThemeTitle(theme, true)} · ${p.rating}',
+        titleEn: '${puzzleThemeTitle(theme, false)} · ${p.rating}',
+        hintAr: kPuzzleThemeById[theme]?.teachAr ?? p.hintAr,
+        hintEn: kPuzzleThemeById[theme]?.teachEn ?? p.hintEn,
+        tags: p.tags.contains(theme) ? p.tags : <String>[theme, ...p.tags],
+      ),
+  ];
+}
+
+/// Concatenates puzzle lists keeping the first occurrence of every id
+/// (dedupe by id; Lotus rows already reuse the id of an identical puzzle).
+List<ChessPuzzle> mergePuzzleLists(
+  List<ChessPuzzle> first,
+  List<ChessPuzzle> second,
+) {
+  final seen = <String>{};
+  return <ChessPuzzle>[
+    for (final p in [...first, ...second])
+      if (seen.add(p.id)) p,
+  ];
+}
+
 PuzzlesDatabase _decodeAndBuild(
   Uint8List gzBytes, {
   int? manifestTotalUnique,
@@ -606,7 +742,18 @@ String _pickPrimaryTheme(List<String> tags) {
   List<String> tags,
   int rating,
 ) {
+  final catalog = _kThemeCopy.containsKey(primaryTheme)
+      ? null
+      : kPuzzleThemeById[canonicalPuzzleTheme(primaryTheme) ?? ''];
   final base = _kThemeCopy[primaryTheme] ??
+      (catalog != null
+          ? (
+              titleAr: catalog.titleAr,
+              titleEn: catalog.titleEn,
+              hintAr: catalog.teachAr,
+              hintEn: catalog.teachEn,
+            )
+          : null) ??
       (
         titleAr: 'لغز تكتيكي',
         titleEn: 'Tactical Puzzle',
@@ -638,3 +785,68 @@ String _pickPrimaryTheme(List<String> tags) {
 final puzzlesDatabaseProvider = FutureProvider<PuzzlesDatabase>(
   (ref) => PuzzlesDatabase.loadFromAsset(),
 );
+
+/// Lotus shard manifest (per theme and per rating band counts).
+class LotusPuzzleManifest {
+  const LotusPuzzleManifest({
+    required this.source,
+    required this.themes,
+    required this.bands,
+    required this.uniquePuzzles,
+  });
+
+  final String source;
+  final Map<String, int> themes;
+  final Map<String, Map<String, int>> bands;
+  final int uniquePuzzles;
+
+  static const empty = LotusPuzzleManifest(
+    source: '',
+    themes: {},
+    bands: {},
+    uniquePuzzles: 0,
+  );
+
+  factory LotusPuzzleManifest.fromJson(Map<String, dynamic> json) {
+    final themes = <String, int>{};
+    final rawThemes = json['themes'];
+    if (rawThemes is Map) {
+      for (final e in rawThemes.entries) {
+        themes[e.key.toString()] = (e.value as num).toInt();
+      }
+    }
+    final bands = <String, Map<String, int>>{};
+    final rawBands = json['bands'];
+    if (rawBands is Map) {
+      for (final e in rawBands.entries) {
+        final inner = <String, int>{};
+        if (e.value is Map) {
+          for (final b in (e.value as Map).entries) {
+            inner[b.key.toString()] = (b.value as num).toInt();
+          }
+        }
+        bands[e.key.toString()] = inner;
+      }
+    }
+    return LotusPuzzleManifest(
+      source: json['source'] as String? ?? '',
+      themes: themes,
+      bands: bands,
+      uniquePuzzles: (json['unique_puzzles'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// Puzzles of [theme] in a rating bracket id such as `1400_1600`.
+  int countInBand(String theme, String bandId) => bands[theme]?[bandId] ?? 0;
+}
+
+final lotusPuzzleManifestProvider = FutureProvider<LotusPuzzleManifest>((
+  ref,
+) async {
+  try {
+    final raw = await rootBundle.loadString(kLotusManifestAsset);
+    return LotusPuzzleManifest.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+  } catch (_) {
+    return LotusPuzzleManifest.empty;
+  }
+});

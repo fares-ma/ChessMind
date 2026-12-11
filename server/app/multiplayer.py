@@ -226,6 +226,7 @@ class LiveGame:
             "termination": self.termination,
             "draw_offer_by": self.draw_offer_by,
             "rematch_offer_by": self.rematch_offer_by,
+            "rematch_game_id": self.rematch_game_id,
             "my_side": self.side_for_user(viewer_user_id),
             "server_time_ms": int(time.time() * 1000),
         }
@@ -409,6 +410,60 @@ class MultiplayerHub:
                 self._queue[key] = bucket
             else:
                 self._queue.pop(key, None)
+
+    def _active_game_for_user_locked(self, user_id: str, *, include_waiting: bool = False) -> LiveGame | None:
+        waiting: LiveGame | None = None
+        for g in self._games.values():
+            if g.side_for_user(user_id) is None:
+                continue
+            if g.status == "playing":
+                return g
+            if include_waiting and g.status == "waiting" and waiting is None:
+                waiting = g
+        return waiting
+
+    async def get_active_game(self, user_id: str) -> dict[str, object] | None:
+        """The caller's live game (playing first, else an open waiting room) so a
+        client that lost its state (page refresh, app restart) can resume it."""
+        async with self._lock:
+            game = self._active_game_for_user_locked(user_id, include_waiting=True)
+            return game.to_dict(user_id) if game is not None else None
+
+    async def forfeit_user(self, user_id: str) -> None:
+        """Ends every live game/room of a user (account deletion): games with
+        moves are resigned, the rest aborted; queue/challenges are dropped."""
+        jobs: list[tuple[LiveGame, dict[str, object]]] = []
+        touched: list[LiveGame] = []
+        async with self._lock:
+            self._remove_user_from_queues(user_id)
+            self._matched_by_user.pop(user_id, None)
+            for cid, ch in list(self._challenges.items()):
+                if user_id in (ch.from_user_id, ch.to_user_id):
+                    self._challenges.pop(cid, None)
+            for gid, g in list(self._games.items()):
+                side = g.side_for_user(user_id)
+                if side is None or g.status not in ("waiting", "playing"):
+                    continue
+                w_ms, b_ms = g.current_clocks_ms()
+                g.white_ms, g.black_ms = w_ms, b_ms
+                if g.status == "playing" and len(g.moves_uci) >= 2:
+                    g.status = "finished"
+                    g.result = "0-1" if side == "white" else "1-0"
+                    g.termination = "resignation"
+                else:
+                    g.status = "aborted"
+                    g.result = "*"
+                    g.termination = "aborted"
+                g.draw_offer_by = None
+                job = self._prepare_finalize_locked(g)
+                if job is not None:
+                    jobs.append((g, job))
+                touched.append(g)
+            self._refresh_online_statuses_locked()
+        for g, job in jobs:
+            await self._persist_finalized_game(g, job)
+        for g in touched:
+            await self.broadcast_state(g)
 
     def _compute_user_status_locked(self, user_id: str) -> str:
         for g in self._games.values():
@@ -716,6 +771,14 @@ class MultiplayerHub:
         name = self._safe_name(user_id, display_name)
         board, norm_var, sp_num, init_fen = _create_initial_board(variant, chess960_pos)
         async with self._lock:
+            busy = self._active_game_for_user_locked(user_id)
+            if busy is not None:
+                raise ApiError(
+                    409,
+                    "ALREADY_IN_GAME",
+                    "Finish or resign your current game first.",
+                    details={"game_id": busy.game_id},
+                )
             waiting_owned = sum(
                 1
                 for g in self._games.values()
@@ -774,6 +837,14 @@ class MultiplayerHub:
                 raise ApiError(409, "SELF_MATCH_NOT_ALLOWED", "Cannot join your own finished room.")
             if game.status != "waiting" or (game.white_user_id and game.black_user_id):
                 raise ApiError(409, "ROOM_FULL", "This room already has two players.")
+            busy = self._active_game_for_user_locked(user_id)
+            if busy is not None:
+                raise ApiError(
+                    409,
+                    "ALREADY_IN_GAME",
+                    "Finish or resign your current game first.",
+                    details={"game_id": busy.game_id},
+                )
 
             if game.white_user_id is None:
                 game.white_user_id = user_id
@@ -810,6 +881,17 @@ class MultiplayerHub:
         matched = False
         now_mono = time.monotonic()
         async with self._lock:
+            busy = self._active_game_for_user_locked(user_id)
+            if busy is not None:
+                # Already in a live game: hand it back instead of starting a
+                # second simultaneous game.
+                return {
+                    "status": "matched",
+                    "game_id": busy.game_id,
+                    "my_side": busy.side_for_user(user_id),
+                    "queue_size": 0,
+                    "game": busy.to_dict(user_id),
+                }
             self._remove_user_from_queues(user_id)
             self._matched_by_user.pop(user_id, None)
             bucket = self._queue.setdefault(key, [])
@@ -1217,7 +1299,19 @@ class MultiplayerHub:
             elif action == "offer_draw":
                 if game.status != "playing":
                     return {"type": "error", "code": "GAME_NOT_ACTIVE", "message": "Game is not playing."}
-                game.draw_offer_by = my_side
+                if game.draw_offer_by and game.draw_offer_by != my_side:
+                    # Both players offered: that is an agreed draw.
+                    w_ms, b_ms = game.current_clocks_ms()
+                    game.white_ms, game.black_ms = w_ms, b_ms
+                    game.status = "finished"
+                    game.result = "1/2-1/2"
+                    game.termination = "agreement"
+                    game.draw_offer_by = None
+                    finalize_job = self._prepare_finalize_locked(game)
+                    self._refresh_online_statuses_locked()
+                    status_changed = True
+                else:
+                    game.draw_offer_by = my_side
                 broadcast_target = game
 
             elif action == "accept_draw":

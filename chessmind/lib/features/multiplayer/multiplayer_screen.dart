@@ -13,6 +13,7 @@ import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../review/game_review_service.dart';
 import 'multiplayer_controller.dart';
+import '../../core/audio/app_haptics.dart';
 
 class MultiplayerScreen extends ConsumerStatefulWidget {
   const MultiplayerScreen({super.key});
@@ -39,6 +40,8 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
         final ctrl = ref.read(multiplayerControllerProvider.notifier);
         ctrl.loadHistory();
         ctrl.connectLobby();
+        // Back on the board after a refresh / restart mid-game.
+        ctrl.resumeActiveGame();
       }
     });
   }
@@ -236,22 +239,11 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.emerald.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          isAr ? 'تقييم الأونلاين: $rating' : 'Live Elo $rating',
-                          style: const TextStyle(
-                            color: AppColors.emerald,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
+                      Text(
+                        isAr ? 'تقييم الأونلاين: $rating' : 'Live Elo $rating',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
                         ),
                       ),
                       const Spacer(),
@@ -292,7 +284,7 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                     ],
                     selected: {mp.variant},
                     onSelectionChanged: (v) {
-                      HapticFeedback.selectionClick();
+                      appHaptic(ref);
                       ctrl.setVariant(v.first);
                     },
                   ),
@@ -514,7 +506,10 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                 title: isAr ? 'مبارياتك المباشرة الأخيرة' : 'Recent Online Games',
               ),
               LotusGroupedList(
-                children: mp.history!.games.take(6).map((g) {
+                children: mp.history!.games
+                    .where((g) => g.result != '*' && g.status != 'aborted')
+                    .take(6)
+                    .map((g) {
                   return LotusListRow(
                     icon: Icons.public_rounded,
                     title: '${g.whiteName} ${isAr ? 'ضد' : 'vs'} ${g.blackName}',
@@ -779,7 +774,7 @@ class _MultiplayerScreenState extends ConsumerState<MultiplayerScreen> {
                   child: Column(
                     children: [
                       Text(
-                        '${g.result} • ${_formatTermination(g.termination, isAr)}',
+                        '${g.result == '*' ? (isAr ? 'أُلغيت' : 'Aborted') : g.result} • ${_formatTermination(g.termination, isAr)}',
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 16,

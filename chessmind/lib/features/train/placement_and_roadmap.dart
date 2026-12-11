@@ -93,6 +93,23 @@ class PlacementDiagnosis {
   String coachDecision(bool isAr) => isAr ? coachDecisionAr : coachDecisionEn;
 }
 
+/// Runs of chess notation inside Arabic text ("Nxe5!", "Kd8 e6 Ke8",
+/// "2...f6"). Unisolated, the RTL paragraph moved the trailing "!" / "+" to
+/// the wrong side and reversed consecutive moves.
+final RegExp _notationRun = RegExp(
+  r'[A-Za-z0-9+#=!?.\-/]*\d[A-Za-z0-9+#=!?.\-/]*'
+  r'(?:\s+[A-Za-z0-9+#=!?.\-/]*\d[A-Za-z0-9+#=!?.\-/]*)*',
+);
+
+/// Pins every notation run of [text] left-to-right with LEFT-TO-RIGHT MARKs
+/// (U+200E) on both sides. LRMs are plain strong characters, so this works
+/// on every text engine — Flutter web ignored the U+2066/U+2069 isolates and
+/// still showed "Nxe5!" as "!Nxe5" (verified in the browser).
+String isolateChessNotation(String text) => text.replaceAllMapped(
+      _notationRun,
+      (m) => '\u200E${m[0]}\u200E',
+    );
+
 class ProficiencyQuestion {
   const ProficiencyQuestion({
     required this.id,
@@ -194,15 +211,17 @@ const kProficiencyQuestions = <ProficiencyQuestion>[
     promptAr: 'الأبيض يلعب — التقط الأفضلية الحاسمة بالضغط على القطع غير المحمية!',
     promptEn: 'White to move — punish the undefended Black pieces!',
     fen: '4k3/8/8/3b4/6r1/8/3Q4/4K3 w - - 0 1',
-    acceptedBestUcis: ['d2e2', 'd2d5'],
+    // Only Qxd5 wins material: after Qe2+ Black answers ...Be6 (which also
+    // guards g4) or ...Re4 (defended by the bishop) and keeps everything.
+    acceptedBestUcis: ['d2d5'],
     conceptHintAr:
-        'الفيل على d5 معلق والرخ على g4 غير محمي — فكّر كيف تربط بينهما!',
+        'الفيل على d5 غير محمي — هل يدافع عنه أي شيء فعلاً؟',
     conceptHintEn:
-        'The Bishop on d5 is undefended and the Rook on g4 is also loose!',
+        'The Bishop on d5 is undefended — does anything actually protect it?',
     explanationAr:
-        'ممتاز! Qe2+ أو Qxd5 يربح قطعة كاملة مستغلاً ضعف حماية قطع الخصم.',
+        'ممتاز! Qxd5 يربح الفيل مجاناً لأن لا شيء يحميه. أما Qe2+ فيرد عليه الأسود بـ Be6 فيحمي الرخ ولا يخسر شيئاً.',
     explanationEn:
-        'Well spotted! Qe2+ or Qxd5 wins a full piece cleanly.',
+        'Well spotted! Qxd5 simply wins the unprotected Bishop. Qe2+ looks tempting, but ...Be6 blocks and also guards the Rook.',
   ),
   ProficiencyQuestion(
     id: 'prof_5_pin_tactic',
@@ -246,35 +265,44 @@ const kProficiencyQuestions = <ProficiencyQuestion>[
     titleAr: 'الموقف 7/8 • تقنية المربعات المفتاحية',
     titleEn: 'Position 7/8 • Endgame Key-Square Technique',
     promptAr:
-        'الأبيض يلعب — حذارِ من فخ التعادل (Stalemate)! حرّك الملك أولاً لضمان الترقية:',
+        'الأبيض يلعب — ملكك يقف أمام البيدق. أي نقلة للملك تحافظ على الفوز؟',
     promptEn:
-        'White to move — avoid the stalemate trap and lead with your King to force promotion!',
+        'White to move — your King stands in front of the pawn. Which King move keeps the win?',
     fen: '4k3/8/4K3/4P3/8/8/8/8 w - - 0 1',
+    // Verified by exhaustive search: Kd6/Kf6 win; Kd5/Kf5 let Black reach
+    // e6/e7 in front of the pawn and draw.
     acceptedBestUcis: ['e6d6', 'e6f6'],
     conceptHintAr:
-        'دفع البيدق مباشرة e7؟ ينتهي بتعادل! وجّه الملك جانب البيدق (d6 أو f6).',
+        'لا تتراجع عن الصف السادس: تنحَّ جانباً (d6 أو f6) لتفسح الطريق للبيدق وتبقى تحرس مربعات تقدّمه.',
     conceptHintEn:
-        'Pushing the pawn immediately walks into a draw! Step your King to d6 or f6.',
+        'Don’t retreat from the 6th rank: step aside (d6 or f6) so the pawn can advance while your King guards its path.',
     explanationAr:
-        'احترافي! Kd6 أو Kf6 يسيطر على مربعي الترقية d7/f7 ويجبر البيدق على الوصول لوزير.',
+        'احترافي! بعد Kd6 Kd8 يتقدم البيدق e6 ثم e7 ويحرس الملك مربع الترقية (مثلاً Kd8 e6 Ke8 e7 Kf7 Kd7). أما Kd5 أو Kf5 فيسمحان للأسود بالوقوف أمام البيدق والتعادل.',
     explanationEn:
-        'Masterful! Stepping to d6 or f6 controls the promotion corridor.',
+        'Masterful! 1.Kd6 Kd8 2.e6 Ke8 3.e7 Kf7 4.Kd7 and the pawn queens. Retreating with Kd5/Kf5 lets Black blockade the pawn and draw.',
   ),
   ProficiencyQuestion(
     id: 'prof_8_endgame_deflection',
     order: 8,
     difficultyElo: 1860,
     category: PlacementSkillCategory.endgame,
-    titleAr: 'الموقف 8/8 • تشتيت المدافع في النهاية',
+    titleAr: 'الموقف 8/8 • كش مات الصف الأخير في نهاية الرخ',
     titleEn: 'Position 8/8 • Rook Endgame Checkmate Combination',
-    promptAr: 'الأبيض يلعب — أوجد التضحية الإجبارية لكش مات في نقلتين!',
-    promptEn: 'White to move — find the forcing sacrifice for Checkmate in 2!',
-    fen: '6k1/6p1/6K1/8/8/8/5r2/4R3 w - - 0 1',
+    promptAr: 'الأبيض يلعب — أوجد كش مات إجبارياً في نقلتين!',
+    promptEn: 'White to move — find the forced Checkmate in 2!',
+    // Verified with python-chess (exhaustive mate-in-2 search): no mate in 1,
+    // and 1.Re8+ is the only mate in 2. Black's only legal reply is ...Rf8
+    // (g8 is covered by the rook, h7 by the white king), then 2.Rxf8#.
+    fen: '7k/pp4p1/6K1/8/8/1P6/P4r2/4R3 w - - 0 1',
     acceptedBestUcis: ['e1e8'],
-    conceptHintAr: 'اضرب الصف الأخير بالرخ Re8+ لتجبر الرخ على التغطية!',
-    conceptHintEn: 'Invade the back rank with Re8+ to force the Rook to block!',
-    explanationAr: 'أداء أستاذ! Re8+ يجبر الأسود على Rf8 ثم Rxf8# كش مات إجبارية.',
-    explanationEn: 'Master calculation! Re8+ forces Rf8 and Rxf8# checkmate.',
+    conceptHintAr:
+        'الملك الأسود محبوس: g7 بيدقه وh7 يحرسها ملكك. هاجم الصف الأخير!',
+    conceptHintEn:
+        'Black’s King is boxed in: g7 is its own pawn and your King covers h7. Hit the back rank!',
+    explanationAr:
+        'أداء أستاذ! Re8+ لا يترك للأسود إلا Rf8 للتغطية، ثم Rxf8# كش مات لأن ملكك يحرس h7 والبيدق يسد g7.',
+    explanationEn:
+        'Master calculation! Re8+ leaves only ...Rf8, then Rxf8# — your King covers h7 and the g7 pawn blocks its own King.',
   ),
 ];
 
@@ -585,11 +613,28 @@ class SkillCalibrator {
       lessonsPerDay: safeDaily,
       estimatedWeeks: weeks,
       projectedElo90d: projected90d,
+      // `weeks` is the time to finish the remaining curriculum, not to reach
+      // the target rating (the old copy claimed both and contradicted the
+      // 90-day forecast, e.g. "500 in 12 weeks" next to "~334 in 90 days").
       summaryAr:
-          'بمعدل $safeDaily تمرين يومياً، التوقع للوصول إلى $targetElo Elo خلال $weeks أسابيع (توقّع 90 يوماً: ~$projected90d).',
+          '${_arLessonsPerDay(safeDaily)} تُنهي ما تبقّى من المنهج خلال ${_arWeeks(weeks)} تقريباً. تقييمك المتوقّع بعد 90 يوماً: ~$projected90d Elo (هدفك التالي: $targetElo).',
       summaryEn:
-          'At $safeDaily sessions/day, projected to reach $targetElo Elo in $weeks weeks (90-day forecast: ~$projected90d).',
+          'At $safeDaily ${safeDaily == 1 ? 'lesson' : 'lessons'}/day you finish the remaining curriculum in about $weeks weeks. 90-day rating forecast: ~$projected90d Elo (next goal: $targetElo).',
     );
+  }
+
+  static String _arLessonsPerDay(int n) {
+    if (n == 1) return 'بدرس واحد يومياً';
+    if (n == 2) return 'بدرسين يومياً';
+    if (n <= 10) return 'بـ $n دروس يومياً';
+    return 'بـ $n درساً يومياً';
+  }
+
+  static String _arWeeks(int n) {
+    if (n == 1) return 'أسبوع واحد';
+    if (n == 2) return 'أسبوعين';
+    if (n <= 10) return '$n أسابيع';
+    return '$n أسبوعاً';
   }
 
   static String classifySkillTierSlug(int elo) {

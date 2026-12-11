@@ -122,8 +122,9 @@ class _BoardVisionScreenState extends ConsumerState<BoardVisionScreen> {
         child: LayoutBuilder(
           builder: (context, c) {
             final isPhonePortrait = c.maxWidth < 600;
+            // Portrait: full width, capped so the controls stay visible.
             final boardSize = isPhonePortrait
-                ? c.maxWidth
+                ? math.min(c.maxWidth, c.maxHeight * 0.62)
                 : math
                     .min(c.maxWidth - 24, c.maxHeight * 0.48)
                     .clamp(200.0, 420.0);
@@ -190,7 +191,7 @@ class _BoardVisionScreenState extends ConsumerState<BoardVisionScreen> {
                             children: [
                               ChessBoardWrapper(
                                 size: boardSize,
-                                edgeToEdge: isPhonePortrait,
+                                edgeToEdge: isPhonePortrait && boardSize >= c.maxWidth - 1,
                                 gameData: GameData(
                                   playerSide: PlayerSide.none,
                                   sideToMove: Side.white,
@@ -338,9 +339,15 @@ class RankTestCard {
 }
 
 /// Builds a 10-position Rank Test deck from the opening repertoire catalog.
-List<RankTestCard> buildRankTestDeck({int maxPositions = 10}) {
+/// Lines are shuffled ([random]) so the test is not the same memorisable
+/// sequence every time; pass a seeded [random] for deterministic tests.
+List<RankTestCard> buildRankTestDeck({
+  int maxPositions = 10,
+  math.Random? random,
+}) {
   final cards = <RankTestCard>[];
-  for (final line in kOpeningLines) {
+  final lines = List.of(kOpeningLines)..shuffle(random ?? math.Random());
+  for (final line in lines) {
     if (cards.length >= maxPositions) break;
     Position pos = Chess.initial;
     String? targetFen;
@@ -407,6 +414,20 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
     }
   }
 
+  /// SAN of the card's expected move (shown after a miss).
+  static String? _bookMoveSan(RankTestCard card) {
+    try {
+      final pos = Chess.fromSetup(Setup.parseFen(card.fen));
+      final mv = Move.parse(card.expectedUci);
+      if (mv == null) return null;
+      final norm = mv is NormalMove ? pos.normalizeMove(mv) : mv;
+      if (!pos.isLegal(norm)) return null;
+      return pos.makeSan(norm).$2;
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _onMove(Move m) {
     if (_answered || !_pos.isLegal(m)) return;
     final norm = m is NormalMove ? _pos.normalizeMove(m) : m;
@@ -457,8 +478,9 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
         child: LayoutBuilder(
           builder: (context, c) {
             final isPhonePortrait = c.maxWidth < 600;
+            // Portrait: full width, capped so the controls stay visible.
             final boardSize = isPhonePortrait
-                ? c.maxWidth
+                ? math.min(c.maxWidth, c.maxHeight * 0.62)
                 : math
                     .min(c.maxWidth - 24, c.maxHeight * 0.48)
                     .clamp(200.0, 420.0);
@@ -489,7 +511,7 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
                       Center(
                         child: ChessBoardWrapper(
                           size: boardSize,
-                          edgeToEdge: isPhonePortrait,
+                          edgeToEdge: isPhonePortrait && boardSize >= c.maxWidth - 1,
                           gameData: gd,
                           orientation: card.playerSide,
                           boardTheme: settings.boardTheme,
@@ -543,6 +565,18 @@ class _RankTestScreenState extends ConsumerState<RankTestScreen> {
                                               : AppColors.coral,
                                         ),
                                       ),
+                                      if (!_lastOk &&
+                                          _bookMoveSan(card) != null) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          isAr
+                                              ? 'نقلة الخطة: ${_bookMoveSan(card)}'
+                                              : 'Book move: ${_bookMoveSan(card)}',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
                                       const SizedBox(height: 2),
                                       Text(isAr ? card.hintAr : card.hintEn),
                                     ],

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -407,6 +407,23 @@ class MpJoinRoomRequest(StrictModel):
     display_name: str | None = Field(default=None, max_length=48)
 
 
+class MpGameActionRequest(StrictModel):
+    """REST fallback for in-game actions when a WebSocket cannot be opened."""
+
+    type: Literal[
+        "move",
+        "resign",
+        "abort",
+        "offer_draw",
+        "accept_draw",
+        "decline_draw",
+        "claim_timeout",
+        "offer_rematch",
+        "accept_rematch",
+    ]
+    uci: str | None = Field(default=None, min_length=4, max_length=5, pattern=r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+
+
 class MpQueueRequest(StrictModel):
     time_control_ms: int = Field(default=300_000, ge=30_000, le=3_600_000)
     increment_ms: int = Field(default=0, ge=0, le=60_000)
@@ -432,6 +449,41 @@ class CreateClubRequest(StrictModel):
 
 class ClubMessageRequest(StrictModel):
     body: str = Field(..., min_length=1, max_length=400)
+
+
+BossStageWire = Literal["hex_king", "alien_pawn", "arcane_boss", "alien_ufo", "the_wall"]
+
+
+class BossChallengeCreateRequest(StrictModel):
+    to_user_id: str = Field(..., min_length=2, max_length=64)
+    stage_id: BossStageWire
+    # Sender's best record on the stage at the time of the challenge.
+    stars: int = Field(default=0, ge=0, le=3)
+    best_turns: int = Field(default=0, ge=0, le=999)
+
+
+class BossRecordReport(StrictModel):
+    stage_id: BossStageWire
+    stars: int = Field(..., ge=0, le=3)
+    best_turns: int = Field(default=0, ge=0, le=999)
+
+
+class PuzzleShareCreateRequest(StrictModel):
+    to_user_id: str = Field(..., min_length=2, max_length=64)
+    puzzle_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-:.]+$")
+    fen: str = Field(..., min_length=10, max_length=100)
+    moves_uci: list[Annotated[str, Field(min_length=4, max_length=5, pattern=r"^[a-h][1-8][a-h][1-8][qrbnQRBN]?$")]] = Field(
+        ..., min_length=2, max_length=40
+    )
+    rating: int = Field(default=0, ge=0, le=4000)
+    themes: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=12)
+
+
+class PuzzleShareResultRequest(StrictModel):
+    solved: bool
+    wrong_moves: int = Field(default=0, ge=0, le=50)
+    revealed: bool = False
+    time_ms: int = Field(default=0, ge=0, le=3_600_000)
 
 
 class OAuthGoogleRequest(StrictModel):

@@ -138,7 +138,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify zero duplicate logo on first Onboarding screen!
-    expect(find.byType(ChessMindBrandLogo), findsOneWidget);
+    // Minimal Lotus-style first screen: no duplicate logo (none at all).
+    expect(find.byType(ChessMindBrandLogo), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('onboarding_primary')));
+    await tester.pumpAndSettle();
 
     // Navigate via `اختبر مستواي` (which uses `context.go('/placement')`, an empty stack!)
     final placementFinder = find.widgetWithText(OutlinedButton, 'اختبر مستواي');

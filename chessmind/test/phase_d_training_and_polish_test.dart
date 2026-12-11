@@ -108,7 +108,7 @@ void main() {
       expect(blackLines.every((l) => l.side == Side.black), isTrue);
     });
 
-    test('classifyOpeningConfidence maps 4 states & Flash drill errors push to Mistake Bucket', () async {
+    test('classifyOpeningConfidence maps 4 states & learn-phase errors stay out of Mistake Bucket', () async {
       expect(classifyOpeningConfidence(null), OpeningConfidenceState.newCard);
       expect(
         classifyOpeningConfidence(const FlashCardProgress(lineId: 'a', totalReviews: 0)),
@@ -156,8 +156,12 @@ void main() {
       expect(wrongMove, isNotNull);
       await ctrl.onFlashUserMove(wrongMove!);
 
+      // A never-learned line starts in the learn phase: errors there are
+      // part of learning and must NOT create personal mistake cards
+      // (old behaviour = audit bug A3-c). Mistakes on *learned* lines are
+      // covered by qa_h_openings_training_test ("a real mistake lapses...").
       final stats = container.read(userStatsProvider);
-      expect(stats.mistakeCards.values.any((c) => c.bucket == MistakeBucket.mistake), isTrue);
+      expect(stats.mistakeCards.values.where((c) => c.bucket == MistakeBucket.mistake), isEmpty);
     });
 
     test('Forgiving Streak Score can recover yesterday once and prevents same-day repeat', () async {
@@ -198,6 +202,47 @@ void main() {
       expect(after.canRecoverYesterdayAt(now), isFalse);
       // Second recovery attempt on the same day must be rejected.
       expect(notifier.recoverYesterdayStreak(now: now), isFalse);
+    });
+
+    test('Streak recovery cannot be chained day after day without training', () {
+      final today = DateTime(2026, 12, 10, 12);
+      String k(int daysAgo) =>
+          UserStats.dateKey(today.subtract(Duration(days: daysAgo)));
+
+      // Day-before-yesterday was a recovered (not trained) day and a recovery
+      // happened yesterday: must not be recoverable again.
+      expect(
+        PlayerRarityCalculator.canRecoverYesterday(
+          streakScore: 6,
+          lastTrainedDateKey: k(2),
+          todayDateKey: k(0),
+          dailyActivity: {k(3): 1, k(2): 1},
+          lastRecoveryDateKey: k(1),
+        ),
+        isFalse,
+      );
+      // Two missed days in a row cannot be recovered.
+      expect(
+        PlayerRarityCalculator.canRecoverYesterday(
+          streakScore: 6,
+          lastTrainedDateKey: k(3),
+          todayDateKey: k(0),
+          dailyActivity: {k(3): 1},
+          lastRecoveryDateKey: null,
+        ),
+        isFalse,
+      );
+      // Training today keeps the offer for a single missed yesterday.
+      expect(
+        PlayerRarityCalculator.canRecoverYesterday(
+          streakScore: 6,
+          lastTrainedDateKey: k(0),
+          todayDateKey: k(0),
+          dailyActivity: {k(2): 1, k(0): 1},
+          lastRecoveryDateKey: null,
+        ),
+        isTrue,
+      );
     });
 
     testWidgets('StarburstCelebrationOverlay, SessionSummaryDialog, ProfileScreen & OpeningsScreen render cleanly at 390x844', (tester) async {
@@ -294,7 +339,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.auto_awesome_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.playlist_add_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

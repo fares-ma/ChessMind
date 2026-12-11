@@ -7,13 +7,22 @@ import '../../core/config/app_edition.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
+import '../../core/platform/platform_compat.dart';
 import '../../core/services/daily_reminder_service.dart';
 import '../../core/services/external_ai_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
+import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../account/connect_accounts_sheet.dart';
+import '../../core/audio/app_haptics.dart';
+import '../../core/audio/audio_mix.dart';
+import '../../core/audio/chess_sound_service.dart';
+import '../../core/audio/review_voice/review_voice_pack.dart';
+import '../../core/audio/review_voice/review_voice_samples.dart';
+import '../../core/audio/voice_coach_service.dart';
+import 'board_style_picker.dart';
 
 /// Pure Lotus Monochrome Settings Screen — uses official Lotus Chess 4.0.6
 /// Arabic & English terminology, zero developer jargon on the main surface,
@@ -88,10 +97,60 @@ class SettingsScreen extends ConsumerWidget {
     AppStrings s,
   ) async {
     final json = ref.read(userStatsProvider.notifier).exportBackupJson();
-    await Clipboard.setData(ClipboardData(text: json));
+    var copied = true;
+    try {
+      await Clipboard.setData(ClipboardData(text: json));
+    } catch (_) {
+      // Web browsers may block clipboard writes (no focus / permission).
+      copied = false;
+    }
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(s.backupCopied)),
+    if (copied) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(s.backupCopied)),
+      );
+      return;
+    }
+    final isAr = ref.read(settingsProvider).isArabic;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isAr ? 'انسخ النسخة الاحتياطية' : 'Copy your backup'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isAr
+                    ? 'لم يسمح المتصفح بالنسخ التلقائي. حدّد النص بالكامل وانسخه، ثم احفظه في مكان آمن.'
+                    : 'Your browser blocked automatic copying. Select all of the text below, copy it, and keep it somewhere safe.',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: SelectableText(
+                      json,
+                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.confirm),
+          ),
+        ],
+      ),
     );
   }
 
@@ -111,6 +170,7 @@ class SettingsScreen extends ConsumerWidget {
             controller: textCtrl,
             minLines: 4,
             maxLines: 8,
+            textDirection: TextDirection.ltr,
             decoration: InputDecoration(
               hintText: s.pasteBackupHint,
               border: const OutlineInputBorder(),
@@ -167,49 +227,24 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  LotusSectionHeader(
-                    title: isAr ? 'ألوان الرقعة' : 'Board colors',
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: BoardThemeOption.values.map((opt) {
-                      return ChoiceChip(
-                        avatar: Container(
-                          width: 18,
-                          height: 18,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(4),
-                            gradient: LinearGradient(
-                              colors: [
-                                opt.scheme.lightSquare,
-                                opt.scheme.darkSquare,
-                              ],
-                            ),
-                          ),
-                        ),
-                        label: Text(opt.label(isAr)),
-                        selected: settings.boardTheme == opt,
-                        onSelected: (_) => ctrl.setBoardTheme(opt),
+                  BoardStylePicker(
+                    isArabic: isAr,
+                    boardTheme: settings.boardTheme,
+                    pieceSet: settings.pieceSet,
+                    onBoardTheme: (opt) {
+                      appHaptic(ref);
+                      ctrl.setBoardTheme(opt);
+                    },
+                    onPieceSet: (opt) {
+                      appHaptic(ref);
+                      ChessBoardWrapper.preloadPieceSet(
+                        opt,
+                        MediaQuery.maybeDevicePixelRatioOf(ctx),
                       );
-                    }).toList(),
+                      ctrl.setPieceSet(opt);
+                    },
                   ),
-                  const SizedBox(height: 18),
-                  LotusSectionHeader(
-                    title: isAr ? 'القطع' : 'Pieces',
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: PieceSetOption.values.map((opt) {
-                      return ChoiceChip(
-                        label: Text(opt.label(isAr)),
-                        selected: settings.pieceSet == opt,
-                        onSelected: (_) => ctrl.setPieceSet(opt),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 22),
                   LotusSectionHeader(
                     title: isAr ? 'لون التطبيق' : 'App color',
                   ),
@@ -225,7 +260,7 @@ class SettingsScreen extends ConsumerWidget {
                         label: Text(accent.label(isAr)),
                         selected: settings.accentTheme == accent,
                         onSelected: (_) {
-                          HapticFeedback.selectionClick();
+                          appHaptic(ref);
                           ctrl.setAccentTheme(accent);
                         },
                       );
@@ -248,7 +283,7 @@ class SettingsScreen extends ConsumerWidget {
                         label: Text(iconOpt.label(isAr)),
                         selected: selected,
                         onSelected: (_) async {
-                          HapticFeedback.selectionClick();
+                          appHaptic(ref);
                           final applied = await ctrl.setAppIcon(iconOpt);
                           if (!ctx.mounted) return;
                           Navigator.of(ctx).pop();
@@ -292,6 +327,10 @@ class SettingsScreen extends ConsumerWidget {
     final isDark = theme.brightness == Brightness.dark;
     final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
 
+    // Local notifications are only wired natively on Android / iOS; on web and
+    // desktop the switch would silently do nothing.
+    final remindersSupported = isAndroidPlatform || isIosPlatform;
+
     final themeIndex = switch (settings.themeMode) {
       ThemeMode.system => 0,
       ThemeMode.light => 1,
@@ -313,6 +352,7 @@ class SettingsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(
           isAr ? 'الإعدادات' : 'Settings',
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
@@ -356,7 +396,7 @@ class SettingsScreen extends ConsumerWidget {
                     icon: Icons.palette_outlined,
                     title: isAr ? 'نمط الرقعة والأيقونة' : 'Board style & App icon',
                     subtitle:
-                        '${settings.boardTheme.label(isAr)} • ${settings.accentTheme.label(isAr)} • ${settings.appIcon.label(isAr)}',
+                        '${settings.boardTheme.label(isAr)} • ${settings.pieceSet.label(isAr)} • ${settings.accentTheme.label(isAr)}',
                     onTap: () => _openBoardStyleSheet(context, ref),
                   ),
                 ],
@@ -371,8 +411,7 @@ class SettingsScreen extends ConsumerWidget {
               LotusGroupedList(
                 children: [
                   LotusListRow(
-                    icon: Icons.auto_awesome_rounded,
-                    iconColor: AppColors.emerald,
+                    icon: Icons.route_outlined,
                     title: isAr
                         ? 'التدريب التلقائي الموجّه'
                         : 'Auto-Pilot Guided Coach',
@@ -392,6 +431,19 @@ class SettingsScreen extends ConsumerWidget {
                       onChanged: ctrl.setSoundEnabled,
                     ),
                   ),
+                  if (settings.soundEnabled)
+                    _AudioVolumeRow(
+                      key: const ValueKey('settings-sfx-volume'),
+                      icon: Icons.music_note_rounded,
+                      label: isAr ? 'مستوى المؤثرات' : 'Effects volume',
+                      value: ref.watch(audioMixProvider).sfxVolume,
+                      onChanged: ref.read(audioMixProvider.notifier).setSfxVolume,
+                      onChangeEnd: (_) => ref.read(soundServiceProvider).play(
+                            ChessSoundType.move,
+                            soundEnabled: true,
+                            hapticsEnabled: false,
+                          ),
+                    ),
                   LotusListRow(
                     icon: Icons.record_voice_over_outlined,
                     title: isAr ? 'التعليق الصوتي' : 'Voice-over',
@@ -403,6 +455,24 @@ class SettingsScreen extends ConsumerWidget {
                       onChanged: ctrl.setVoiceCoachEnabled,
                     ),
                   ),
+                  if (isAr)
+                    LotusListRow(
+                      key: const ValueKey('settings-coach-dialect'),
+                      icon: Icons.forum_rounded,
+                      title: 'لهجة المدرب',
+                      subtitle: settings.coachEgyptian
+                          ? 'عامية مصرية (الصوت المسجّل فصحى)'
+                          : 'فصحى مبسّطة',
+                      trailing: SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('فصحى')),
+                          ButtonSegment(value: true, label: Text('عامية')),
+                        ],
+                        selected: {settings.coachEgyptian},
+                        onSelectionChanged: (v) => ctrl.setCoachEgyptian(v.first),
+                      ),
+                    ),
                   if (settings.voiceCoachEnabled)
                     LotusListRow(
                       icon: Icons.play_circle_outline_rounded,
@@ -412,15 +482,39 @@ class SettingsScreen extends ConsumerWidget {
                         onChanged: ctrl.setVoiceAutoRead,
                       ),
                     ),
+                  if (settings.voiceCoachEnabled)
+                    _AudioVolumeRow(
+                      key: const ValueKey('settings-voice-volume'),
+                      icon: Icons.record_voice_over_rounded,
+                      label: isAr ? 'مستوى صوت المدرب' : 'Voice volume',
+                      value: ref.watch(audioMixProvider).voiceVolume,
+                      onChanged: ref.read(audioMixProvider.notifier).setVoiceVolume,
+                    ),
+                  if (settings.voiceCoachEnabled)
+                    LotusListRow(
+                      icon: Icons.reviews_outlined,
+                      title: isAr ? 'تجربة مراجعة المباراة الصوتية' : 'Preview voiced game review',
+                      subtitle: isAr
+                          ? 'المدرب يعلّق على نقلاتك بصوت مسجّل، دون إنترنت'
+                          : 'The coach narrates your moves with recorded clips, offline',
+                      onTap: () async {
+                        appHaptic(ref);
+                        final pack = await ReviewVoicePack.load(isAr ? 'ar' : 'en');
+                        final script = ReviewVoiceSamples.sample(
+                          isArabic: isAr,
+                          has: pack?.has ?? (_) => false,
+                        );
+                        await ref.read(voiceCoachProvider).speakNarration(script);
+                      },
+                    ),
                   LotusListRow(
                     icon: Icons.graphic_eq_rounded,
-                    iconColor: AppColors.iosBlue,
                     title: isAr ? 'تجربة صوت المدرب' : 'Preview Voice Coach',
                     subtitle: isAr
                         ? 'اسمع التعليق الصوتي الجديد بالعربية الفصحى أو الإنجليزية'
                         : 'Listen to the updated offline coach voice sample',
                     onTap: () {
-                      HapticFeedback.selectionClick();
+                      appHaptic(ref);
                       ref.read(soundServiceProvider).playVoiceClip(
                             'welcome_coach',
                             isArabic: isAr,
@@ -570,12 +664,16 @@ class SettingsScreen extends ConsumerWidget {
                   LotusListRow(
                     icon: Icons.notifications_outlined,
                     title: isAr ? 'الإشعارات' : 'Notifications',
-                    subtitle: settings.dailyReminderEnabled
+                    subtitle: !remindersSupported
+                        ? (isAr
+                            ? 'التذكير اليومي متاح في تطبيق أندرويد وiOS'
+                            : 'Daily reminders are available in the Android & iOS apps')
+                        : settings.dailyReminderEnabled
                         ? '${settings.dailyReminderHour.toString().padLeft(2, '0')}:${settings.dailyReminderMinute.toString().padLeft(2, '0')}'
                         : (isAr ? 'تذكير يومي وتنبيهات تحليل المباريات' : 'Daily reminders & game analysis alerts'),
                     trailing: Switch.adaptive(
-                      value: settings.dailyReminderEnabled,
-                      onChanged: (enabled) async {
+                      value: remindersSupported && settings.dailyReminderEnabled,
+                      onChanged: !remindersSupported ? null : (enabled) async {
                         final svc = ref.read(dailyReminderServiceProvider);
                         if (enabled) {
                           ctrl.setDailyReminder(enabled: true);
@@ -605,7 +703,7 @@ class SettingsScreen extends ConsumerWidget {
                       },
                     ),
                   ),
-                  if (settings.dailyReminderEnabled)
+                  if (remindersSupported && settings.dailyReminderEnabled)
                     LotusListRow(
                       icon: Icons.schedule_rounded,
                       title: isAr ? 'وقت التذكير اليومي' : 'Daily reminder time',
@@ -631,7 +729,7 @@ class SettingsScreen extends ConsumerWidget {
                         },
                       ),
                     ),
-                  if (settings.dailyReminderEnabled)
+                  if (remindersSupported && settings.dailyReminderEnabled)
                     LotusListRow(
                       icon: Icons.notifications_active_outlined,
                       title: isAr ? 'تجربة الإشعار الآن' : 'Send Test Notification',
@@ -679,13 +777,15 @@ class SettingsScreen extends ConsumerWidget {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: AppColors.emerald.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(11),
+                            color: isDark
+                                ? AppColors.darkSurfaceElevated
+                                : AppColors.lightSurfaceElevated,
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.memory_rounded,
-                            color: AppColors.emerald,
-                            size: 20,
+                            color: theme.colorScheme.onSurface,
+                            size: 19,
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -702,8 +802,8 @@ class SettingsScreen extends ConsumerWidget {
                               const SizedBox(height: 2),
                               Text(
                                 isAr
-                                    ? '983,404 افتتاح • 181,309 لغز • 162 درساً (أوفلاين 100%)'
-                                    : '983,404 openings • 181,309 puzzles • 162 lessons (100% offline)',
+                                    ? 'الافتتاحيات والألغاز والدروس تعمل دون إنترنت'
+                                    : 'Openings, puzzles and lessons work offline',
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: muted,
                                   fontSize: 12,
@@ -841,9 +941,11 @@ class SettingsScreen extends ConsumerWidget {
                                 content: Text(
                                   res.success
                                       ? (isAr
-                                          ? '${res.data!.stockfishVersion} • ${res.data!.puzzlesCount} لغز'
-                                          : '${res.data!.stockfishVersion} • ${res.data!.puzzlesCount} puzzles')
-                                      : (res.error?.message ?? (isAr ? 'غير متصل بالسيرفر' : 'Offline')),
+                                          ? 'متصل بالسيرفر ✓ — ${res.data!.stockfishVersion}'
+                                          : 'Server connected ✓ — ${res.data!.stockfishVersion}')
+                                      : (isAr
+                                          ? 'تعذّر الوصول إلى السيرفر. تحقّق من الرابط والاتصال.'
+                                          : 'Can’t reach the server. Check the URL and your connection.'),
                                 ),
                               ),
                             );
@@ -883,7 +985,7 @@ class SettingsScreen extends ConsumerWidget {
                         ),
                       ),
                       ListTile(
-                        leading: const Icon(Icons.auto_awesome_outlined, size: 20),
+                        leading: const Icon(Icons.key_outlined, size: 20),
                         title: Text(
                           isAr ? 'مفتاح ذكاء اصطناعي خارجي (اختياري)' : 'External AI Coach Key (Optional)',
                         ),
@@ -1014,14 +1116,28 @@ class SettingsScreen extends ConsumerWidget {
                           child: Text(isAr ? 'إلغاء' : 'Cancel'),
                         ),
                         FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.coral,
+                            foregroundColor: Colors.white,
+                          ),
                           onPressed: () => Navigator.of(ctx).pop(true),
-                          child: Text(isAr ? 'تأكيد' : 'Confirm'),
+                          child: Text(isAr ? 'مسح التقدّم' : 'Erase progress'),
                         ),
                       ],
                     ),
                   );
                   if (ok == true) {
                     ref.read(userStatsProvider.notifier).resetAll();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          isAr
+                              ? 'تم مسح التقدّم على هذا الجهاز.'
+                              : 'Progress erased on this device.',
+                        ),
+                      ),
+                    );
                   }
                 },
                 icon: const Icon(Icons.delete_outline_rounded, size: 19),
@@ -1030,6 +1146,64 @@ class SettingsScreen extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Volume slider row of the Sound & Training section.
+class _AudioVolumeRow extends StatelessWidget {
+  const _AudioVolumeRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.onChangeEnd,
+  });
+
+  final IconData icon;
+  final String label;
+  final double value;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 8, 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurface),
+          const SizedBox(width: 12),
+          Flexible(
+            flex: 2,
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            flex: 3,
+            child: Slider.adaptive(
+              value: value.clamp(0.0, 1.0),
+              divisions: 20,
+              label: '${(value * 100).round()}%',
+              onChanged: onChanged,
+              onChangeEnd: onChangeEnd,
+            ),
+          ),
+          SizedBox(
+            width: 40,
+            child: Text(
+              '${(value * 100).round()}%',
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
     );
   }

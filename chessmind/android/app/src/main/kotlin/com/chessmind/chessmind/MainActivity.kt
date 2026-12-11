@@ -71,23 +71,33 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
     private fun captureIncomingIntent(intent: Intent?) {
         val uri = intent?.dataString
+        // Always keep the value pending and clear it only once Dart confirms it
+        // handled the live call. On a cold start (e.g. process death while the
+        // user was in the browser) the channel exists before the Dart isolate
+        // runs, so a fire-and-forget invoke is silently dropped and the OAuth
+        // code / notification route was lost. If the message is dropped or no
+        // handler is registered yet, consumePending*() picks it up later.
         if (uri != null && uri.startsWith("chessmind://auth", ignoreCase = true)) {
-            val ch = oauthChannel
-            if (ch != null) {
-                ch.invokeMethod("onCallback", uri)
-            } else {
-                pendingOAuthCallbackUri = uri
-            }
+            pendingOAuthCallbackUri = uri
+            oauthChannel?.invokeMethod("onCallback", uri, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    if (pendingOAuthCallbackUri == uri) pendingOAuthCallbackUri = null
+                }
+                override fun error(code: String, msg: String?, details: Any?) {}
+                override fun notImplemented() {}
+            })
         }
         val notifRoute = intent?.getStringExtra(DailyReminderReceiver.EXTRA_NOTIFICATION_ROUTE)
         if (!notifRoute.isNullOrBlank()) {
             intent.removeExtra(DailyReminderReceiver.EXTRA_NOTIFICATION_ROUTE)
-            val ch = reminderChannel
-            if (ch != null) {
-                ch.invokeMethod("onNotificationRoute", notifRoute)
-            } else {
-                pendingNotificationRoute = notifRoute
-            }
+            pendingNotificationRoute = notifRoute
+            reminderChannel?.invokeMethod("onNotificationRoute", notifRoute, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    if (pendingNotificationRoute == notifRoute) pendingNotificationRoute = null
+                }
+                override fun error(code: String, msg: String?, details: Any?) {}
+                override fun notImplemented() {}
+            })
         }
     }
 

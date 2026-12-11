@@ -13,11 +13,11 @@ import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../account/auto_blunder_service.dart';
 import '../account/chess_accounts_service.dart';
-import '../account/connect_accounts_sheet.dart';
 import '../account/guided_coach_plan.dart';
 import '../account/player_calibration_service.dart';
 import '../review/online_import_service.dart';
 import '../train/placement_and_roadmap.dart';
+import 'auth_error_text.dart';
 
 /// Impeccable Pure Lotus First-Launch Onboarding:
 /// - Step 0: Direct Welcome + Instant Chess.com / Lichess Calibration (or 1-tap Stage 1 / 8-position Placement Test).
@@ -31,7 +31,8 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 }
 
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
-  int _step = 0; // 0: Connect or Start, 1: Calibrated Reveal, 2: Optional Email Auth
+  int _step = 0; // 0: Connect, 1: Calibrated Reveal, 2: Optional Email Auth, 3: Start choice
+  int _stepBeforeAuth = 0; // where "back" returns to from the email step
   String _platform = 'chesscom';
   final _handleCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
@@ -60,8 +61,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       setState(() {
         _isError = true;
         _statusMessage = isAr
-            ? 'اكتب اسم حسابك أولاً، أو ابدأ كمبتدئ بالأسفل.'
-            : 'Enter your username first, or start from Stage 1 below.';
+            ? 'اكتب اسم المستخدم أولاً، أو اختر طريقة أخرى للبدء بالأسفل.'
+            : 'Type your username first, or choose another way to start below.';
       });
       return;
     }
@@ -183,6 +184,62 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
+  /// "Let me pick my level": a short self-assessment for players who neither
+  /// want to link an account nor take the placement test.
+  Future<void> _pickLevelManually(bool isAr) async {
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isAr ? 'ما الذي يصفك أكثر؟' : 'Which describes you best?',
+                style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                isAr
+                    ? 'يمكنك تغيير مستواك لاحقاً من أي قسم في المسار.'
+                    : 'You can switch sections on the path at any time.',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 14),
+              for (final level in kSelfAssessedLevels) ...[
+                _StartPathTile(
+                  key: ValueKey('self_level_${level.elo}'),
+                  icon: level.icon,
+                  title: level.title(isAr),
+                  subtitle: isAr
+                      ? 'تقييم تقريبي ${level.elo}'
+                      : 'Approx. rating ${level.elo}',
+                  enabled: true,
+                  onTap: () => Navigator.of(ctx).pop(level.elo),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    ref.read(userStatsProvider.notifier).saveOnlineCalibrationElo(picked);
+    setState(() {
+      _estimatedElo = picked;
+      _statusMessage = null;
+      _isError = false;
+      _step = 1;
+    });
+  }
+
   Future<void> _continueAsGuest() async {
     setState(() => _busy = true);
     ref.read(settingsProvider.notifier).completeOnboarding();
@@ -238,10 +295,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     if (!res.success || res.data == null) {
       setState(() {
         _isError = true;
-        _statusMessage = res.error?.message ??
-            (isAr
-                ? 'تعذّر الاتصال بالسيرفر — تم حفظ الاسم محلياً ويمكنك المتابعة فوراً أوفلاين.'
-                : 'Server unreachable — saved locally and you can start offline right away.');
+        _statusMessage = authErrorText(
+          res.error,
+          isAr: isAr,
+          action: _isLoginTab ? AuthAction.login : AuthAction.register,
+        );
       });
       return;
     }
@@ -277,7 +335,19 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
 
-    return Scaffold(
+    // System / browser back inside onboarding steps returns one step instead
+    // of leaving the app.
+    return PopScope(
+      canPop: _step == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _busy) return;
+        setState(() {
+          _statusMessage = null;
+          _isError = false;
+          _step = _step == 2 ? _stepBeforeAuth : 0;
+        });
+      },
+      child: Scaffold(
       body: SafeArea(
         child: WideReadingColumn(
           maxWidth: 560,
@@ -295,7 +365,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                             ? null
                             : () => setState(() {
                                   _statusMessage = null;
-                                  _step = 0;
+                                  _isError = false;
+                                  // From the email step, go back to wherever
+                                  // the player came from (start or reveal).
+                                  _step = _step == 2 ? _stepBeforeAuth : 0;
                                 }),
                         icon: const Icon(Icons.arrow_back_rounded, size: 21),
                         visualDensity: VisualDensity.compact,
@@ -368,6 +441,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               isDark,
                               muted,
                             ),
+                          3 => _buildStep3StartChoice(
+                              context,
+                              isAr,
+                              theme,
+                              muted,
+                            ),
                           1 => _buildStep1CalibratedReveal(
                               context,
                               settings,
@@ -392,6 +471,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -404,199 +484,178 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   ) {
     final hasTypedHandle = _handleCtrl.text.trim().isNotEmpty;
 
+    // Minimal, Lotus-style first screen: one sentence, one field, the
+    // platform switch, one primary action and a small sign-in link.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Center(child: ChessMindBrandLogo(size: 58)),
-        const SizedBox(height: 18),
+        const SizedBox(height: 40),
         Text(
           isAr
-              ? 'ابدأ من مستواك الحقيقي، لا من الصفر.'
-              : 'Start at your real level, not square one.',
-          textAlign: TextAlign.center,
+              ? 'أدخل اسم حسابك على الإنترنت،\nونحن نتولّى الباقي.'
+              : 'Just enter your online account,\nwe\u2019ll take care of the rest.',
           style: theme.textTheme.headlineSmall?.copyWith(
             fontWeight: FontWeight.w800,
-            fontSize: 25,
-            height: 1.25,
-            letterSpacing: -0.4,
+            fontSize: 24,
+            height: 1.35,
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          isAr
-              ? 'اربط حسابك لنقرأ تقييمك وآخر 50 مباراة ونضعك في مرحلتك المناسبة تلقائياً — أو ابدأ مباشرة.'
-              : 'Link your account to read your rating and last 50 games and jump straight to your stage — or start right away.',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: muted,
-            height: 1.45,
+        const SizedBox(height: 28),
+        TextField(
+          key: const ValueKey('onboarding_handle_field'),
+          controller: _handleCtrl,
+          textInputAction: TextInputAction.go,
+          onChanged: (_) => setState(() {
+            if (_isError) {
+              _isError = false;
+              _statusMessage = null;
+            }
+          }),
+          onSubmitted: (_) {
+            if (!_busy && _handleCtrl.text.trim().isNotEmpty) {
+              _linkOnlineHandle(isAr);
+            }
+          },
+          decoration: InputDecoration(
+            labelText: isAr ? 'اسم المستخدم' : 'Username',
           ),
         ),
-        const SizedBox(height: 24),
-
-        // Primary Account Calibration Surface
-        LotusElevatedCard(
-          padding: const EdgeInsets.all(18),
-          radius: 22,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LotusSegmentedTabs(
-                labels: const ['Chess.com', 'Lichess'],
-                selectedIndex: _platform == 'lichess' ? 1 : 0,
-                onChanged: (idx) => setState(() {
-                  _platform = idx == 1 ? 'lichess' : 'chesscom';
-                  _statusMessage = null;
-                  _isError = false;
-                }),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _handleCtrl,
-                textInputAction: TextInputAction.go,
-                onChanged: (_) => setState(() {
-                  if (_isError) {
-                    _isError = false;
-                    _statusMessage = null;
+        const SizedBox(height: 12),
+        LotusSegmentedTabs(
+          labels: const ['Chess.com', 'Lichess'],
+          selectedIndex: _platform == 'lichess' ? 1 : 0,
+          onChanged: (idx) => setState(() {
+            _platform = idx == 1 ? 'lichess' : 'chesscom';
+            _statusMessage = null;
+            _isError = false;
+          }),
+        ),
+        if (_statusMessage != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            _statusMessage!,
+            style: TextStyle(
+              color: _isError ? AppColors.coral : muted,
+              fontSize: 13,
+            ),
+          ),
+        ],
+        const SizedBox(height: 120),
+        FilledButton(
+          key: const ValueKey('onboarding_primary'),
+          onPressed: _busy
+              ? null
+              : () {
+                  if (hasTypedHandle) {
+                    _linkOnlineHandle(isAr);
+                  } else {
+                    setState(() {
+                      _statusMessage = null;
+                      _isError = false;
+                      _step = 3;
+                    });
                   }
-                }),
-                onSubmitted: (_) {
-                  if (!_busy) _linkOnlineHandle(isAr);
                 },
-                decoration: InputDecoration(
-                  hintText: _platform == 'lichess'
-                      ? (isAr ? 'اسم المستخدم على Lichess' : 'Lichess username')
-                      : (isAr
-                          ? 'اسم المستخدم على Chess.com'
-                          : 'Chess.com username'),
-                  prefixIcon: const Icon(Icons.person_search_rounded, size: 20),
+          child: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(
+                  hasTypedHandle
+                      ? (isAr ? 'متابعة' : 'Continue')
+                      : (isAr ? 'لا أملك حساباً' : 'I don\u2019t have an account'),
                 ),
-              ),
-              if (_statusMessage != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _statusMessage!,
-                  style: TextStyle(
-                    color: _isError ? AppColors.coral : AppColors.emerald,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        if (hasTypedHandle) {
-                          await _linkOnlineHandle(isAr);
-                        } else if (_platform == 'lichess') {
-                          await ConnectAccountsSheet.show(
-                            context,
-                            initialPlatform: 'lichess',
-                          );
-                          if (!mounted) return;
-                          final s = ref.read(settingsProvider);
-                          final st = ref.read(userStatsProvider);
-                          if (s.lichessUsername.isNotEmpty ||
-                              s.chessComUsername.isNotEmpty) {
-                            setState(() {
-                              _estimatedElo = st.effectiveElo;
-                              _importedGamesCount = st.savedGames.length;
-                              _step = 1;
-                            });
-                          }
-                        } else {
-                          await _linkOnlineHandle(isAr);
-                        }
-                      },
-                icon: _busy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        _platform == 'lichess' && !hasTypedHandle
-                            ? Icons.login_rounded
-                            : Icons.auto_graph_rounded,
-                        size: 19,
-                      ),
-                label: Text(
-                  _busy
-                      ? (isAr
-                          ? 'جارٍ معايرة مستواك ومبارياتك...'
-                          : 'Calibrating your level & games...')
-                      : (hasTypedHandle
-                          ? (isAr
-                              ? 'ربط الحساب وضبط مستواي تلقائياً'
-                              : 'Link & Auto-Calibrate Path')
-                          : (_platform == 'lichess'
-                              ? (isAr
-                                  ? 'تسجيل الدخول عبر Lichess (OAuth 2.0)'
-                                  : 'Sign in with Lichess (OAuth 2.0)')
-                              : (isAr
-                                  ? 'ربط حساب Chess.com'
-                                  : 'Link Chess.com Account'))),
-                ),
-              ),
-            ],
-          ),
         ),
-
-        const SizedBox(height: 16),
-
-        // Direct 1-tap alternatives (Zero survey friction!)
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () {
-                        ref
-                            .read(userStatsProvider.notifier)
-                            .saveOnlineCalibrationElo(100);
-                        _continueAsGuest();
-                      },
-                child: Text(
-                  isAr ? 'مبتدئ من الصفر (المرحلة 1)' : 'Start from Zero (Stage 1)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _busy ? null : () => context.go('/placement'),
-                icon: const Icon(Icons.bolt_rounded, size: 17),
-                label: Text(
-                  isAr ? 'اختبر مستواي' : 'Placement Test',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Center(
           child: TextButton(
+            key: const ValueKey('onboarding_sign_in_link'),
             onPressed: _busy
                 ? null
                 : () => setState(() {
                       _statusMessage = null;
-                      _isLoginTab = false;
+                      _isLoginTab = true;
+                      _stepBeforeAuth = 0;
                       _step = 2;
                     }),
-            child: Text(
-              isAr
-                  ? 'حساب جديد أو تسجيل الدخول بالبريد الإلكتروني'
-                  : 'Create account or Sign in with Email',
-              style: TextStyle(fontSize: 12.5, color: muted),
+            child: Text.rich(
+              TextSpan(
+                text: isAr
+                    ? 'استخدمت ChessMind من قبل؟ '
+                    : 'Used ChessMind before? ',
+                style: TextStyle(fontSize: 13, color: muted),
+                children: [
+                  TextSpan(
+                    text: isAr ? 'تسجيل الدخول' : 'Sign in',
+                    style: TextStyle(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+        ),
+      ],
+    );
+  }
+
+  /// "No account" → where to start. Three calm choices, nothing else.
+  Widget _buildStep3StartChoice(
+    BuildContext context,
+    bool isAr,
+    ThemeData theme,
+    Color muted,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text(
+          isAr ? 'من أين تحب أن تبدأ؟' : 'Where would you like to start?',
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+            fontSize: 24,
+          ),
+        ),
+        const SizedBox(height: 24),
+        _StartPathTile(
+          key: const ValueKey('onboarding_path_beginner'),
+          icon: Icons.school_outlined,
+          title: isAr ? 'مبتدئ من الصفر (المرحلة 1)' : 'Complete beginner (Stage 1)',
+          subtitle: isAr
+              ? 'ابدأ بالدرس الأول: كيف تتحرك القطع'
+              : 'Begin with lesson one: how the pieces move',
+          enabled: !_busy,
+          onTap: () {
+            ref.read(userStatsProvider.notifier).saveOnlineCalibrationElo(100);
+            _continueAsGuest();
+          },
+        ),
+        const SizedBox(height: 10),
+        _StartPathTile(
+          key: const ValueKey('onboarding_path_placement'),
+          icon: Icons.quiz_outlined,
+          title: isAr ? 'اختبر مستواي' : 'Test my level',
+          subtitle: isAr
+              ? '8 مواقف قصيرة تحدد نقطة بدايتك'
+              : '8 short positions set your starting point',
+          enabled: !_busy,
+          onTap: () => context.push('/placement'),
+        ),
+        const SizedBox(height: 10),
+        _StartPathTile(
+          key: const ValueKey('onboarding_path_pick_level'),
+          icon: Icons.tune_rounded,
+          title: isAr ? 'سأختار مستواي بنفسي' : 'Let me pick my level',
+          subtitle: isAr
+              ? 'اختر ما يصفك ونضبط البداية'
+              : 'Pick what describes you',
+          enabled: !_busy,
+          onTap: () => _pickLevelManually(isAr),
         ),
       ],
     );
@@ -900,7 +959,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         const SizedBox(height: 8),
         if (_verifiedProfile == null && _importedGamesCount == 0) ...[
           OutlinedButton.icon(
-            onPressed: _busy ? null : () => context.go('/placement'),
+            onPressed: _busy ? null : () => context.push('/placement'),
             icon: const Icon(Icons.bolt_rounded, size: 18),
             label: Text(
               isAr
@@ -916,6 +975,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               : () => setState(() {
                     _statusMessage = null;
                     _isLoginTab = false;
+                    _stepBeforeAuth = 1;
                     _step = 2;
                   }),
           child: Text(
@@ -1063,7 +1123,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         const SizedBox(height: 12),
         if (_verifiedProfile == null) ...[
           OutlinedButton.icon(
-            onPressed: _busy ? null : () => context.go('/placement'),
+            onPressed: _busy ? null : () => context.push('/placement'),
             icon: const Icon(Icons.bolt_rounded, size: 18),
             label: Text(
               isAr
@@ -1084,14 +1144,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
 /// Dedicated Account & Cloud Sync Management Screen (`/account-auth`).
 class AccountAuthScreen extends ConsumerStatefulWidget {
-  const AccountAuthScreen({super.key});
+  const AccountAuthScreen({super.key, this.initialMode = 0});
+
+  /// 0: sign in, 1: register, 2: recover with the one-time recovery code.
+  final int initialMode;
 
   @override
   ConsumerState<AccountAuthScreen> createState() => _AccountAuthScreenState();
 }
 
 class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
-  int _mode = 0; // 0: login, 1: register, 2: recover
+  late int _mode = widget.initialMode.clamp(0, 2); // 0: login, 1: register, 2: recover
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
@@ -1110,7 +1173,79 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
 
   static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
+  Future<void> _syncNow(bool isAr) async {
+    setState(() => _busy = true);
+    final res = await ref.read(userStatsProvider.notifier).syncNow();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            res.success
+                ? (isAr
+                    ? 'تمت مزامنة تقدّمك مع حسابك ✓'
+                    : 'Your progress is synced ✓')
+                : authErrorText(res.error, isAr: isAr, action: AuthAction.sync),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _deleteAccount(bool isAr) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isAr ? 'حذف الحساب نهائياً؟' : 'Delete account permanently?'),
+        content: Text(
+          isAr
+              ? 'سيتم حذف حسابك وكل بياناتك المتزامنة (التقدم، المباريات، الأصدقاء، الأندية) من الخادم ومن هذا الجهاز. لا يمكن التراجع عن ذلك.'
+              : 'Your account and all synced data (progress, games, friends, clubs) will be deleted from the server and this device. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'إلغاء' : 'Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.coral,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isAr ? 'حذف نهائياً' : 'Delete forever'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    final ok = await ref.read(userStatsProvider.notifier).deleteAccountAndData();
+    if (!mounted) return;
+    if (ok) {
+      // The dialog promised the data leaves this device too: also drop the
+      // account identity that lives in settings (name, linked usernames).
+      ref.read(settingsProvider.notifier).clearAccountIdentity();
+    }
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? (isAr ? 'تم حذف الحساب وكل بياناته.' : 'Account and all its data deleted.')
+                : (isAr
+                    ? 'تعذّر حذف الحساب — لم يتغيّر شيء. تحقّق من الاتصال وحاول مجدداً.'
+                    : 'Could not delete the account — nothing was changed. Check your connection and try again.'),
+          ),
+        ),
+      );
+  }
+
   Future<void> _submit(bool isAr) async {
+    final wasOnboarding = !ref.read(settingsProvider).hasCompletedOnboarding;
     final email = _emailCtrl.text.trim();
     final password = _passCtrl.text;
     if (!_emailPattern.hasMatch(email)) {
@@ -1175,7 +1310,17 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
     setState(() => _busy = false);
 
     if (!res.success || res.data == null) {
-      setState(() => _error = res.error?.message ?? (isAr ? 'تعذر تسجيل الدخول' : 'Auth failed'));
+      setState(
+        () => _error = authErrorText(
+          res.error,
+          isAr: isAr,
+          action: switch (_mode) {
+            0 => AuthAction.login,
+            1 => AuthAction.register,
+            _ => AuthAction.recover,
+          },
+        ),
+      );
       return;
     }
 
@@ -1186,13 +1331,24 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            isAr
-                ? 'تم تفعيل الحساب ومزامنة تقدمك بنجاح ✓'
-                : 'Account signed in & progress merged ✓',
+            switch (_mode) {
+              0 => isAr
+                  ? 'تم تسجيل الدخول ودمج تقدّمك ✓'
+                  : 'Signed in — your progress is merged ✓',
+              1 => isAr
+                  ? 'تم إنشاء حسابك وحفظ تقدّمك ✓'
+                  : 'Account created — your progress is saved ✓',
+              _ => isAr
+                  ? 'تم تعيين كلمة المرور الجديدة وتسجيل دخولك ✓'
+                  : 'New password set — you are signed in ✓',
+            },
           ),
         ),
       );
-      if (context.canPop()) {
+      ref.read(settingsProvider.notifier).completeOnboarding();
+      // Reached from first-run onboarding: popping would land back on the
+      // welcome flow although the player is now signed in.
+      if (!wasOnboarding && context.canPop()) {
         context.pop();
       } else {
         context.go('/train');
@@ -1208,6 +1364,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(
           isAr ? 'المزامنة السحابية عبر الأجهزة' : 'Cross-Device Cloud Sync',
           style: const TextStyle(fontWeight: FontWeight.w700),
@@ -1257,12 +1414,12 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                               color: Theme.of(context).hintColor,
                             ),
                           ),
-                          if (stats.lastSyncIso != null &&
-                              stats.lastSyncIso!.length >= 16)
+                          if (settings.isRegisteredAccount &&
+                              formatLocalSyncTime(stats.lastSyncIso) != null)
                             Padding(
                               padding: const EdgeInsets.only(top: 3),
                               child: Text(
-                                '${isAr ? 'آخر مزامنة' : 'Last sync'}: ${stats.lastSyncIso!.substring(0, 16).replaceFirst('T', ' ')}',
+                                '${isAr ? 'آخر مزامنة' : 'Last sync'}: ${formatLocalSyncTime(stats.lastSyncIso)}',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: AppColors.emerald,
@@ -1277,27 +1434,52 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
               ),
               const SizedBox(height: 16),
               if (settings.isRegisteredAccount) ...[
+                FilledButton.icon(
+                  key: const ValueKey('account_sync_now'),
+                  onPressed: _busy ? null : () => _syncNow(isAr),
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync_rounded, size: 19),
+                  label: Text(isAr ? 'مزامنة الآن' : 'Sync now'),
+                ),
+                const SizedBox(height: 10),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.coral,
                     side: const BorderSide(color: AppColors.coral),
                   ),
-                  onPressed: () async {
-                    await ref.read(userStatsProvider.notifier).logoutAccount();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            isAr
-                                ? 'تم تسجيل الخروج مع الاحتفاظ بجميع بياناتك المحلية.'
-                                : 'Signed out — all local offline progress preserved.',
-                          ),
-                        ),
-                      );
-                    }
-                  },
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          setState(() => _busy = true);
+                          await ref
+                              .read(userStatsProvider.notifier)
+                              .logoutAccount();
+                          if (!mounted) return;
+                          setState(() => _busy = false);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isAr
+                                    ? 'تم تسجيل الخروج مع الاحتفاظ بجميع بياناتك المحلية.'
+                                    : 'Signed out — all local offline progress preserved.',
+                              ),
+                            ),
+                          );
+                        },
                   icon: const Icon(Icons.logout_rounded),
                   label: Text(isAr ? 'تسجيل الخروج' : 'Sign Out'),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: AppColors.coral),
+                  onPressed: _busy ? null : () => _deleteAccount(isAr),
+                  icon: const Icon(Icons.delete_forever_rounded),
+                  label: Text(isAr ? 'حذف الحساب' : 'Delete Account'),
                 ),
               ] else ...[
                 LotusSegmentedTabs(
@@ -1395,6 +1577,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                                       : 'Reset Password')),
                         ),
                       ),
+                      if (_mode != 1) ...[
                       const SizedBox(height: 8),
                       TextButton(
                         onPressed: _busy
@@ -1412,6 +1595,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                           style: const TextStyle(fontSize: 12.5),
                         ),
                       ),
+                      ],
                     ],
                   ),
                 ),
@@ -1475,11 +1659,25 @@ Future<void> _showRecoveryCodeDialog(
       ),
       actions: [
         OutlinedButton.icon(
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: recoveryCode));
+          onPressed: () async {
+            var copied = true;
+            try {
+              await Clipboard.setData(ClipboardData(text: recoveryCode));
+            } catch (_) {
+              // Browsers can refuse clipboard access; the code stays
+              // selectable in the dialog so the player can copy it by hand.
+              copied = false;
+            }
+            if (!ctx.mounted) return;
             ScaffoldMessenger.of(ctx).showSnackBar(
               SnackBar(
-                content: Text(isAr ? 'تم نسخ الكود ✓' : 'Code copied ✓'),
+                content: Text(
+                  copied
+                      ? (isAr ? 'تم نسخ الكود ✓' : 'Code copied ✓')
+                      : (isAr
+                          ? 'تعذّر النسخ تلقائياً — حدّد الكود وانسخه يدوياً.'
+                          : 'Couldn’t copy automatically — select the code and copy it.'),
+                ),
               ),
             );
           },
@@ -1524,6 +1722,7 @@ Future<void> showForgotPasswordSheet(
   final passCtrl = TextEditingController();
   var step = 0; // 0 = email, 1 = verify code + new password
   var busy = false;
+  var offerRecoveryCode = false;
   String? error;
   String? notice;
 
@@ -1606,6 +1805,20 @@ Future<void> showForgotPasswordSheet(
                     style: const TextStyle(color: AppColors.coral, fontSize: 12.5),
                   ),
                 ],
+                if (offerRecoveryCode) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('use_recovery_code'),
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      if (context.mounted) {
+                        context.push('/account-auth?mode=recover');
+                      }
+                    },
+                    icon: const Icon(Icons.key_rounded, size: 18),
+                    label: Text(isAr ? 'استخدم كود الاستعادة' : 'Use my recovery code'),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 FilledButton(
                   onPressed: busy
@@ -1628,7 +1841,13 @@ Future<void> showForgotPasswordSheet(
                             if (!ctx.mounted) return;
                             setSheet(() => busy = false);
                             if (!res.success || res.data == null) {
-                              setSheet(() => error = res.error?.message ?? (isAr ? 'تعذر إرسال الطلب' : 'Failed'));
+                              setSheet(
+                                () => error = authErrorText(
+                                  res.error,
+                                  isAr: isAr,
+                                  action: AuthAction.emailReset,
+                                ),
+                              );
                               return;
                             }
                             final data = res.data!;
@@ -1637,9 +1856,10 @@ Future<void> showForgotPasswordSheet(
                             }
                             if (!data.emailSent && (data.devCode == null || data.devCode!.isEmpty)) {
                               setSheet(() {
+                                offerRecoveryCode = true;
                                 error = isAr
-                                    ? 'إرسال كود البريد غير متاح حالياً على الخادم. يرجى استخدام كود الاستعادة المحفوظ لديك.'
-                                    : 'Email verification is currently unavailable on this server. Please use your saved recovery code.';
+                                    ? 'إرسال كود البريد غير متاح حالياً. استخدم كود الاستعادة الذي حفظته عند إنشاء الحساب.'
+                                    : 'Email codes are unavailable right now. Use the recovery code you saved when you created your account.';
                               });
                               return;
                             }
@@ -1673,7 +1893,13 @@ Future<void> showForgotPasswordSheet(
                             if (!ctx.mounted) return;
                             setSheet(() => busy = false);
                             if (!res.success) {
-                              setSheet(() => error = res.error?.message ?? (isAr ? 'تعذر إعادة تعيين كلمة المرور' : 'Reset failed'));
+                              setSheet(
+                                () => error = authErrorText(
+                                  res.error,
+                                  isAr: isAr,
+                                  action: AuthAction.emailReset,
+                                ),
+                              );
                               return;
                             }
                             Navigator.of(ctx).pop();
@@ -1714,4 +1940,144 @@ Future<void> showForgotPasswordSheet(
     codeCtrl.dispose();
     passCtrl.dispose();
   }
+}
+
+/// Self-assessed starting levels for the "Let me pick my level" path.
+class SelfAssessedLevel {
+  const SelfAssessedLevel({
+    required this.elo,
+    required this.titleAr,
+    required this.titleEn,
+    required this.icon,
+  });
+
+  final int elo;
+  final String titleAr;
+  final String titleEn;
+  final IconData icon;
+
+  String title(bool isAr) => isAr ? titleAr : titleEn;
+}
+
+const kSelfAssessedLevels = <SelfAssessedLevel>[
+  SelfAssessedLevel(
+    elo: 400,
+    titleAr: 'أعرف كيف تتحرك القطع فقط',
+    titleEn: 'I only know how the pieces move',
+    icon: Icons.extension_rounded,
+  ),
+  SelfAssessedLevel(
+    elo: 800,
+    titleAr: 'ألعب أحياناً مع العائلة والأصدقاء',
+    titleEn: 'I play now and then with friends',
+    icon: Icons.groups_rounded,
+  ),
+  SelfAssessedLevel(
+    elo: 1200,
+    titleAr: 'ألعب أونلاين بانتظام',
+    titleEn: 'I play online regularly',
+    icon: Icons.public_rounded,
+  ),
+  SelfAssessedLevel(
+    elo: 1600,
+    titleAr: 'لاعب نادٍ أو بطولات',
+    titleEn: 'I play in a club or tournaments',
+    icon: Icons.emoji_events_outlined,
+  ),
+  SelfAssessedLevel(
+    elo: 2000,
+    titleAr: 'لاعب متقدّم ودارس للنظرية',
+    titleEn: 'Advanced player who studies theory',
+    icon: Icons.workspace_premium_outlined,
+  ),
+];
+
+/// Full-width, two-line choice row used for the onboarding start paths.
+/// Text wraps instead of truncating, so long Arabic labels stay readable.
+class _StartPathTile extends StatelessWidget {
+  const _StartPathTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    return OutlinedButton(
+      onPressed: enabled ? onTap : null,
+      style: OutlinedButton.styleFrom(
+        alignment: AlignmentDirectional.centerStart,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+        side: BorderSide(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          width: 0.8,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 19, color: theme.colorScheme.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14.5,
+                    height: 1.25,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: muted,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          LotusChevron(color: muted.withValues(alpha: 0.7)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Formats a stored UTC ISO-8601 sync timestamp in the device's local time
+/// (`YYYY-MM-DD HH:MM`), or returns null when it is missing / unparseable.
+String? formatLocalSyncTime(String? iso) {
+  if (iso == null || iso.trim().isEmpty) return null;
+  final parsed = DateTime.tryParse(iso.trim());
+  if (parsed == null) return null;
+  final local = parsed.toLocal();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
 }

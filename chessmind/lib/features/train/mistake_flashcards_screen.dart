@@ -6,12 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/coach/coach_text.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../account/guided_coach_plan.dart';
+import '../review/mistake_review_schedule.dart';
+import '../review/post_game_service.dart';
 import 'mistake_flashcards_service.dart';
 
 /// 3-Box Mistake Flashcards trainer (`Mistake` / `Unsure` / `Done`).
@@ -26,6 +29,9 @@ class MistakeFlashcardsScreen extends ConsumerStatefulWidget {
 class _MistakeFlashcardsScreenState
     extends ConsumerState<MistakeFlashcardsScreen> {
   MistakeBucket _bucket = MistakeBucket.mistake;
+
+  /// Show only the cards whose spaced review (+1 / +3 / +7 days) is due.
+  bool _dueOnly = false;
   int _index = 0;
   bool _completed = false;
   bool _showHint = false;
@@ -77,11 +83,22 @@ class _MistakeFlashcardsScreenState
 
     if (ok) {
       final solvedCleanly = !_revealed && !_madeMistake;
-      final previewUpdated = card.recordAttempt(solvedCleanly);
-      ref.read(userStatsProvider.notifier).reviewMistakeCard(
-            card.canonicalKey,
-            solvedCleanly: solvedCleanly,
-          );
+      // The failed attempt was already recorded on the wrong move; recording
+      // it again here would penalise (and count/XP) the same card twice.
+      final alreadyRecordedFailure = _madeMistake;
+      final previewUpdated = alreadyRecordedFailure
+          ? (ref.read(userStatsProvider).mistakeCards[card.canonicalKey] ?? card)
+          : card.recordAttempt(solvedCleanly);
+      if (!alreadyRecordedFailure) {
+        ref.read(userStatsProvider.notifier).reviewMistakeCard(
+              card.canonicalKey,
+              solvedCleanly: solvedCleanly,
+            );
+        // Spaced review: only a result on/after the due day moves it on.
+        ref
+            .read(mistakeScheduleProvider.notifier)
+            .record(card.canonicalKey, solvedCleanly: solvedCleanly);
+      }
       ref.read(guidedChainProgressProvider.notifier).markDone('fix_mistakes');
       setState(() {
         _pos = _pos.playUnchecked(norm);
@@ -97,6 +114,9 @@ class _MistakeFlashcardsScreenState
               card.canonicalKey,
               solvedCleanly: false,
             );
+        ref
+            .read(mistakeScheduleProvider.notifier)
+            .record(card.canonicalKey, solvedCleanly: false);
       }
       setState(() {
         _madeMistake = true;
@@ -113,8 +133,19 @@ class _MistakeFlashcardsScreenState
     final stats = ref.watch(userStatsProvider);
     final allCards =
         stats.mistakeCards.values.where((c) => !c.deleted).toList();
-    final bucketCards =
-        allCards.where((c) => c.bucket == _bucket).toList(growable: false);
+    final reg = coachRegisterOf(settings);
+    final schedules = ref.watch(mistakeScheduleProvider);
+    final now = DateTime.now();
+    final dueKeys = {
+      for (final e in schedules.entries)
+        if (MistakeReviewScheduler.isDue(e.value, now)) e.key,
+    };
+    final dueCards = allCards
+        .where((c) => dueKeys.contains(c.canonicalKey))
+        .toList(growable: false);
+    final bucketCards = _dueOnly
+        ? dueCards
+        : allCards.where((c) => c.bucket == _bucket).toList(growable: false);
 
     _syncCard(bucketCards);
 
@@ -127,8 +158,9 @@ class _MistakeFlashcardsScreenState
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(
-          isAr ? 'بطاقات الأخطاء (3 صناديق)' : '3-Box Mistake Flashcards',
+          isAr ? 'بطاقات أخطائك' : 'Mistake flashcards',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -139,21 +171,17 @@ class _MistakeFlashcardsScreenState
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: LotusSegmentedTabs(
+                  padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
+                  child: LotusUnderlineTabs(
                     labels: [
                       '${MistakeBucket.mistake.label(isAr)} ($count0)',
                       '${MistakeBucket.unsure.label(isAr)} ($count1)',
                       '${MistakeBucket.mastered.label(isAr)} ($count2)',
                     ],
                     selectedIndex: _bucket.index,
-                    activeColors: const [
-                      AppColors.coral,
-                      AppColors.amber,
-                      AppColors.emerald,
-                    ],
                     onChanged: (idx) {
                       setState(() {
+                        _dueOnly = false;
                         _bucket = MistakeBucket.values[idx];
                         _index = 0;
                         _loadedCardKey = null;
@@ -166,6 +194,45 @@ class _MistakeFlashcardsScreenState
                     },
                   ),
                 ),
+                // Spaced-review filter: only shown when something is due
+                // (keeps the default layout unchanged).
+                if (dueCards.isNotEmpty || _dueOnly)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton(
+                      key: const ValueKey('flashcards-due-filter'),
+                      onPressed: () {
+                        setState(() {
+                          _dueOnly = !_dueOnly;
+                          _index = 0;
+                          _loadedCardKey = null;
+                          _pinnedActiveCard = null;
+                          _pinnedSolvedCard = null;
+                          _promotedBucket = null;
+                          _completed = false;
+                          _madeMistake = false;
+                        });
+                      },
+                      child: Text(
+                        _dueOnly
+                            ? coachText(
+                                settings,
+                                fusha: 'عرض كل البطاقات',
+                                egy: 'اعرض كل الكروت',
+                                en: 'Show all cards',
+                              )
+                            : coachText(
+                                settings,
+                                fusha: 'راجع البطاقات المستحقة اليوم',
+                                egy: 'راجع الكروت المستحقة النهارده',
+                                en: 'Review cards due today',
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
                 Expanded(
                   child: (_pinnedSolvedCard == null &&
                           _pinnedActiveCard == null &&
@@ -176,10 +243,10 @@ class _MistakeFlashcardsScreenState
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(
+                                Icon(
                                   Icons.inbox_outlined,
-                                  size: 56,
-                                  color: AppColors.sky,
+                                  size: 48,
+                                  color: Theme.of(context).hintColor,
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
@@ -205,8 +272,10 @@ class _MistakeFlashcardsScreenState
                                   bucketCards.length - 1,
                                 )];
                             final isPhonePortrait = c.maxWidth < 600;
+                            // Portrait: full width, but never so tall that the
+                            // prompt and buttons fall below the fold.
                             final boardSize = isPhonePortrait
-                                ? c.maxWidth
+                                ? math.min(c.maxWidth, c.maxHeight * 0.62)
                                 : math
                                     .min(c.maxWidth - 24, c.maxHeight * 0.5)
                                     .clamp(200.0, 420.0);
@@ -256,7 +325,8 @@ class _MistakeFlashcardsScreenState
                                   Center(
                                     child: ChessBoardWrapper(
                                       size: boardSize,
-                                      edgeToEdge: isPhonePortrait,
+                                      edgeToEdge: isPhonePortrait &&
+                                          boardSize >= c.maxWidth - 1,
                                       gameData: gd,
                                       orientation: _cardSide,
                                       boardTheme: settings.boardTheme,
@@ -289,17 +359,16 @@ class _MistakeFlashcardsScreenState
                                             vertical: 8,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: AppColors.amber.withValues(alpha: 0.14),
                                             borderRadius: BorderRadius.circular(12),
                                             border: Border.all(
-                                              color: AppColors.amber.withValues(alpha: 0.45),
+                                              color: Theme.of(context).dividerColor,
                                             ),
                                           ),
                                           child: Row(
                                             children: [
-                                              const Icon(
+                                              Icon(
                                                 Icons.lightbulb_outline_rounded,
-                                                color: AppColors.amber,
+                                                color: Theme.of(context).colorScheme.primary,
                                                 size: 18,
                                               ),
                                               const SizedBox(width: 8),
@@ -313,8 +382,8 @@ class _MistakeFlashcardsScreenState
                                                           ? 'Hint: Move the piece on square $fromSq'
                                                           : 'Hint: Look for the strongest tactical move.'),
                                                   style: const TextStyle(
-                                                    fontSize: 12.5,
-                                                    fontWeight: FontWeight.w700,
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
                                               ),
@@ -326,26 +395,43 @@ class _MistakeFlashcardsScreenState
                                   ],
                                   const SizedBox(height: 12),
                                   if (_completed) ...[
-                                    Card(
-                                      color: AppColors.emerald
-                                          .withValues(alpha: 0.14),
+                                    LotusElevatedCard(
+                                      padding: EdgeInsets.zero,
                                       child: Padding(
                                         padding: const EdgeInsets.all(12),
                                         child: Row(
                                           children: [
-                                            const Icon(
+                                            Icon(
                                               Icons.check_circle_rounded,
-                                              color: AppColors.emerald,
+                                              color: Theme.of(context).colorScheme.primary,
                                             ),
                                             const SizedBox(width: 8),
                                             Expanded(
-                                              child: Text(
-                                                isAr
-                                                    ? 'إجابة صحيحة! نُقلت البطاقة إلى «${(_promotedBucket ?? card.bucket).label(true)}» — اضغط «التالي» للمتابعة.'
-                                                    : 'Correct! Card moved to "${(_promotedBucket ?? card.bucket).label(false)}" — tap Next to continue.',
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    isAr
+                                                        ? 'إجابة صحيحة! نُقلت البطاقة إلى «${(_promotedBucket ?? card.bucket).label(true)}» — اضغط «التالي» للمتابعة.'
+                                                        : 'Correct! Card moved to "${(_promotedBucket ?? card.bucket).label(false)}" — tap Next to continue.',
+                                                    style: const TextStyle(
+                                                      fontWeight: FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                  if (schedules[card.canonicalKey] != null)
+                                                    Text(
+                                                      ReviewUiText.scheduled(
+                                                        schedules[card.canonicalKey]!.dueDay,
+                                                        reg,
+                                                      ),
+                                                      key: const ValueKey('flashcards-next-review'),
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: Theme.of(context).hintColor,
+                                                      ),
+                                                    ),
+                                                ],
                                               ),
                                             ),
                                           ],

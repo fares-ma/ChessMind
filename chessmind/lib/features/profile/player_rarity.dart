@@ -227,22 +227,36 @@ class PlayerRarityCalculator {
     required String? lastRecoveryDateKey,
   }) {
     if (streakScore <= 0) return false;
-    if (lastRecoveryDateKey == todayDateKey) return false;
     final today = DateTime.tryParse(todayDateKey.trim());
     if (today == null) return false;
     final todayUtc = DateTime.utc(today.year, today.month, today.day);
-    final yesterdayUtc = todayUtc.subtract(const Duration(days: 1));
-    final y = yesterdayUtc.year.toString().padLeft(4, '0');
-    final m = yesterdayUtc.month.toString().padLeft(2, '0');
-    final d = yesterdayUtc.day.toString().padLeft(2, '0');
-    final yesterdayKey = '$y-$m-$d';
+    String keyOf(DateTime dt) =>
+        '${dt.year.toString().padLeft(4, '0')}-'
+        '${dt.month.toString().padLeft(2, '0')}-'
+        '${dt.day.toString().padLeft(2, '0')}';
+    final yesterdayKey = keyOf(todayUtc.subtract(const Duration(days: 1)));
+    final dayBeforeKey = keyOf(todayUtc.subtract(const Duration(days: 2)));
+
+    // At most one recovery per rolling 7 days. Without this, a recovered
+    // (fake-active) day made the next day recoverable too, so the streak could
+    // grow every day with zero training.
+    if (lastRecoveryDateKey != null) {
+      final last = DateTime.tryParse(lastRecoveryDateKey.trim());
+      if (last != null) {
+        final lastUtc = DateTime.utc(last.year, last.month, last.day);
+        if (todayUtc.difference(lastUtc).inDays < 7) return false;
+      }
+    }
+    // Only a single missed day (yesterday) can be recovered, and only if the
+    // user really trained the day before it.
     if ((dailyActivity[yesterdayKey] ?? 0) > 0) return false;
+    if ((dailyActivity[dayBeforeKey] ?? 0) <= 0) return false;
     if (lastTrainedDateKey == null || lastTrainedDateKey.trim().isEmpty) {
       return false;
     }
-    if (lastTrainedDateKey == todayDateKey || lastTrainedDateKey == yesterdayKey) {
-      return false;
-    }
+    if (lastTrainedDateKey == yesterdayKey) return false;
+    // Training today must not hide the recovery offer for yesterday.
+    if (lastTrainedDateKey == todayDateKey) return true;
     final remaining = computeForgivingStreak(
       currentScore: streakScore,
       lastTrainedDateKey: lastTrainedDateKey,

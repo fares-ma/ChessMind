@@ -53,6 +53,16 @@ $AssetsOut = Join-Path $OutDir "assets"
 if (Test-Path $AssetsOut) { Remove-Item $AssetsOut -Recurse -Force }
 Copy-Item -Path (Join-Path $Root "build\flutter_assets") -Destination $AssetsOut -Recurse -Force
 
+# Flutter Web looks up assets through AssetManifest.bin.json (the base64 of
+# AssetManifest.bin as a JSON string). `flutter build bundle` does not emit it,
+# and without it every asset lookup fails — e.g. chessboard pieces render blank.
+$ManifestBin = Join-Path $AssetsOut "AssetManifest.bin"
+$ManifestJson = Join-Path $AssetsOut "AssetManifest.bin.json"
+if ((Test-Path $ManifestBin) -and -not (Test-Path $ManifestJson)) {
+    $b64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($ManifestBin))
+    [System.IO.File]::WriteAllText($ManifestJson, ('"' + $b64 + '"'), [System.Text.UTF8Encoding]::new($false))
+}
+
 # Copy canvaskit + skwasm runtime from Flutter Web SDK
 $CanvasKitOut = Join-Path $OutDir "canvaskit"
 New-Item -ItemType Directory -Force -Path $CanvasKitOut | Out-Null
@@ -124,7 +134,10 @@ if (!window._flutter) {
   window._flutter = {};
 }
 _flutter.buildConfig = $BuildConfigJson;
-_flutter.loader.load();
+// Load the renderer (skwasm/canvaskit) bundled in canvaskit/ instead of the
+// gstatic CDN: offline-first, and the CDN request is blocked under the
+// cross-origin isolation headers (COEP) that multi-threaded Wasm needs.
+_flutter.loader.load({ config: { canvasKitBaseUrl: "canvaskit/" } });
 "@
 [System.IO.File]::WriteAllText((Join-Path $OutDir "flutter_bootstrap.js"), $Bootstrap, [System.Text.UTF8Encoding]::new($false))
 
@@ -138,7 +151,14 @@ $VersionJson = @{
 
 # Replace template placeholders inside index.html if present
 $IndexPath = Join-Path $OutDir "index.html"
-$IndexHtml = (Get-Content $IndexPath -Raw).Replace("{{flutter_service_worker_version}}", $BuildNumber).Replace("{{base_href}}", "/")
+# Read as UTF-8 explicitly: Windows PowerShell 5.1 otherwise decodes BOM-less
+# files as ANSI and re-encoding them double-encodes the Arabic title/description.
+# The Flutter template uses $FLUTTER_BASE_HREF; leaving it unreplaced makes every
+# asset URL resolve against "$FLUTTER_BASE_HREF/..." and the app loads blank.
+$IndexHtml = (Get-Content $IndexPath -Raw -Encoding UTF8).
+    Replace("{{flutter_service_worker_version}}", $BuildNumber).
+    Replace("{{base_href}}", "/").
+    Replace('$FLUTTER_BASE_HREF', "/")
 [System.IO.File]::WriteAllText($IndexPath, $IndexHtml, [System.Text.UTF8Encoding]::new($false))
 
 $WasmMb = [math]::Round((Get-Item (Join-Path $OutDir "main.dart.wasm")).Length / 1MB, 2)

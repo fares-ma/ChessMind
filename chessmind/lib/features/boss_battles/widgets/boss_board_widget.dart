@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../boss_catalog.dart';
 import '../boss_controller.dart';
+import '../engine/boss_engine_dart.dart';
 import '../engine/boss_models.dart';
 import 'boss_piece_art.dart';
 
@@ -35,6 +36,7 @@ class BossBoardWidget extends StatefulWidget {
     this.reduceVisualEffects = false,
     this.recentEvents = const [],
     this.fxRevision = 0,
+    this.hint,
     required this.onSquareTap,
     required this.onDragMove,
   });
@@ -57,6 +59,10 @@ class BossBoardWidget extends StatefulWidget {
   final bool reduceVisualEffects;
   final List<BossVisualEvent> recentEvents;
   final int fxRevision;
+
+  /// Insight suggestion: drawn as an arrow (or a ring for an ability
+  /// target) until the next move.
+  final BossAction? hint;
   final ValueChanged<int> onSquareTap;
   final void Function(int fromSq, int toSq) onDragMove;
 
@@ -256,6 +262,28 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                     primary: primary,
                     reduceVisualEffects: widget.reduceVisualEffects,
                   ),
+                if (widget.hint != null)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey<BossAction>(widget.hint!),
+                        tween: Tween(begin: 0, end: 1),
+                        duration: widget.reduceVisualEffects
+                            ? Duration.zero
+                            : const Duration(milliseconds: 420),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, t, _) => CustomPaint(
+                          painter: _HintArrowPainter(
+                            from: widget.hint!.from,
+                            to: widget.hint!.to,
+                            sqSize: sqSize,
+                            t: t,
+                            color: primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (!widget.reduceVisualEffects && widget.recentEvents.isNotEmpty)
                   IgnorePointer(
                     child: AnimatedBuilder(
@@ -310,11 +338,10 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
             e.type == 'lancer_promote',
       );
 
-  bool _isSideInCheck(BossSide side) => widget.recentEvents.any(
-        (e) =>
-            e.type == 'check' &&
-            e.squares.contains(widget.state.findKing(side)),
-      );
+  // Derived from the board itself (not from 'check' events), so the glow
+  // survives Undo and any state restore.
+  bool _isSideInCheck(BossSide side) =>
+      BossEngineDart.isInCheck(widget.state, side);
 
   Widget _buildSquare({
     required int rank,
@@ -403,7 +430,11 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
       },
       builder: (context, candidateData, _) {
         final isHovered = candidateData.isNotEmpty;
-        return GestureDetector(
+        return Semantics(
+          button: true,
+          selected: isSelected,
+          label: _squareSemanticLabel(sq, slot),
+          child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onSquareTap(sq),
           child: Container(
@@ -543,14 +574,14 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                         children: [
                           Icon(
                             Icons.ac_unit_rounded,
-                            size: math.max(9, sqSize * 0.19),
+                            size: math.max(11, sqSize * 0.22),
                             color: Colors.white,
                           ),
                           const SizedBox(width: 2),
                           Text(
                             '${visibleSlot.frozenTurns}',
                             style: TextStyle(
-                              fontSize: math.max(8, sqSize * 0.19),
+                              fontSize: math.max(11, sqSize * 0.22),
                               fontWeight: FontWeight.w700,
                               color: Colors.white,
                               fontFeatures: const [FontFeature.tabularFigures()],
@@ -584,7 +615,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                             ? '${visibleSlot.cowTurns}'
                             : '∞',
                         style: TextStyle(
-                          fontSize: math.max(9, sqSize * 0.21),
+                          fontSize: math.max(11, sqSize * 0.23),
                           fontWeight: FontWeight.w800,
                           color: Colors.white,
                           fontFeatures: const [FontFeature.tabularFigures()],
@@ -617,14 +648,14 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                         children: [
                           Icon(
                             Icons.shield_rounded,
-                            size: math.max(8, sqSize * 0.16),
+                            size: math.max(10, sqSize * 0.19),
                             color: Colors.white,
                           ),
                           const SizedBox(width: 2),
                           Text(
                             '${visibleSlot.shieldHp > 0 ? visibleSlot.shieldHp : widget.state.arcaneShieldHp}',
                             style: TextStyle(
-                              fontSize: math.max(8, sqSize * 0.16),
+                              fontSize: math.max(10, sqSize * 0.19),
                               fontWeight: FontWeight.w800,
                               color: Colors.white,
                               fontFeatures: const [FontFeature.tabularFigures()],
@@ -672,9 +703,28 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
               ],
             ),
           ),
+          ),
         );
       },
     );
+  }
+
+  String _squareSemanticLabel(int sq, BossSlot? slot) {
+    final isAr = Directionality.maybeOf(context) == TextDirection.rtl;
+    final name =
+        '${String.fromCharCode('a'.codeUnitAt(0) + sq % 8)}${sq ~/ 8 + 1}';
+    if (slot == null) return name;
+    final side = slot.side == BossSide.white
+        ? (isAr ? 'أبيض' : 'white')
+        : (isAr ? 'أسود' : 'black');
+    final parts = <String>[
+      '$name: $side ${BossCatalog.pieceName(slot.kind, isAr)}',
+      if (slot.isFrozen)
+        isAr ? 'مجمّد ${slot.frozenTurns}' : 'frozen ${slot.frozenTurns}',
+      if (slot.shieldHp > 0)
+        isAr ? 'درع ${slot.shieldHp}' : 'shield ${slot.shieldHp}',
+    ];
+    return parts.join(isAr ? '، ' : ', ');
   }
 
   Widget _buildEventFx(
@@ -689,6 +739,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
     final color = switch (ev.type) {
       'frost_lock' || 'arcane_shield' || 'shield_break' =>
         const Color(0xFF38BDF8),
+      'ui_rewind' => AppColors.lightTextMuted,
       'arcane_blast' ||
       'capture' ||
       'wall_hit' ||
@@ -712,12 +763,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(color: color, width: 2.4),
-              gradient: RadialGradient(
-                colors: [
-                  color.withValues(alpha: 0.35),
-                  color.withValues(alpha: 0.0),
-                ],
-              ),
+              color: color.withValues(alpha: 0.12),
             ),
           ),
         ),
@@ -803,7 +849,7 @@ class _StalemateBadge extends StatelessWidget {
       child: Text(
         '½',
         style: TextStyle(
-          fontSize: math.max(9, sqSize * 0.22),
+          fontSize: math.max(11, sqSize * 0.24),
           fontWeight: FontWeight.w900,
           color: Colors.black,
         ),
@@ -1059,14 +1105,14 @@ class _UnifiedWallBarrier extends StatelessWidget {
                     children: [
                       Icon(
                         Icons.shield_rounded,
-                        size: math.max(9, sqSize * 0.20),
+                        size: math.max(10, sqSize * 0.21),
                         color: Colors.white,
                       ),
                       const SizedBox(width: 3),
                       Text(
                         '$wallHp HP',
                         style: TextStyle(
-                          fontSize: math.max(9, sqSize * 0.20),
+                          fontSize: math.max(10, sqSize * 0.21),
                           fontWeight: FontWeight.w800,
                           color: Colors.white,
                           letterSpacing: 0.2,
@@ -1108,6 +1154,31 @@ class _BossVfxPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final alpha = (1.0 - t).clamp(0.0, 1.0);
     for (final ev in events) {
+      if (ev.type == 'ui_tactic' && ev.squares.length >= 2) {
+        // Stage tactic: a line from the attacker to each piece it hits.
+        final from = _centerOf(ev.squares.first);
+        final line = Paint()
+          ..color = primary.withValues(alpha: alpha * 0.9)
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round;
+        final grow = math.min(1.0, t * 2.2);
+        for (final sq in ev.squares.skip(1)) {
+          final to = _centerOf(sq);
+          canvas.drawLine(from, Offset.lerp(from, to, grow)!, line);
+        }
+        continue;
+      }
+      if (ev.type == 'ui_rewind' && ev.squares.length >= 2) {
+        // Rewind: the move runs backwards.
+        final p1 = _centerOf(ev.squares[0]);
+        final p2 = _centerOf(ev.squares[1]);
+        final line = Paint()
+          ..color = AppColors.lightTextMuted.withValues(alpha: alpha * 0.8)
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(p1, Offset.lerp(p1, p2, math.min(1.0, t * 1.8))!, line);
+        continue;
+      }
       if ((ev.type == 'tractor_beam' ||
               ev.type == 'gravity_pull' ||
               ev.type == 'warp_swap' ||
@@ -1183,4 +1254,63 @@ class _WallCrackPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _WallCrackPainter oldDelegate) =>
       oldDelegate.severity != severity;
+}
+
+/// Insight arrow from [from] to [to] (board squares), drawn up to [t].
+/// Abilities without a moving piece ([from] < 0) get a ring on [to].
+class _HintArrowPainter extends CustomPainter {
+  const _HintArrowPainter({
+    required this.from,
+    required this.to,
+    required this.sqSize,
+    required this.t,
+    required this.color,
+  });
+
+  final int from;
+  final int to;
+  final double sqSize;
+  final double t;
+  final Color color;
+
+  Offset _centerOf(int sq) =>
+      Offset((sq % 8 + 0.5) * sqSize, (7 - sq ~/ 8 + 0.5) * sqSize);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.85)
+      ..strokeWidth = math.max(3.0, sqSize * 0.12)
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    if (to < 0) return;
+    final end = _centerOf(to);
+    if (from < 0 || from == to) {
+      canvas.drawCircle(end, sqSize * 0.42 * (0.6 + 0.4 * t), paint);
+      return;
+    }
+    final start = _centerOf(from);
+    final dir = end - start;
+    final len = dir.distance;
+    if (len == 0) return;
+    final unit = dir / len;
+    final head = sqSize * 0.32;
+    final tip = start + unit * (len * t);
+    final shaftEnd = tip - unit * (head * 0.6);
+    canvas.drawLine(start, t < 1 ? tip : shaftEnd, paint);
+    if (t >= 0.98) {
+      final normal = Offset(-unit.dy, unit.dx);
+      final base = end - unit * head;
+      final arrow = Path()
+        ..moveTo(end.dx, end.dy)
+        ..lineTo((base + normal * head * 0.6).dx, (base + normal * head * 0.6).dy)
+        ..lineTo((base - normal * head * 0.6).dx, (base - normal * head * 0.6).dy)
+        ..close();
+      canvas.drawPath(arrow, Paint()..color = color.withValues(alpha: 0.85));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HintArrowPainter old) =>
+      old.t != t || old.from != from || old.to != to || old.color != color;
 }

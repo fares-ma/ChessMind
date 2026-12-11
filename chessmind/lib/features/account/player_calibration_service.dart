@@ -143,7 +143,12 @@ class PlayerCalibrationService {
     var wWins = 0;
     var bGames = 0;
     var bWins = 0;
-    int? latestElo;
+    // Most recent rating per speed. Rapid/classical is preferred (same order
+    // as [representativeEloFromProfile]) so a bullet-heavy history doesn't
+    // inflate the calibrated level after every background sync.
+    int? latestSlowElo;
+    int? latestBlitzElo;
+    int? latestAnyElo;
 
     final openingBuckets = <String, List<int>>{}; // [games, wins, draws, losses]
 
@@ -172,12 +177,20 @@ class PlayerCalibrationService {
         if (won) bWins++;
       }
 
-      if (latestElo == null) {
+      if (latestSlowElo == null) {
         final eloKey = isWhite ? 'WhiteElo' : 'BlackElo';
         final rawElo = _extractPgnTag(g.pgn, eloKey);
         final parsed = rawElo == null ? null : int.tryParse(rawElo);
         if (parsed != null && parsed >= 300 && parsed <= 3600) {
-          latestElo = parsed;
+          latestAnyElo ??= parsed;
+          final baseSeconds = _baseSecondsFromTimeControl(
+            _extractPgnTag(g.pgn, 'TimeControl'),
+          );
+          if (baseSeconds != null && baseSeconds >= 600) {
+            latestSlowElo = parsed;
+          } else if (baseSeconds != null && baseSeconds >= 180) {
+            latestBlitzElo ??= parsed;
+          }
         }
       }
 
@@ -240,10 +253,23 @@ class PlayerCalibrationService {
       asWhiteWins: wWins,
       asBlackGames: bGames,
       asBlackWins: bWins,
-      estimatedElo: latestElo,
+      estimatedElo: latestSlowElo ?? latestBlitzElo ?? latestAnyElo,
       strongestOpening: strongest,
       weakestOpening: weakest,
     );
+  }
+
+  /// Base time in seconds from a PGN `TimeControl` tag (`600`, `180+2`,
+  /// Chess.com daily `1/86400`). Returns null when missing or unknown (`-`).
+  static int? _baseSecondsFromTimeControl(String? tc) {
+    if (tc == null) return null;
+    final clean = tc.trim();
+    if (clean.isEmpty || clean == '-' || clean == '?') return null;
+    if (clean.contains('/')) {
+      // Correspondence / daily: moves per period — treat as slow chess.
+      return int.tryParse(clean.split('/').last);
+    }
+    return int.tryParse(clean.split('+').first);
   }
 
   static String? _extractPgnTag(String pgn, String key) {

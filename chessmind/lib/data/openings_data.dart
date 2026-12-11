@@ -84,13 +84,13 @@ const List<String> kStarterRepertoireIds = [
 String openingCategoryLabel(String category, bool isArabic) {
   switch (category) {
     case 'open':
-      return isArabic ? 'الافتتاحيات المفتوحة (1.e4 e5)' : 'Open Games (1.e4 e5)';
+      return isArabic ? 'الافتتاحيات المفتوحة (‎1.e4 e5‎)' : 'Open Games (1.e4 e5)';
     case 'semiOpen':
-      return isArabic ? 'نصف المفتوحة (1.e4)' : 'Semi-Open (1.e4)';
+      return isArabic ? 'نصف المفتوحة (‎1.e4‎)' : 'Semi-Open (1.e4)';
     case 'closed':
-      return isArabic ? 'المغلقة (1.d4 d5)' : 'Closed (1.d4 d5)';
+      return isArabic ? 'المغلقة (‎1.d4 d5‎)' : 'Closed (1.d4 d5)';
     case 'indian':
-      return isArabic ? 'الدفاعات الهندية (1.d4 Nf6)' : 'Indian Defenses';
+      return isArabic ? 'الدفاعات الهندية (‎1.d4 Nf6‎)' : 'Indian Defenses';
     case 'flank':
       return isArabic ? 'افتتاحيات الأجنحة' : 'Flank Openings';
     case 'custom':

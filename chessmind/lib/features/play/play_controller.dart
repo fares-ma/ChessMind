@@ -3,9 +3,12 @@ import 'dart:math' as math;
 
 import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/coach/coach_phrases.dart';
+import '../../core/coach/coach_text.dart';
 import '../../core/engine/chess960.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/native/chessmind_rust_bridge.dart';
@@ -70,6 +73,7 @@ class LiveCoachFeedback {
     required this.centipawnLoss,
     this.bestMoveUci,
     this.showWhyArrow = false,
+    this.messageEgy,
   });
 
   final int ply;
@@ -78,12 +82,20 @@ class LiveCoachFeedback {
   final String motif;
   final String messageAr;
   final String messageEn;
+
+  /// Egyptian-colloquial variant (null = use the Fusha [messageAr]; the
+  /// native move coach only produces Fusha).
+  final String? messageEgy;
   final String voiceClip;
   final int centipawnLoss;
   final String? bestMoveUci;
   final bool showWhyArrow;
 
   String message(bool isArabic) => isArabic ? messageAr : messageEn;
+
+  /// The message in the learner's coach register (Fusha / Egyptian / English).
+  String messageFor(AppSettings s) =>
+      coachText(s, fusha: messageAr, egy: messageEgy, en: messageEn);
 
   LiveCoachFeedback copyWith({bool? showWhyArrow}) => LiveCoachFeedback(
         ply: ply,
@@ -92,6 +104,7 @@ class LiveCoachFeedback {
         motif: motif,
         messageAr: messageAr,
         messageEn: messageEn,
+        messageEgy: messageEgy,
         voiceClip: voiceClip,
         centipawnLoss: centipawnLoss,
         bestMoveUci: bestMoveUci,
@@ -207,7 +220,7 @@ class PlayState {
   final Side? resignedSide;
   final Side? timeoutWinner;
   final bool isDrawAgreed;
-  final String? ruleDrawReason; // 'threefold' | 'fiftyMove'
+  final String? ruleDrawReason; // 'threefold' | 'fiftyMove' | 'timeoutVsInsufficient'
   final bool gameSaved;
   final String gameId;
   final LiveCoachFeedback? coachFeedback;
@@ -531,12 +544,7 @@ class PlayController extends Notifier<PlayState> {
           ),
         );
       }
-      if (next == 0) {
-        _clockTimer?.cancel();
-        _turnStopwatch.stop();
-        state = state.copyWith(whiteRemainingMs: 0, timeoutWinner: Side.black);
-        _onGameCompleted();
-      }
+      if (next == 0) _onFlagFall(Side.white);
     } else {
       final prev = clock.blackRemainingMs;
       final next = (prev - deltaMs).clamp(0, 86400000);
@@ -560,13 +568,43 @@ class PlayController extends Notifier<PlayState> {
           ),
         );
       }
-      if (next == 0) {
-        _clockTimer?.cancel();
-        _turnStopwatch.stop();
-        state = state.copyWith(blackRemainingMs: 0, timeoutWinner: Side.white);
-        _onGameCompleted();
-      }
+      if (next == 0) _onFlagFall(Side.black);
     }
+  }
+
+  /// Winner when [flagged] runs out of time on [pos], or `null` for a draw
+  /// because the opponent has no mating material left.
+  @visibleForTesting
+  static Side? flagGameWinner(Position pos, Side flagged) =>
+      pos.hasInsufficientMaterial(flagged.opposite) ? null : flagged.opposite;
+
+  /// [flagged] ran out of time. FIDE 6.9: the game is drawn (not lost) when
+  /// the opponent cannot checkmate by any series of legal moves — approximated
+  /// by dartchess' insufficient-material test for the would-be winner.
+  void _onFlagFall(Side flagged) {
+    _clockTimer?.cancel();
+    _turnStopwatch.stop();
+    final winner = flagGameWinner(state.position, flagged);
+    final drawn = winner == null;
+    state = state.copyWith(
+      whiteRemainingMs: flagged == Side.white ? 0 : null,
+      blackRemainingMs: flagged == Side.black ? 0 : null,
+      timeoutWinner: winner,
+      ruleDrawReason: drawn ? 'timeoutVsInsufficient' : null,
+    );
+    final settings = ref.read(settingsProvider);
+    final sound = ref.read(soundServiceProvider);
+    final endSound = drawn
+        ? ChessSoundType.gameDraw
+        : (state.isLocalTwoPlayer || winner == state.playerSide
+            ? ChessSoundType.gameWin
+            : ChessSoundType.gameLoss);
+    sound.play(
+      endSound,
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    );
+    _onGameCompleted();
   }
 
   void setPremove(Move? move) {
@@ -574,7 +612,16 @@ class PlayController extends Notifier<PlayState> {
       _queuedPremove = null;
       return;
     }
+    final isNew = move != null && move != _queuedPremove;
     _queuedPremove = move;
+    if (isNew) {
+      final settings = ref.read(settingsProvider);
+      ref.read(soundServiceProvider).play(
+            ChessSoundType.premove,
+            soundEnabled: settings.soundEnabled,
+            hapticsEnabled: settings.hapticsEnabled,
+          );
+    }
   }
 
   void toggleShowWhyArrow() {
@@ -596,7 +643,11 @@ class PlayController extends Notifier<PlayState> {
 
     final token = _sessionToken;
     final fenBefore = state.position.fen;
-    final evalBefore = state.evaluation;
+    // Do NOT reuse `state.evaluation` as the "before" score: it is only
+    // refreshed when the eval bar is visible (otherwise it is a stale
+    // placeholder) and `requestHint` can overwrite it with the evaluation of a
+    // past ply. The coach therefore always evaluates `fenBefore` itself
+    // (`evalBefore: null` below).
     final moverSide = state.position.turn;
 
     await _applyMove(move);
@@ -627,7 +678,7 @@ class PlayController extends Notifier<PlayState> {
           playedSan: playedRecord.san,
           ply: playedRecord.ply,
           moverSide: moverSide,
-          evalBefore: evalBefore,
+          evalBefore: null,
         ),
       );
     }
@@ -701,16 +752,19 @@ class PlayController extends Notifier<PlayState> {
                           ? 'inaccuracy'
                           : (cpLoss <= 240 ? 'mistake' : 'blunder')))));
       final motif = rust?.primaryMotif ?? 'positional';
-      final msgAr = rust != null && rust.reasonAr.isNotEmpty
+      // Dart fallback lines only state what the engine measured (the loss),
+      // never an advantage that may not exist.
+      final fallback = cpLoss <= 20
+          ? CoachPhrases.liveAccurate(playedSan)
+          : CoachPhrases.liveLostSome(playedSan);
+      final useRustAr = rust != null && rust.reasonAr.isNotEmpty;
+      final msgAr = useRustAr
           ? '${rust.headlineAr} — ${rust.reasonAr}'
-          : (cpLoss <= 20
-              ? 'نقلة دقيقة ($playedSan) تحافظ على أفضلية الموقف.'
-              : 'نقلة ($playedSan) فقدت بعض الأفضلية — اضغط «أرِني السبب» لمشاهدة البديل الأقوى.');
+          : fallback.fusha;
+      final msgEgy = useRustAr ? null : fallback.egy;
       final msgEn = rust != null && rust.reasonEn.isNotEmpty
           ? '${rust.headlineEn} — ${rust.reasonEn}'
-          : (cpLoss <= 20
-              ? 'Accurate move ($playedSan) keeping strong control.'
-              : 'Move ($playedSan) dropped accuracy — tap "Show Why" to see the best reply.');
+          : fallback.en;
       final voiceClip = rust?.voiceClipKey ?? classification;
 
       final isPromotion = ply >= 1 &&
@@ -734,6 +788,7 @@ class PlayController extends Notifier<PlayState> {
           motif: motif,
           messageAr: msgAr,
           messageEn: msgEn,
+          messageEgy: msgEgy,
           voiceClip: voiceClip,
           centipawnLoss: cpLoss,
           bestMoveUci: !isSameMove(
@@ -966,48 +1021,16 @@ class PlayController extends Notifier<PlayState> {
       }
 
       if (chosenMove == null) {
-        final engine = ref.read(chessEngineProvider);
-        final clock = ref.read(playClockProvider);
-        final botSide = state.playerSide.opposite;
-        final botMs = botSide == Side.white
-            ? clock.whiteRemainingMs
-            : clock.blackRemainingMs;
-        final isTimeTrouble = !clock.isUnlimited && botMs < 30000;
-
-        String? selectedUci;
-        if (state.botLevel.elo >= 1320) {
-          selectedUci = await engine.chooseBotMove(
-            state.position.fen,
-            state.botLevel,
-            isChess960: state.isChess960,
+        try {
+          chosenMove = await _pickEngineMove().timeout(
+            Duration(milliseconds: state.botLevel.moveTimeMs * 3 + 12000),
           );
+        } catch (_) {
+          // Engine crashed / hung / returned garbage: never freeze the game.
+          chosenMove = null;
         }
-        if (selectedUci == null) {
-          final multiPvLines = await engine.evaluateMultiPv(
-            state.position.fen,
-            depth: state.botLevel.depth,
-            multiPv: state.botLevel.elo < 1320 ? 6 : 4,
-            moveTimeMs: state.botLevel.moveTimeMs,
-            isChess960: state.isChess960,
-          );
-          selectedUci = HumanBotMoveSelector.pickMove(
-            lines: multiPvLines,
-            sideToMove: state.position.turn,
-            botElo: state.botLevel.elo,
-            isTimeTrouble: isTimeTrouble,
-          );
-          selectedUci ??= await engine.chooseBotMove(
-            state.position.fen,
-            state.botLevel,
-            isChess960: state.isChess960,
-          );
-        }
-        if (selectedUci != null) {
-          final parsed = Move.parse(selectedUci);
-          if (parsed != null && state.position.isLegal(parsed)) {
-            chosenMove = parsed;
-          }
-        }
+        if (token != _sessionToken) return;
+        chosenMove ??= emergencyBotMove(state.position);
       }
 
       // Enforce a steady, Lotus-balanced 320ms minimum response cadence so moves
@@ -1035,6 +1058,106 @@ class PlayController extends Notifier<PlayState> {
         }
       }
     }
+  }
+
+  /// Last-resort bot move used when the engine fails: mate-in-one, else the
+  /// most valuable capture, else a deterministic quiet move. Promotions always
+  /// pick a queen.
+  @visibleForTesting
+  static Move? emergencyBotMove(Position pos) {
+    if (pos.isGameOver) return null;
+    const value = {
+      Role.pawn: 1,
+      Role.knight: 3,
+      Role.bishop: 3,
+      Role.rook: 5,
+      Role.queen: 9,
+      Role.king: 0,
+    };
+    Move? best;
+    var bestScore = -1 << 30;
+    for (final entry in pos.legalMoves.entries) {
+      final from = entry.key;
+      final role = pos.board.roleAt(from);
+      for (final to in entry.value.squares) {
+        final promo = role == Role.pawn && (to.rank == Rank.first || to.rank == Rank.eighth);
+        final Move mv = NormalMove(from: from, to: to, promotion: promo ? Role.queen : null);
+        if (!pos.isLegal(mv)) continue;
+        final after = pos.playUnchecked(mv);
+        if (after.isCheckmate) return mv;
+        final victim = pos.board.pieceAt(to);
+        var score = 0;
+        if (victim != null && victim.color != pos.turn) {
+          score += value[victim.role]! * 10 - (value[role] ?? 0);
+        }
+        if (promo) score += 80;
+        if (after.isStalemate) score -= 500;
+        if (score > bestScore) {
+          bestScore = score;
+          best = mv;
+        }
+      }
+    }
+    return best;
+  }
+
+  Future<Move?> _pickEngineMove() async {
+    final pos = state.position;
+    final engine = ref.read(chessEngineProvider);
+    final clock = ref.read(playClockProvider);
+    final botSide = state.playerSide.opposite;
+    final botMs =
+        botSide == Side.white ? clock.whiteRemainingMs : clock.blackRemainingMs;
+    final isTimeTrouble = !clock.isUnlimited && botMs < 30000;
+
+    String? selectedUci;
+    if (state.botLevel.elo >= 1320) {
+      selectedUci = await engine.chooseBotMove(
+        pos.fen,
+        state.botLevel,
+        isChess960: state.isChess960,
+      );
+    }
+    if (legalEngineMove(pos, selectedUci) == null) {
+      final multiPvLines = await engine.evaluateMultiPv(
+        pos.fen,
+        depth: state.botLevel.depth,
+        multiPv: state.botLevel.elo < 1320 ? 6 : 4,
+        moveTimeMs: state.botLevel.moveTimeMs,
+        isChess960: state.isChess960,
+      );
+      selectedUci = HumanBotMoveSelector.pickMove(
+        lines: multiPvLines,
+        sideToMove: pos.turn,
+        botElo: state.botLevel.elo,
+        isTimeTrouble: isTimeTrouble,
+      );
+      if (legalEngineMove(pos, selectedUci) == null) {
+        selectedUci = await engine.chooseBotMove(
+          pos.fen,
+          state.botLevel,
+          isChess960: state.isChess960,
+        );
+      }
+    }
+    return legalEngineMove(pos, selectedUci);
+  }
+
+  /// Parses an engine UCI move and returns it only when legal on [pos]. A
+  /// pawn reaching the last rank without a promotion suffix is promoted to a
+  /// queen (dartchess would otherwise leave a pawn on the back rank).
+  @visibleForTesting
+  static Move? legalEngineMove(Position pos, String? uci) {
+    if (uci == null || uci.isEmpty) return null;
+    var parsed = Move.parse(uci.trim());
+    if (parsed == null) return null;
+    if (parsed is NormalMove &&
+        parsed.promotion == null &&
+        pos.board.roleAt(parsed.from) == Role.pawn &&
+        (parsed.to.rank == Rank.first || parsed.to.rank == Rank.eighth)) {
+      parsed = parsed.withPromotion(Role.queen);
+    }
+    return pos.isLegal(parsed) ? parsed : null;
   }
 
   Future<Move?> _pickHumanBookMove(

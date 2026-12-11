@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../platform/platform_compat.dart';
+import 'audio_mix.dart';
+import 'web_audio/web_audio_engine.dart';
 
 enum ChessSoundType {
   move,
@@ -35,17 +39,86 @@ enum ChessSoundType {
   bossWallHit,
 }
 
-/// Zero-latency unified PCM `.wav` audio mixer (`Q3 -> A`, `Q5 -> A`):
-/// - All 27 SFX assets are uncompressed 16-bit PCM `.wav` (zero MP3 encoder padding).
-/// - On Android: Native C++ `SoundPool` via MethodChannel (<1ms polyphonic RAM playback).
-/// - On Windows/iOS/macOS: Round-robin 4-player polyphonic pool so rapid moves never clip.
+/// Suppresses accidental double-fires of the same event.
+///
+/// * The same sound twice within [sameTypeWindowMs] plays once.
+/// * Board-move sounds (premove < move < castle < capture < check) within
+///   [moveGroupWindowMs] of each other: only a higher-priority one may follow
+///   (e.g. a caller that plays `move` and then `check` still gets the check,
+///   but `check` followed by `move` for the same move is dropped).
+class SfxDeduper {
+  SfxDeduper({this.sameTypeWindowMs = 60, this.moveGroupWindowMs = 45});
+
+  final int sameTypeWindowMs;
+  final int moveGroupWindowMs;
+  final Map<ChessSoundType, int> _last = {};
+  int? _lastMoveGroupMs;
+  int _lastMovePriority = -1;
+
+  static const Map<ChessSoundType, int> movePriority = {
+    ChessSoundType.premove: 0,
+    ChessSoundType.move: 1,
+    ChessSoundType.castle: 2,
+    ChessSoundType.capture: 3,
+    ChessSoundType.check: 4,
+  };
+
+  bool allow(ChessSoundType type, int nowMs) {
+    final prev = _last[type];
+    if (prev != null && nowMs - prev < sameTypeWindowMs) return false;
+    final prio = movePriority[type];
+    if (prio != null) {
+      final lastGroup = _lastMoveGroupMs;
+      if (lastGroup != null &&
+          nowMs - lastGroup < moveGroupWindowMs &&
+          prio <= _lastMovePriority) {
+        return false;
+      }
+      _lastMoveGroupMs = nowMs;
+      _lastMovePriority = prio;
+    }
+    _last[type] = nowMs;
+    return true;
+  }
+}
+
+class _PendingCue {
+  _PendingCue(this.key, this.isArabic, this.requestedAt);
+  final String key;
+  final bool isArabic;
+  final DateTime requestedAt;
+}
+
+/// Unified SFX + voice-cue player.
+///
+/// SFX (all 16-bit PCM `.wav`, the 17 board/learning sounds imported from
+/// Lotus Chess 4.0.6):
+/// * Android: native `SoundPool` via MethodChannel (<1 ms polyphonic).
+/// * Web: Web Audio buffers (zero latency, polyphonic, unlocked on the first
+///   user gesture), falling back to HTML audio.
+/// * Others: round-robin 4-player pool.
+///
+/// Voice cues (the 60 bilingual coach clips) share one "voice bus" with the
+/// narrations of [VoiceCoachService]:
+/// * a cue never cuts a narration: while a narration is active cues are
+///   dropped;
+/// * a cue that arrives while another cue plays is queued (latest wins, stale
+///   after 3 s) instead of overlapping or cutting it;
+/// * narrations can wait for the current cue ([waitForActiveCue]) or
+///   interrupt it ([stopAllVoiceClips]).
 class ChessSoundService {
-  ChessSoundService();
+  ChessSoundService() {
+    if (kIsWeb && !isFlutterTestEnv) {
+      WebAudioEngine.instance.installUnlockListeners();
+      _preloadWebSfx();
+    }
+    AudioMix.ensureLoaded().ignore();
+  }
 
   static const MethodChannel _sfxChannel =
       MethodChannel('com.chessmind.chessmind/sfx');
 
-  static const Map<ChessSoundType, String> _sfxAssets = {
+  static const Map<ChessSoundType, String> sfxAssets = {
     ChessSoundType.move: 'assets/audio/sfx/move.wav',
     ChessSoundType.capture: 'assets/audio/sfx/capture.wav',
     ChessSoundType.check: 'assets/audio/sfx/check.wav',
@@ -79,17 +152,51 @@ class ChessSoundService {
   static const int _poolSize = 4;
   final List<AudioPlayer> _sfxPool = [];
   int _poolIndex = 0;
-  AudioPlayer? _voicePlayer;
   bool _preloaded = false;
   bool _disposed = false;
+  final SfxDeduper _deduper = SfxDeduper();
+  final Stopwatch _clock = Stopwatch()..start();
 
-  /// Hook invoked before playing any bundled voice clip (e.g. to stop active TTS).
-  static Future<void> Function()? onBeforePlayVoiceClip;
+  // ----------------------------------------------------------- voice bus
+
   static ChessSoundService? _activeVoiceOwner;
+  static bool _narrationActive = false;
+  static Completer<void>? _cueDone;
+  static _PendingCue? _pendingCue;
+  static Timer? _cueSafetyTimer;
+  static StreamSubscription<void>? _cueCompleteSub;
+  static int _cueToken = 0;
 
-  /// Stops any currently playing bundled voice clip across services.
+  AudioPlayer? _voicePlayer;
+
+  /// True while a narration (TTS or voiced review) owns the voice bus.
+  static bool get narrationActive => _narrationActive;
+
+  /// Called by [VoiceCoachService] when a narration starts / ends.
+  static void setNarrationActive(bool active) {
+    _narrationActive = active;
+    if (active) _pendingCue = null;
+  }
+
+  /// True while a voice cue clip is playing.
+  static bool get cueActive => _cueDone != null && !_cueDone!.isCompleted;
+
+  /// Waits until the current cue finished (at most [max]).
+  static Future<void> waitForActiveCue({Duration max = const Duration(seconds: 6)}) async {
+    final done = _cueDone;
+    if (done == null || done.isCompleted) return;
+    try {
+      await done.future.timeout(max);
+    } catch (_) {}
+  }
+
+  /// Stops the current voice cue and drops any queued cue.
   static Future<void> stopAllVoiceClips() async {
-    await _activeVoiceOwner?.stopVoiceClip();
+    _pendingCue = null;
+    _cueToken++;
+    final owner = _activeVoiceOwner;
+    _finishCue(startPending: false);
+    await owner?.stopVoiceClip();
   }
 
   /// Stops any active bundled voice clip played by this service.
@@ -99,12 +206,47 @@ class ChessSoundService {
     } catch (_) {}
   }
 
+  static void _finishCue({bool startPending = true}) {
+    _cueSafetyTimer?.cancel();
+    _cueSafetyTimer = null;
+    _cueCompleteSub?.cancel();
+    _cueCompleteSub = null;
+    final done = _cueDone;
+    _cueDone = null;
+    if (done != null && !done.isCompleted) done.complete();
+    if (!startPending) return;
+    final next = _pendingCue;
+    _pendingCue = null;
+    final owner = _activeVoiceOwner;
+    if (next != null &&
+        owner != null &&
+        !_narrationActive &&
+        DateTime.now().difference(next.requestedAt) < const Duration(seconds: 3)) {
+      owner._startCue(next.key, next.isArabic).ignore();
+    }
+  }
+
+  // ----------------------------------------------------------------- SFX
+
+  void _preloadWebSfx() {
+    final engine = WebAudioEngine.instance;
+    if (!engine.isSupported) return;
+    for (final path in sfxAssets.values.toSet()) {
+      engine.ensureBuffer('sfx:$path', () => _loadAssetBytes(path)).ignore();
+    }
+  }
+
+  static Future<Uint8List> _loadAssetBytes(String path) async {
+    final data = await rootBundle.load(path);
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  }
+
   Future<void> preloadCoreSfx() async {
     if (_preloaded || _disposed || kIsWeb || !isAndroidPlatform) return;
     _preloaded = true;
     try {
       await _sfxChannel.invokeMethod<bool>('preload', {
-        'assets': _sfxAssets.values.toSet().toList(growable: false),
+        'assets': sfxAssets.values.toSet().toList(growable: false),
       });
     } catch (_) {}
   }
@@ -125,27 +267,45 @@ class ChessSoundService {
     required bool soundEnabled,
     required bool hapticsEnabled,
   }) async {
+    if (_disposed) return;
+    if (!_deduper.allow(type, _clock.elapsedMilliseconds)) return;
     if (hapticsEnabled && !isFlutterTestEnv) {
       _triggerHaptic(type);
     }
-    if (!soundEnabled || _disposed || isFlutterTestEnv) return;
+    if (!soundEnabled || isFlutterTestEnv) return;
 
-    final assetPath = _sfxAssets[type];
+    final assetPath = sfxAssets[type];
     if (assetPath == null) return;
+    final volume = AudioMix.sfxVolume;
+    if (volume <= 0.001) return;
 
     try {
-      if (!kIsWeb && isAndroidPlatform) {
+      if (kIsWeb) {
+        final engine = WebAudioEngine.instance;
+        if (engine.isSupported) {
+          final key = 'sfx:$assetPath';
+          if (engine.playBuffer(key, volume: volume)) return;
+          // Not decoded yet (first use) or context still locked: decode now
+          // and play if it is still timely, else fall back to HTML audio.
+          final sw = Stopwatch()..start();
+          final ok = await engine.ensureBuffer(key, () => _loadAssetBytes(assetPath));
+          if (ok && sw.elapsedMilliseconds < 250 && engine.playBuffer(key, volume: volume)) {
+            return;
+          }
+          if (ok && engine.isRunning) return; // too late: skip a stale SFX
+        }
+      } else if (isAndroidPlatform) {
         if (!_preloaded) {
           preloadCoreSfx().ignore();
         }
         final played = await _sfxChannel.invokeMethod<bool>('play', {
           'asset': assetPath,
-          'volume': 0.85,
+          'volume': volume,
         });
         if (played == true) return;
       }
 
-      // Polyphonic desktop / iOS / Web playback via AssetSource
+      // Polyphonic desktop / iOS / Web fallback via AssetSource.
       final rel = assetPath.startsWith('assets/')
           ? assetPath.substring('assets/'.length)
           : assetPath;
@@ -154,7 +314,7 @@ class ChessSoundService {
         await player.setPlayerMode(PlayerMode.lowLatency);
       }
       await player.stop();
-      await player.play(AssetSource(rel), volume: 0.82);
+      await player.play(AssetSource(rel), volume: volume);
     } catch (_) {
       // Safe no-op in headless widget tests.
     }
@@ -224,7 +384,12 @@ class ChessSoundService {
     'king_safety',
   };
 
-  /// Plays one of the 120 bundled bilingual (Studio MSA AR / EN-US) neural Voice Coach clips offline.
+  /// Asset path (relative to `assets/`) of a bundled voice cue.
+  static String voiceClipAsset(String key, {required bool isArabic}) =>
+      'audio/voice/${isArabic ? 'ar' : 'en'}/$key.mp3';
+
+  /// Plays one of the 120 bundled bilingual (Studio MSA AR / EN-US) coach
+  /// clips offline, honouring the voice-bus rules described on the class.
   Future<void> playVoiceClip(
     String clipKey, {
     required bool isArabic,
@@ -233,16 +398,42 @@ class ChessSoundService {
     if (!voiceEnabled || _disposed || isFlutterTestEnv) return;
     final cleanKey = clipKey.trim().toLowerCase();
     if (cleanKey.isEmpty || !bundledVoiceClips.contains(cleanKey)) return;
+    if (_narrationActive) return; // never talk over a narration
+    if (AudioMix.voiceVolume <= 0.001) return;
+    if (cueActive) {
+      _activeVoiceOwner ??= this;
+      _pendingCue = _PendingCue(cleanKey, isArabic, DateTime.now());
+      return;
+    }
+    await _startCue(cleanKey, isArabic);
+  }
 
+  Future<void> _startCue(String key, bool isArabic) async {
+    if (_disposed) return;
+    final token = ++_cueToken;
+    _activeVoiceOwner = this;
+    final done = Completer<void>();
+    _cueDone = done;
     try {
-      await onBeforePlayVoiceClip?.call();
-      _activeVoiceOwner = this;
-      final lang = isArabic ? 'ar' : 'en';
-      final relPath = 'audio/voice/$lang/$cleanKey.mp3';
       final player = _voicePlayer ??= AudioPlayer();
+      _cueCompleteSub?.cancel();
+      _cueCompleteSub = player.onPlayerComplete.listen((_) {
+        if (token == _cueToken) _finishCue();
+      });
+      // Safety net: clips are < 8 s; never block the bus forever.
+      _cueSafetyTimer?.cancel();
+      _cueSafetyTimer = Timer(const Duration(seconds: 9), () {
+        if (token == _cueToken) _finishCue();
+      });
       await player.stop();
-      await player.play(AssetSource(relPath), volume: 0.94);
-    } catch (_) {}
+      if (token != _cueToken) return;
+      await player.play(
+        AssetSource(voiceClipAsset(key, isArabic: isArabic)),
+        volume: AudioMix.voiceVolume,
+      );
+    } catch (_) {
+      if (token == _cueToken) _finishCue(startPending: false);
+    }
   }
 
   void _triggerHaptic(ChessSoundType type) {
@@ -287,6 +478,7 @@ class ChessSoundService {
   void dispose() {
     _disposed = true;
     if (identical(_activeVoiceOwner, this)) {
+      _finishCue(startPending: false);
       _activeVoiceOwner = null;
     }
     for (final p in _sfxPool) {

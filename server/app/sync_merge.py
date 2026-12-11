@@ -99,7 +99,7 @@ def default_sync_state() -> dict[str, Any]:
             "show_eval_bar": True,
             "puzzle_retry_after_mistake": True,
             "voice_coach_enabled": False,
-            "voice_auto_read": False,
+            "voice_auto_read": True,
             "reduce_motion": False,
             "blindfold_training": False,
             "adaptive_puzzles": True,
@@ -691,10 +691,15 @@ def merge_sync_state(
             )
         return max(si, ci)
 
-    def union_sorted(sv: Any, cv: Any) -> list[str]:
-        ss = {str(x) for x in (sv or []) if isinstance(x, str) and x}
-        cs = {str(x) for x in (cv or []) if isinstance(x, str) and x}
-        return sorted(ss | cs)
+    def union_sorted(sv: Any, cv: Any, max_items: int = 250_000) -> list[str]:
+        # IDs are short (puzzle/line ids, ISO dates). Bound item length and the
+        # total size so a client cannot grow the stored blob without limit.
+        ss = {str(x) for x in (sv or []) if isinstance(x, str) and x and len(x) <= 160}
+        cs = {str(x) for x in (cv or []) if isinstance(x, str) and x and len(x) <= 160}
+        if len(ss) >= max_items:
+            return sorted(ss)[:max_items]
+        extra = sorted(cs - ss)[: max_items - len(ss)]
+        return sorted(ss | set(extra))
 
     merged = default_sync_state()
 
@@ -703,7 +708,7 @@ def merge_sync_state(
 
     # Rule 3: Sorted set unions (compute unclamped trained_dates union BEFORE 90-day cap)
     merged["solved_puzzles"] = union_sorted(s.get("solved_puzzles"), c.get("solved_puzzles"))
-    merged["repertoire_ids"] = union_sorted(s.get("repertoire_ids"), c.get("repertoire_ids"))
+    merged["repertoire_ids"] = union_sorted(s.get("repertoire_ids"), c.get("repertoire_ids"), max_items=10_000)
     unclamped_td_union = union_sorted(s.get("trained_dates"), c.get("trained_dates"))
     if len(unclamped_td_union) > 90:
         merged["trained_dates"] = unclamped_td_union[-90:]

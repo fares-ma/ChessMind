@@ -164,81 +164,93 @@ class BossEngineDart {
   }
 
   static bool isSquareAttacked(BossState s, int sq, BossSide by) {
-    final tf = sq % 8;
-    final tr = sq ~/ 8;
     for (var i = 0; i < 64; i++) {
       final slot = s.board[i];
       if (slot == null || slot.side != by || slot.isFrozen) continue;
-      final f = i % 8;
-      final r = i ~/ 8;
-      final df = tf - f;
-      final dr = tr - r;
-      if (df == 0 && dr == 0) continue;
-      final adf = df.abs();
-      final adr = dr.abs();
+      if (pieceAttacksSquare(s.board, i, sq)) return true;
+    }
+    return false;
+  }
 
-      switch (slot.kind) {
-        case BossPieceKind.pawn:
-          final dir = by == BossSide.white ? 1 : -1;
-          if (dr == dir && adf == 1) return true;
-        case BossPieceKind.alienPawn:
-          if (dr == 1 && adf == 1) return true;
-        case BossPieceKind.knight:
-          if ((adf == 1 && adr == 2) || (adf == 2 && adr == 1)) return true;
-        case BossPieceKind.hexKnight:
-          if ((adf == 1 && adr == 2) ||
-              (adf == 2 && adr == 1) ||
-              (adf <= 1 && adr <= 1)) {
-            return true;
-          }
-        case BossPieceKind.king:
-        case BossPieceKind.cow:
-          if (adf <= 1 && adr <= 1) return true;
-        case BossPieceKind.hexKing:
-          if ((df == 0 || dr == 0 || adf == adr) && adf <= 2 && adr <= 2) {
-            return true;
-          }
-        case BossPieceKind.bishop:
-          if (adf == adr &&
-              _rayClear(s.board, f, r, df.sign, dr.sign, tf, tr)) {
-            return true;
-          }
-        case BossPieceKind.hexBishop:
-          if (adf == adr) return true;
-        case BossPieceKind.rook:
-          if ((df == 0 || dr == 0) &&
-              _rayClear(s.board, f, r, df.sign, dr.sign, tf, tr)) {
-            return true;
-          }
-        case BossPieceKind.hexRook:
-          if (df == 0 || dr == 0) return true;
-        case BossPieceKind.queen:
-        case BossPieceKind.alienBeast:
-          if ((df == 0 || dr == 0 || adf == adr) &&
-              _rayClear(s.board, f, r, df.sign, dr.sign, tf, tr)) {
-            return true;
-          }
-        case BossPieceKind.hexQueen:
-          if (df == 0 || dr == 0 || adf == adr) return true;
-        case BossPieceKind.arcaneBoss:
-          if (((df == 0 || dr == 0 || adf == adr) &&
-                  _rayClear(s.board, f, r, df.sign, dr.sign, tf, tr)) ||
-              ((adf == 1 && adr == 2) || (adf == 2 && adr == 1))) {
-            return true;
-          }
-        case BossPieceKind.alienUfo:
-          if (_ufoReachesSquare(s.board, i, sq)) return true;
-        case BossPieceKind.wallSegment:
-          break;
-        case BossPieceKind.spearKnight:
-          if (df == 0 && (dr == 1 || dr == 3)) return true;
-          if (slot.diagAttack && dr == 1 && adf == 1) return true;
-        case BossPieceKind.royalLancer:
-          if ((df == 0 && (adr == 1 || adr == 3)) ||
-              (dr == 0 && (adf == 1 || adf == 3))) {
-            return true;
-          }
-      }
+  /// True when the piece on [from] attacks [sq] by its movement pattern
+  /// (frozen status is not checked here). Shared by [isSquareAttacked] and
+  /// the presentation layer (fork / pin / threat facts).
+  static bool pieceAttacksSquare(List<BossSlot?> board, int from, int sq) {
+    final slot = board[from];
+    if (slot == null) return false;
+    final by = slot.side;
+    final tf = sq % 8;
+    final tr = sq ~/ 8;
+    final i = from;
+    final f = i % 8;
+    final r = i ~/ 8;
+    final df = tf - f;
+    final dr = tr - r;
+    if (df == 0 && dr == 0) return false;
+    final adf = df.abs();
+    final adr = dr.abs();
+
+    switch (slot.kind) {
+      case BossPieceKind.pawn:
+        final dir = by == BossSide.white ? 1 : -1;
+        if (dr == dir && adf == 1) return true;
+      case BossPieceKind.alienPawn:
+        if (dr == 1 && adf == 1) return true;
+      case BossPieceKind.knight:
+        if ((adf == 1 && adr == 2) || (adf == 2 && adr == 1)) return true;
+      case BossPieceKind.hexKnight:
+        if ((adf == 1 && adr == 2) ||
+            (adf == 2 && adr == 1) ||
+            (adf <= 1 && adr <= 1)) {
+          return true;
+        }
+      case BossPieceKind.king:
+      case BossPieceKind.cow:
+        if (adf <= 1 && adr <= 1) return true;
+      case BossPieceKind.hexKing:
+        if ((df == 0 || dr == 0 || adf == adr) && adf <= 2 && adr <= 2) {
+          return true;
+        }
+      case BossPieceKind.bishop:
+        if (adf == adr &&
+            _rayClear(board, f, r, df.sign, dr.sign, tf, tr)) {
+          return true;
+        }
+      case BossPieceKind.hexBishop:
+        if (adf == adr) return true;
+      case BossPieceKind.rook:
+        if ((df == 0 || dr == 0) &&
+            _rayClear(board, f, r, df.sign, dr.sign, tf, tr)) {
+          return true;
+        }
+      case BossPieceKind.hexRook:
+        if (df == 0 || dr == 0) return true;
+      case BossPieceKind.queen:
+      case BossPieceKind.alienBeast:
+        if ((df == 0 || dr == 0 || adf == adr) &&
+            _rayClear(board, f, r, df.sign, dr.sign, tf, tr)) {
+          return true;
+        }
+      case BossPieceKind.hexQueen:
+        if (df == 0 || dr == 0 || adf == adr) return true;
+      case BossPieceKind.arcaneBoss:
+        if (((df == 0 || dr == 0 || adf == adr) &&
+                _rayClear(board, f, r, df.sign, dr.sign, tf, tr)) ||
+            ((adf == 1 && adr == 2) || (adf == 2 && adr == 1))) {
+          return true;
+        }
+      case BossPieceKind.alienUfo:
+        if (_ufoReachesSquare(board, i, sq)) return true;
+      case BossPieceKind.wallSegment:
+        break;
+      case BossPieceKind.spearKnight:
+        if (df == 0 && (dr == 1 || dr == 3)) return true;
+        if (slot.diagAttack && dr == 1 && adf == 1) return true;
+      case BossPieceKind.royalLancer:
+        if ((df == 0 && (adr == 1 || adr == 3)) ||
+            (dr == 0 && (adf == 1 || adf == 3))) {
+          return true;
+        }
     }
     return false;
   }
@@ -578,8 +590,10 @@ class BossEngineDart {
       if (s.wallRank > 0) {
         out.add(const BossAction.wallRetreat());
       }
+      // Spear Knights only move forward, so a summon onto rank 8 would be a
+      // dead piece: summoning needs a front rank of 7 or lower.
       final frontRank = s.wallRank + 1;
-      if (frontRank <= 7) {
+      if (frontRank <= 6) {
         for (var f = 0; f < 8; f++) {
           final sq = frontRank * 8 + f;
           if (s.board[sq] == null) {
@@ -1327,7 +1341,7 @@ class BossEngineDart {
             s.stage != BossStageId.theWall ||
             wallHp <= 0 ||
             wallRank < 0 ||
-            wallRank >= 7) {
+            wallRank >= 6) {
           return null;
         }
         final targetSq = action.to;
@@ -1550,10 +1564,10 @@ class BossEngineDart {
                   2 => BossPieceKind.hexRook,
                   _ => BossPieceKind.hexQueen,
                 };
-                final origin =
-                    s.findKind(BossSide.white, BossPieceKind.hexKing) != null
-                        ? to
-                        : _findKingInBoard(board, BossSide.white);
+                // Summons are guards: they appear next to the White king, not
+                // at the capture square in Black's camp (that fed a forced
+                // mate in 2-3 from the start position).
+                final origin = _findKingInBoard(board, BossSide.white);
                 if (origin != null) {
                   final spawnSq = _findNearestEmpty(board, origin);
                   if (spawnSq != null) {
@@ -2113,14 +2127,14 @@ class BossEngineDart {
         }
       }
       if (aborted) break;
-      if (difficulty == BossDifficulty.easy &&
-          scored.length >= 2 &&
-          iterScore < 50000) {
-        scored.sort((a, b) => b.$2.compareTo(a.$2));
-        if (scored[0].$2 - scored[1].$2 <= 90 && state.turnNumber.isEven) {
-          iterBest = scored[1].$1;
-          iterScore = scored[1].$2;
-        }
+      final picked = seededRootChoice(
+        scored,
+        difficulty,
+        botRng(state.seed, state.turnNumber),
+      );
+      if (picked != null) {
+        iterBest = picked.$1;
+        iterScore = picked.$2;
       }
       bestAct = iterBest;
       bestEval = iterScore;
@@ -2140,6 +2154,124 @@ class BossEngineDart {
       depth: reachedDepth,
       elapsedMs: sw.elapsedMilliseconds,
     );
+  }
+
+  // ---- Move judgement (presentation only; never used by the bot) ----
+
+  /// Fixed search depth for [analyzeBest] / [analyzeAction]. A fixed depth
+  /// (no clock) keeps the hint, the move judgement and the after-battle
+  /// review identical on every device.
+  static const analysisDepth = 2;
+
+  /// Best action for the side to move at [depth] with the Medium
+  /// (threat-aware) evaluation, and its score in centipawns from the side
+  /// to move. Deterministic: ties keep the first move in search order.
+  /// Returns null when there is no legal action.
+  static (BossAction, int)? analyzeBest(
+    BossState s, {
+    int depth = analysisDepth,
+  }) {
+    final legal = legalActionsFast(s);
+    if (legal.isEmpty) return null;
+    legal.sort((a, b) => _scoreOrder(s, b).compareTo(_scoreOrder(s, a)));
+    final sw = Stopwatch()..start();
+    const noCap = 1 << 30;
+    BossAction? best;
+    var alpha = -1000000;
+    for (final act in legal) {
+      final applied = _applyUnchecked(s, act);
+      if (applied == null) continue;
+      final score = -_negamax(
+        applied.$1,
+        depth - 1,
+        -1000000,
+        -alpha,
+        1,
+        BossDifficulty.medium,
+        sw,
+        noCap,
+        () {},
+      );
+      if (best == null || score > alpha) {
+        alpha = score;
+        best = act;
+      }
+    }
+    if (best == null) return null;
+    return (best, alpha);
+  }
+
+  /// Exact score (side to move, centipawns) of playing [action] in [s],
+  /// searched like [analyzeBest]. Null when [action] is not legal.
+  static int? analyzeAction(
+    BossState s,
+    BossAction action, {
+    int depth = analysisDepth,
+  }) {
+    if (!legalActionsFast(s).contains(action)) return null;
+    final applied = _applyUnchecked(s, action);
+    if (applied == null) return null;
+    final sw = Stopwatch()..start();
+    return -_negamax(
+      applied.$1,
+      depth - 1,
+      -1000000,
+      1000000,
+      1,
+      BossDifficulty.medium,
+      sw,
+      1 << 30,
+      () {},
+    );
+  }
+
+  /// Deterministic per-match random word for the bot: a 32-bit shift-add
+  /// mixer (no multiplication, every intermediate stays below 2^34), so the
+  /// VM, Web/JS, Wasm and the Rust twin give identical values.
+  static int botRng(int seed, int turnNumber) {
+    const m = 0xFFFFFFFF;
+    var x = (seed ^ ((turnNumber & 0xFFFF) << 16) ^ 0x9E3779B9) & m;
+    for (var i = 0; i < 2; i++) {
+      x = (x + ((x << 10) & m)) & m;
+      x ^= x >> 6;
+      x = (x + ((x << 3) & m)) & m;
+      x ^= x >> 11;
+      x = (x + ((x << 15) & m)) & m;
+    }
+    return x;
+  }
+
+  /// Seeded root choice shared with the Rust twin (`seeded_root_choice`):
+  /// - Easy: when the best move is unique, not a mate, and the runner-up is
+  ///   within 90 cp, a coin flip from [rng] plays the runner-up.
+  /// - Every tier: exact ties are broken by [rng] instead of move order.
+  static (BossAction, int)? seededRootChoice(
+    List<(BossAction, int)> scored,
+    BossDifficulty difficulty,
+    int rng,
+  ) {
+    if (scored.isEmpty) return null;
+    var best = scored.first.$2;
+    for (final e in scored) {
+      if (e.$2 > best) best = e.$2;
+    }
+    var target = best;
+    final tieCount = scored.where((e) => e.$2 == best).length;
+    if (difficulty == BossDifficulty.easy &&
+        best < 50000 &&
+        tieCount == 1 &&
+        (rng & 1) == 0) {
+      int? second;
+      for (final e in scored) {
+        if (e.$2 < best && (second == null || e.$2 > second)) second = e.$2;
+      }
+      if (second != null && best - second <= 90) target = second;
+    }
+    final cands = [
+      for (final e in scored)
+        if (e.$2 == target) e,
+    ];
+    return cands[(rng >> 1) % cands.length];
   }
 
   static int _negamax(

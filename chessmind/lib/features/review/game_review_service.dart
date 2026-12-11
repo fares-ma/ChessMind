@@ -16,6 +16,7 @@ import '../../data/openings_data.dart';
 import '../../data/sample_games_data.dart';
 import '../account/guided_coach_plan.dart';
 import '../openings/openings_controller.dart';
+import 'review_confidence.dart';
 
 enum MoveClassification {
   brilliant('brilliant', '!', Color(0xFF3B82F6)),
@@ -265,6 +266,8 @@ class AnalyzedMove {
     this.isOnlyMove = false,
     this.isUserRepertoireMove = false,
     this.expectedTheorySan,
+    this.secondBestUci,
+    this.confidence = VerdictConfidence.confident,
   });
 
   final int ply;
@@ -283,6 +286,36 @@ class AnalyzedMove {
   final bool isOnlyMove;
   final bool isUserRepertoireMove;
   final String? expectedTheorySan;
+
+  /// First move of the engine's second line (multi-PV), when known.
+  final String? secondBestUci;
+
+  /// How sure the engine is about [classification] (see
+  /// [ReviewConfidence]). Only [VerdictConfidence.confident] verdicts are
+  /// shown / narrated as inaccuracy, mistake, blunder or brilliant.
+  final VerdictConfidence confidence;
+
+  /// Inaccuracy / mistake / blunder (regardless of confidence).
+  bool get isError =>
+      classification == MoveClassification.inaccuracy ||
+      classification == MoveClassification.mistake ||
+      classification == MoveClassification.blunder;
+
+  /// An error verdict the engine is sure of.
+  bool get isConfidentError =>
+      isError && confidence == VerdictConfidence.confident;
+
+  /// A judged verdict (error or brilliant) replaced by a neutral label.
+  bool get verdictWithheld =>
+      ReviewConfidence.isJudgement(classification) &&
+      confidence != VerdictConfidence.confident;
+
+  /// Mover's win-chance drop in percentage points (0 when it rose).
+  double get winDropPct => math.max(
+        0.0,
+        ReviewConfidence.winPct(evalBefore, moverSide) -
+            ReviewConfidence.winPct(evalAfter, moverSide),
+      );
 }
 
 class GameReviewReport {
@@ -343,8 +376,18 @@ class GameReviewReport {
     );
   }
 
-  int countFor(Side side, MoveClassification cls) =>
-      moves.where((m) => m.moverSide == side && m.classification == cls).length;
+  int countFor(Side side, MoveClassification cls) => moves
+      .where(
+        (m) =>
+            m.moverSide == side &&
+            m.classification == cls &&
+            !m.verdictWithheld,
+      )
+      .length;
+
+  /// Judged moves of [side] whose verdict was withheld (close / unsure).
+  int withheldCountFor(Side side) =>
+      moves.where((m) => m.moverSide == side && m.verdictWithheld).length;
 }
 
 class ReviewState {
@@ -465,6 +508,100 @@ class GameReviewService {
     return (raw - penalty).clamp(100, 2600);
   }
 
+  static int _pieceValue(Role role) => switch (role) {
+        Role.pawn => 1,
+        Role.knight => 3,
+        Role.bishop => 3,
+        Role.rook => 5,
+        Role.queen => 9,
+        Role.king => 0,
+      };
+
+  /// True when [move] offers material: after it, the moved piece can be won
+  /// for at least 2 pawns net (it is attacked and undefended, or attacked by a
+  /// cheaper piece), minus whatever it captured. Recaptures and ordinary
+  /// "only moves" are not sacrifices.
+  static bool isMaterialSacrifice(Position before, Move move) {
+    if (move is! NormalMove) return false;
+    final mover = before.board.pieceAt(move.from);
+    if (mover == null ||
+        mover.role == Role.pawn ||
+        mover.role == Role.king) {
+      return false;
+    }
+    final captured = before.board.pieceAt(move.to);
+    final after = before.playUnchecked(move);
+    final landedValue = _pieceValue(move.promotion ?? mover.role);
+    final gain = captured == null ? 0 : _pieceValue(captured.role);
+    final attackers = after.board.attacksTo(move.to, after.turn);
+    if (attackers.isEmpty) return false;
+    final defenders = after.board.attacksTo(move.to, before.turn);
+    var cheapestAttacker = 100;
+    for (final sq in attackers.squares) {
+      final r = after.board.roleAt(sq);
+      if (r == null) continue;
+      final v = r == Role.king ? 100 : _pieceValue(r);
+      if (v < cheapestAttacker) cheapestAttacker = v;
+    }
+    // Undefended: the whole piece hangs (even to the king). Defended: only a
+    // cheaper attacker wins material; a defended square can't be taken by the king.
+    final int risk = defenders.isEmpty
+        ? landedValue
+        : (cheapestAttacker < landedValue ? landedValue - cheapestAttacker : 0);
+    return risk - gain >= 2;
+  }
+
+  /// Confidence of one analysed move (see [ReviewConfidence.assess]).
+  static VerdictConfidence assessConfidence({
+    required MoveClassification classification,
+    required Position posBefore,
+    required String playedUci,
+    required Side mover,
+    required int centipawnLoss,
+    required EngineEvaluation evalBefore,
+    required EngineEvaluation evalAfter,
+    String? secondBestUci,
+    int? secondBestGapCp,
+    bool isChess960 = false,
+  }) {
+    final depth = math.min(evalBefore.depth, evalAfter.depth);
+    // A mate found inside the horizon is exact even in a shallow search.
+    final enemyMatesAfter = evalAfter.mateIn != null &&
+        evalAfter.mateIn != 0 &&
+        (mover == Side.white ? evalAfter.mateIn! < 0 : evalAfter.mateIn! > 0);
+    final moverMatedBefore = evalBefore.mateIn != null &&
+        evalBefore.mateIn != 0 &&
+        (mover == Side.white ? evalBefore.mateIn! > 0 : evalBefore.mateIn! < 0);
+    final mateProven = (enemyMatesAfter &&
+            ReviewConfidence.mateWithinHorizon(
+              evalAfter.mateIn,
+              evalAfter.depth,
+              sideToMoveMates: true,
+            )) ||
+        (moverMatedBefore &&
+            ReviewConfidence.mateWithinHorizon(
+              evalBefore.mateIn,
+              evalBefore.depth,
+              sideToMoveMates: true,
+            ));
+    final winDrop = math.max(
+      0.0,
+      ReviewConfidence.winPct(evalBefore, mover) -
+          ReviewConfidence.winPct(evalAfter, mover),
+    );
+    final playedIsSecond = secondBestUci != null &&
+        isSameMove(posBefore, secondBestUci, playedUci, isChess960: isChess960);
+    return ReviewConfidence.assess(
+      classification: classification,
+      cpLoss: centipawnLoss,
+      winDropPct: winDrop,
+      depth: depth,
+      playedIsSecondBest: playedIsSecond,
+      secondBestGapCp: secondBestGapCp,
+      mateProven: mateProven,
+    );
+  }
+
   static MoveClassification classify({
     required int ply,
     required int centipawnLoss,
@@ -474,14 +611,17 @@ class GameReviewService {
     int? secondBestGapCp,
     bool isRepertoireMove = false,
     bool isBookMove = false,
+    bool isSacrifice = false,
   }) {
     if ((isRepertoireMove || isBookMove) && centipawnLoss <= 35) {
       return MoveClassification.book;
     }
-    if (gaveMate && (secondBestGapCp ?? 0) >= 220 && ply > 8) {
-      return MoveClassification.brilliant;
-    }
-    if (isBestMove && (secondBestGapCp ?? 0) >= 220 && ply > 6) {
+    // "Brilliant" requires a sound material sacrifice. A large gap to the
+    // second-best move alone is true of every forced recapture.
+    if (isSacrifice &&
+        (gaveMate || isBestMove) &&
+        (secondBestGapCp ?? 0) >= 220 &&
+        ply > 6) {
       return MoveClassification.brilliant;
     }
     if (ply <= 4 && centipawnLoss <= 30) return MoveClassification.book;
@@ -577,6 +717,7 @@ class GameReviewService {
     final total = parsed.plies.length;
     final evals = <EngineEvaluation>[];
     final secondGaps = <int?>[];
+    final secondUcis = <String?>[];
 
     for (var i = 0; i < total; i++) {
       if (isCancelled?.call() == true) {
@@ -605,8 +746,10 @@ class GameReviewService {
           final s1 = lines[0].effectiveCentipawns() * sign;
           final s2 = lines[1].effectiveCentipawns() * sign;
           secondGaps.add(math.max(0, s1 - s2));
+          secondUcis.add(lines[1].pv.isNotEmpty ? lines[1].pv.first : null);
         } else {
           secondGaps.add(null);
+          secondUcis.add(null);
         }
       } else {
         final ev = await engine.evaluate(
@@ -617,6 +760,7 @@ class GameReviewService {
         );
         evals.add(ev);
         secondGaps.add(null);
+        secondUcis.add(null);
       }
       onProgress?.call(i, total);
     }
@@ -710,9 +854,22 @@ class GameReviewService {
         secondBestGapCp: gapCp,
         isRepertoireMove: isUserRep,
         isBookMove: isBook,
+        isSacrifice: isMaterialSacrifice(ply.posBefore, ply.move),
       );
 
       final onlyMove = isBest && (gapCp ?? 0) >= 220 && (i + 1) > 6;
+      final confidence = assessConfidence(
+        classification: cls,
+        posBefore: ply.posBefore,
+        playedUci: playedUci,
+        mover: ply.side,
+        centipawnLoss: cpl,
+        evalBefore: evalBefore,
+        evalAfter: evalAfter,
+        secondBestUci: secondUcis[i],
+        secondBestGapCp: gapCp,
+        isChess960: parsed.isChess960,
+      );
 
       analyzed.add(
         AnalyzedMove(
@@ -732,6 +889,8 @@ class GameReviewService {
           isOnlyMove: onlyMove,
           isUserRepertoireMove: isUserRep,
           expectedTheorySan: expectedSan,
+          secondBestUci: secondUcis[i],
+          confidence: confidence,
         ),
       );
     }
@@ -824,9 +983,16 @@ class GameReviewService {
         pv: p.bestMoveUci != null ? [p.bestMoveUci!] : const [],
         depth: 12,
       );
+      // The next ply's best move is the opponent's best reply here: the
+      // first move of the punishing line ("Show me why").
+      final nextBest = i + 1 < apiReport.plies.length
+          ? apiReport.plies[i + 1].bestMoveUci
+          : null;
       final evalAfter = EngineEvaluation(
         centipawns: p.evalAfterCp,
         mateIn: p.mateAfter,
+        bestMoveUci: nextBest,
+        pv: nextBest != null ? [nextBest] : const [],
         depth: 12,
       );
 
@@ -853,6 +1019,30 @@ class GameReviewService {
         _ => MoveClassification.good,
       };
 
+      VerdictConfidence confidence = VerdictConfidence.confident;
+      try {
+        final posBefore = parsedPly?.posBefore ??
+            Chess.fromSetup(Setup.parseFen(p.fenBefore));
+        confidence = assessConfidence(
+          classification: cls,
+          posBefore: posBefore,
+          playedUci: move.uci,
+          mover: side,
+          centipawnLoss: p.centipawnLoss,
+          evalBefore: evalBefore,
+          evalAfter: evalAfter,
+        );
+      } catch (_) {
+        confidence = ReviewConfidence.isJudgement(cls)
+            ? VerdictConfidence.uncertain
+            : VerdictConfidence.confident;
+      }
+      // A ply the server skipped (sample_rate > 1) copies the previous eval:
+      // its verdict was never measured.
+      if (!p.sampled && ReviewConfidence.isJudgement(cls)) {
+        confidence = VerdictConfidence.uncertain;
+      }
+
       analyzed.add(
         AnalyzedMove(
           ply: p.ply,
@@ -870,6 +1060,7 @@ class GameReviewService {
           isOnlyMove: cls == MoveClassification.brilliant && p.ply > 6,
           isUserRepertoireMove: isUserRep,
           expectedTheorySan: expectedSan,
+          confidence: confidence,
         ),
       );
 
@@ -963,6 +1154,7 @@ class GameReviewService {
 
     // 1) Brilliant / Only Move highlight
     for (final m in moves) {
+      if (m.verdictWithheld) continue;
       if (m.isOnlyMove || m.classification == MoveClassification.brilliant) {
         usedPlies.add(m.ply);
         highlights.add(
@@ -997,9 +1189,9 @@ class GameReviewService {
     }
     if (maxSwingMove != null && maxSwing >= 18.0 && highlights.length < 3) {
       usedPlies.add(maxSwingMove.ply);
-      final isBlunder =
-          maxSwingMove.classification == MoveClassification.blunder ||
-              maxSwingMove.classification == MoveClassification.mistake;
+      final isBlunder = maxSwingMove.isConfidentError &&
+          (maxSwingMove.classification == MoveClassification.blunder ||
+              maxSwingMove.classification == MoveClassification.mistake);
       highlights.add(
         GameHighlight(
           kind: isBlunder

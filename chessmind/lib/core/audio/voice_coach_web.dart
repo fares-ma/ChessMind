@@ -7,6 +7,7 @@ extension type _JsUtterance._(JSObject _) implements JSObject {
   external factory _JsUtterance(String text);
   external set lang(String value);
   external set rate(double value);
+  external set volume(double value);
   external set voice(JSObject? value);
   external set onend(JSFunction? callback);
   external set onerror(JSFunction? callback);
@@ -60,6 +61,7 @@ Future<bool> speakWebTts(
   String text, {
   required bool isArabic,
   required double rate,
+  double volume = 1.0,
   VoidCallback? onFinished,
 }) async {
   try {
@@ -74,6 +76,7 @@ Future<bool> speakWebTts(
     final utt = _JsUtterance(text);
     utt.lang = isArabic ? 'ar-SA' : 'en-US';
     utt.rate = rate.clamp(0.25, 2.0);
+    utt.volume = volume.clamp(0.0, 1.0);
     final chosen = _pickPreferredVoice(synthObj, isArabic);
     if (chosen != null) {
       utt.voice = chosen;

@@ -1,0 +1,135 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
+/// Branch container for `StatefulShellRoute` that keeps every tab alive
+/// (like `IndexedStack`) but fades + lifts the incoming tab in over 220 ms.
+///
+/// - Inactive tabs are `Offstage` + `TickerMode(enabled: false)` once the
+///   transition finishes, so they cost nothing per frame (Web friendly).
+/// - Only the incoming tab animates; the outgoing one is hidden immediately,
+///   so finders in tests never see two tabs at once.
+/// - Honours `MediaQuery.disableAnimations` (switches instantly).
+class FadeThroughBranchContainer extends StatefulWidget {
+  const FadeThroughBranchContainer({
+    super.key,
+    required this.currentIndex,
+    required this.children,
+    this.duration = const Duration(milliseconds: 220),
+  });
+
+  final int currentIndex;
+  final List<Widget> children;
+  final Duration duration;
+
+  @override
+  State<FadeThroughBranchContainer> createState() =>
+      _FadeThroughBranchContainerState();
+}
+
+class _FadeThroughBranchContainerState extends State<FadeThroughBranchContainer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+    value: 1.0,
+  );
+  late final Animation<double> _fade =
+      CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+  late final Animation<Offset> _lift = Tween<Offset>(
+    begin: const Offset(0, 0.012),
+    end: Offset.zero,
+  ).animate(_fade);
+  static const Animation<Offset> _still =
+      AlwaysStoppedAnimation<Offset>(Offset.zero);
+
+  @override
+  void didUpdateWidget(covariant FadeThroughBranchContainer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentIndex != widget.currentIndex) {
+      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (reduce) {
+        _ctrl.value = 1.0;
+      } else {
+        _ctrl.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < widget.children.length; i++)
+          _branch(i, widget.children[i]),
+      ],
+    );
+  }
+
+  Widget _branch(int index, Widget child) {
+    final active = index == widget.currentIndex;
+    // Identical widget structure for active and inactive branches, so switching
+    // tabs never re-creates a branch's state.
+    return Offstage(
+      key: ValueKey<int>(index),
+      offstage: !active,
+      child: TickerMode(
+        enabled: active,
+        child: FadeTransition(
+          opacity: active ? _fade : kAlwaysCompleteAnimation,
+          child: SlideTransition(
+            position: active ? _lift : _still,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Navigation-bar glyph from a Lotus tab SVG, tinted with the surrounding
+/// [IconTheme] (so NavigationBar / NavigationRail selected colours apply).
+/// The selected state pops in with a small scale bounce.
+class ShellTabIcon extends StatelessWidget {
+  const ShellTabIcon({
+    super.key,
+    required this.asset,
+    required this.fallback,
+    this.selected = false,
+  });
+
+  final String asset;
+  final IconData fallback;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = IconTheme.of(context);
+    final size = (theme.size ?? 24) - 1;
+    final color = theme.color ?? Theme.of(context).colorScheme.onSurface;
+    final glyph = SvgPicture.asset(
+      asset,
+      width: size,
+      height: size,
+      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+      placeholderBuilder: (_) => Icon(fallback, size: size, color: color),
+      excludeFromSemantics: true,
+    );
+    if (!selected || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return glyph;
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.82, end: 1.0),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutBack,
+      builder: (context, s, child) => Transform.scale(scale: s, child: child),
+      child: glyph,
+    );
+  }
+}

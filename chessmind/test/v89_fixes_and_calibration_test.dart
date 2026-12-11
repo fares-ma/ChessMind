@@ -14,8 +14,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('v8.9 Fixes — Blue Default Theme, Full-Bg Logo, Beginner Elo & Review', () {
-    test('Default accent theme is Blue (appleObsidian) and new user starts at Elo 200', () async {
-      expect(const AppSettings().accentTheme, AppAccentTheme.appleObsidian);
+    test('Default accent theme is Lotus orange and new user starts at Elo 200', () async {
+      expect(const AppSettings().accentTheme, AppAccentTheme.lotusOrange);
       expect(const UserStats().puzzleElo, 200);
 
       SharedPreferences.setMockInitialValues({});
@@ -25,7 +25,7 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      expect(container.read(settingsProvider).accentTheme, AppAccentTheme.appleObsidian);
+      expect(container.read(settingsProvider).accentTheme, AppAccentTheme.lotusOrange);
       expect(container.read(userStatsProvider).puzzleElo, 200);
     });
 

@@ -909,7 +909,6 @@ class _AccuracyPill extends StatelessWidget {
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.emerald,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),

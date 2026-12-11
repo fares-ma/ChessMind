@@ -404,6 +404,7 @@ class BossState {
     this.wallT5Applied = false,
     this.specialCd = 0,
     this.mutateCharges = 0,
+    this.seed = 0,
     required this.blackCastling,
     required this.outcome,
     required this.outcomeReason,
@@ -426,6 +427,10 @@ class BossState {
   final bool wallT5Applied;
   final int specialCd;
   final int mutateCharges;
+
+  /// Per-match random seed for the bot's tie-breaking and Easy noise.
+  /// Not part of the rules or the repetition hash; 0 = fixed (tests).
+  final int seed;
   final int blackCastling;
   final BossOutcome outcome;
   final String outcomeReason;
@@ -487,6 +492,7 @@ class BossState {
     bool? wallT5Applied,
     int? specialCd,
     int? mutateCharges,
+    int? seed,
     int? blackCastling,
     BossOutcome? outcome,
     String? outcomeReason,
@@ -509,6 +515,7 @@ class BossState {
         wallT5Applied: wallT5Applied ?? this.wallT5Applied,
         specialCd: specialCd ?? this.specialCd,
         mutateCharges: mutateCharges ?? this.mutateCharges,
+        seed: seed ?? this.seed,
         blackCastling: blackCastling ?? this.blackCastling,
         outcome: outcome ?? this.outcome,
         outcomeReason: outcomeReason ?? this.outcomeReason,
@@ -545,6 +552,7 @@ class BossState {
       wallT5Applied: json['wall_t5_applied'] as bool? ?? false,
       specialCd: (json['special_cd'] as num?)?.toInt() ?? 0,
       mutateCharges: (json['mutate_charges'] as num?)?.toInt() ?? 0,
+      seed: (json['seed'] as num?)?.toInt() ?? 0,
       blackCastling: (json['black_castling'] as num?)?.toInt() ?? 3,
       outcome: BossOutcome.fromWire(json['outcome'] as String? ?? 'ongoing'),
       outcomeReason: json['outcome_reason'] as String? ?? '',
@@ -587,6 +595,7 @@ class BossState {
       'wall_t5_applied': wallT5Applied,
       'special_cd': specialCd,
       'mutate_charges': mutateCharges,
+      'seed': seed,
       'black_castling': blackCastling,
       'outcome': outcome.wire,
       'outcome_reason': outcomeReason,

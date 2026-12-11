@@ -359,7 +359,8 @@ class UserStatsNotifier extends Notifier<UserStats> {
   void markLessonCompleted(String lessonId, {int xpReward = 25}) {
     final isNew = !state.completedLessonIds.contains(lessonId);
     final next = {...state.completedLessonIds, lessonId};
-    final nextXp = state.xp + (isNew ? xpReward : 5);
+    // Replaying a finished lesson is practice: no XP (it was farmable).
+    final nextXp = state.xp + (isNew ? xpReward : 0);
     final act = _recordTodayActivity(state);
     state = state.copyWith(
       completedLessonIds: next,
@@ -467,15 +468,28 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _markDirty();
   }
 
-  void reviewMistakeCard(String canonicalKey, {required bool solvedCleanly}) {
+  void reviewMistakeCard(
+    String canonicalKey, {
+    required bool solvedCleanly,
+    DateTime? now,
+  }) {
     final existing = state.mistakeCards[canonicalKey];
     if (existing == null) return;
-    final updatedCard = existing.recordAttempt(solvedCleanly);
+    final ts = (now ?? DateTime.now()).toUtc();
+    final updatedCard = existing.recordAttempt(
+      solvedCleanly,
+      nowIso: ts.toIso8601String(),
+    );
     final updated = Map<String, PersonalMistakeCard>.from(state.mistakeCards);
     updated[canonicalKey] = updatedCard;
     _persistMistakeCards(updated);
     final act = _recordTodayActivity(state);
-    final nextXp = state.xp + (solvedCleanly ? 12 : 3);
+    // XP once per card per day: re-solving the same (now known) card, or
+    // failing it on purpose and solving it again, was an endless XP loop.
+    final xpGain = mistakeReviewEarnsXp(existing, ts)
+        ? (solvedCleanly ? 12 : 3)
+        : 0;
+    final nextXp = state.xp + xpGain;
     final nextCount = state.flashReviewsCompleted + 1;
     state = state.copyWith(
       mistakeCards: updated,
@@ -492,6 +506,19 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _markDirty();
   }
 
+  /// A mistake-card review earns XP only for a never-reviewed card or the
+  /// first review of the card on a (UTC) day.
+  static bool mistakeReviewEarnsXp(PersonalMistakeCard card, DateTime nowUtc) {
+    final neverReviewed = card.repetitions == 0 &&
+        card.points == 0 &&
+        card.updatedAtIso == card.addedAtIso;
+    if (neverReviewed) return true;
+    final last = DateTime.tryParse(card.updatedAtIso)?.toUtc();
+    if (last == null) return true;
+    final n = nowUtc.toUtc();
+    return last.year != n.year || last.month != n.month || last.day != n.day;
+  }
+
   void _persistMistakeCards(Map<String, PersonalMistakeCard> cards) {
     final map = <String, dynamic>{};
     for (final entry in cards.entries) {
@@ -505,7 +532,8 @@ class UserStatsNotifier extends Notifier<UserStats> {
     final estElo = explicitElo?.clamp(100, 2500) ??
         PlacementTestHelper.estimateElo(clamped);
     final act = _recordTodayActivity(state);
-    final nextXp = state.xp + 40;
+    // Placement XP only the first time; retakes re-estimate the level only.
+    final nextXp = state.xp + (state.placementCompleted ? 0 : 40);
     state = state.copyWith(
       placementCompleted: true,
       placementScore: clamped,
@@ -563,7 +591,19 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _markDirty();
   }
 
-  void recordRankTestPassed({int xpReward = 60}) {
+  static const _kRankTestLastRewardIso = 'stats_rank_test_last_reward_iso';
+
+  /// Records a passed rank test. XP is granted at most once every 20 hours —
+  /// previously every pass (always the same 10 positions) paid +60 XP, so
+  /// the test could be farmed in minutes.
+  void recordRankTestPassed({int xpReward = 60, DateTime? now}) {
+    final nowUtc0 = (now ?? DateTime.now()).toUtc();
+    final last =
+        DateTime.tryParse(_prefs.getString(_kRankTestLastRewardIso) ?? '');
+    final rewardable =
+        last == null || nowUtc0.difference(last.toUtc()).inHours >= 20;
+    if (!rewardable) return;
+    _prefs.setString(_kRankTestLastRewardIso, nowUtc0.toIso8601String());
     final nextPassed = state.passedRankTests + 1;
     final nextXp = state.xp + xpReward;
     final act = _recordTodayActivity(state, 2);
@@ -769,9 +809,13 @@ class UserStatsNotifier extends Notifier<UserStats> {
       moveCount: game.moveCount,
       updatedAtIso: normalizeUtcIso(game.updatedAtIso, fallback: nowUtc),
     );
+    // Re-saving the same game (Undo after the game ended, then finishing again)
+    // updates the record but must not award XP again — otherwise
+    // "resign → undo → resign" farms unlimited XP.
+    final alreadySaved = state.savedGames.any((g) => g.id == game.id);
     final updated = [stamped, ...state.savedGames.where((g) => g.id != game.id)];
     final trimmed = updated.take(60).toList();
-    final nextXp = state.xp + 15;
+    final nextXp = alreadySaved ? state.xp : state.xp + 15;
     final act = _recordTodayActivity(state);
     state = state.copyWith(
       savedGames: trimmed,
@@ -1291,22 +1335,9 @@ class UserStatsNotifier extends Notifier<UserStats> {
     };
   }
 
-  static String _mapBoardThemeWire(BoardThemeOption opt) {
-    switch (opt) {
-      case BoardThemeOption.green:
-        return 'classic_green';
-      case BoardThemeOption.brown:
-        return 'classic_wood';
-      case BoardThemeOption.blue:
-        return 'ocean_blue';
-      case BoardThemeOption.olive:
-        return 'olive';
-      case BoardThemeOption.walnut:
-        return 'walnut_ivory';
-      case BoardThemeOption.marble:
-        return 'marble';
-    }
-  }
+  // Wire names live on the enum (lib/core/theme/app_theme.dart) so new board
+  // palettes sync without touching this file.
+  static String _mapBoardThemeWire(BoardThemeOption opt) => opt.wireName;
 
   /// Registers a permanent ChessMind Email + Password account and losslessly
   /// merges current local/guest progress into it.
@@ -1475,6 +1506,19 @@ class UserStatsNotifier extends Notifier<UserStats> {
     await client.logout();
     ref.read(settingsProvider.notifier).clearAuthToGuest();
     await client.ensureSession();
+  }
+
+  /// Permanently deletes the server account (store-policy in-app deletion),
+  /// then wipes local progress so the next session starts as a fresh guest.
+  /// Returns false if the server call failed, in which case nothing local is
+  /// removed.
+  Future<bool> deleteAccountAndData() async {
+    final client = ref.read(chessMindApiClientProvider);
+    final res = await client.deleteAccount();
+    if (!res.success) return false;
+    resetAll();
+    ref.read(settingsProvider.notifier).clearAuthToGuest();
+    return true;
   }
 
   /// Pushes local state to `/v1/sync` and merges the authoritative server state.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:chessground/chessground.dart';
@@ -8,7 +9,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/audio/review_voice/narration_script.dart';
+import '../../core/audio/review_voice/review_voice_pack.dart';
 import '../../core/audio/voice_coach_service.dart';
+import '../../core/coach/coach_text.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/engine/cloud_eval_service.dart';
 import '../../core/l10n/app_strings.dart';
@@ -37,6 +41,12 @@ import 'game_review_service.dart';
 import 'move_explainer_service.dart';
 import 'online_analytics_service.dart';
 import 'online_import_service.dart';
+import 'mistake_review_schedule.dart';
+import 'post_game_service.dart';
+import 'review_confidence.dart';
+import 'review_engine_lines.dart';
+import 'review_narration_composer.dart';
+import '../../core/audio/app_haptics.dart';
 
 part 'review_screen_widgets.dart';
 
@@ -59,6 +69,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   late final VoiceCoachService _voiceCoach;
   bool _isSpeaking = false;
   int _speakToken = 0;
+
+  /// What the voiced review is saying right now (shown under the comment).
+  String? _narrationCaption;
 
   String? _multiPvFen;
   bool _multiPvLoading = false;
@@ -140,56 +153,114 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     );
   }
 
-  // Interactive Lotus "Show why / أظهر السبب" refutation stepper state
+  // "Show me why" (the opponent's punishing engine line after the move) and
+  // "Show the better move" (the engine's line instead), played on the board.
   List<String> _showWhyMovesUci = const [];
+  String? _showWhyStartFen;
+  bool _showWhyIsBest = false;
   int _showWhyCursor = 0;
   bool _showWhyLoading = false;
   int _showWhyToken = 0;
+  Timer? _showWhyTimer;
 
-  bool get _inShowWhy => _showWhyMovesUci.isNotEmpty;
+  // Fresh engine lines (deeper PV + verdict re-check) per ply of the report.
+  GameReviewReport? _freshFor;
+  final Map<int, FreshLines> _fresh = {};
+  final Map<int, Future<FreshLines>> _freshPending = {};
+
+  bool get _inShowWhy => _showWhyStartFen != null;
 
   void _exitShowWhy() {
-    if (_showWhyMovesUci.isEmpty && !_showWhyLoading) return;
+    _showWhyTimer?.cancel();
+    if (_showWhyStartFen == null && !_showWhyLoading) return;
     _showWhyToken++;
     setState(() {
       _showWhyMovesUci = const [];
+      _showWhyStartFen = null;
       _showWhyCursor = 0;
       _showWhyLoading = false;
     });
   }
 
-  Future<void> _startShowWhy(AnalyzedMove move) async {
+  FreshLines? _freshOf(GameReviewReport? report, AnalyzedMove m) =>
+      report != null && identical(_freshFor, report) ? _fresh[m.ply] : null;
+
+  /// Fetches (once) the fresh engine lines of a judged move.
+  Future<FreshLines?> _ensureFresh(GameReviewReport report, AnalyzedMove m) {
+    if (!identical(_freshFor, report)) {
+      _freshFor = report;
+      _fresh.clear();
+      _freshPending.clear();
+    }
+    final have = _fresh[m.ply];
+    if (have != null) return Future.value(have);
+    final pending = _freshPending[m.ply];
+    if (pending != null) return pending;
+    final fut = ReviewEngineLines.fetchWith(ref, m);
+    _freshPending[m.ply] = fut;
+    fut.then((res) {
+      if (!identical(_freshFor, report)) return;
+      _fresh[m.ply] = res;
+      if (mounted) setState(() {});
+    });
+    return fut;
+  }
+
+  /// Verdict confidence of [m] after the fresh re-check (when loaded).
+  VerdictConfidence _confidenceOf(GameReviewReport? report, AnalyzedMove m) =>
+      ReviewEngineLines.confidence(m, _freshOf(report, m));
+
+  Future<void> _startShowWhy(
+    GameReviewReport report,
+    AnalyzedMove move, {
+    bool best = false,
+  }) async {
+    _showWhyTimer?.cancel();
     final token = ++_showWhyToken;
-    if (move.evalAfter.pv.length >= 2) {
-      setState(() {
-        _showWhyMovesUci = move.evalAfter.pv.take(4).toList(growable: false);
-        _showWhyCursor = 1;
-        _showWhyLoading = false;
-      });
-      return;
+    final startFen = best ? move.fenBefore : move.fenAfter;
+    List<String> line() {
+      final fresh = _freshOf(report, move);
+      final pv = best
+          ? ReviewEngineLines.bestPv(move, fresh)
+          : ReviewEngineLines.punishPv(move, fresh);
+      return ReviewEngineLines.playable(startFen, pv);
     }
-    setState(() => _showWhyLoading = true);
-    try {
-      final engine = ref.read(chessEngineProvider);
-      final eval = await engine.evaluate(
-        move.fenAfter,
-        depth: engine.isNativeStockfish ? 10 : 2,
-        moveTimeMs: engine.isNativeStockfish ? 260 : null,
-      );
+
+    var moves = line();
+    if (moves.length < 2) {
+      setState(() => _showWhyLoading = true);
+      try {
+        await _ensureFresh(report, move).timeout(const Duration(seconds: 12));
+      } catch (_) {}
       if (!mounted || token != _showWhyToken) return;
-      final pv = eval.pv.isNotEmpty
-          ? eval.pv.take(4).toList(growable: false)
-          : (eval.bestMoveUci != null ? [eval.bestMoveUci!] : const <String>[]);
-      setState(() {
-        _showWhyMovesUci = pv;
-        _showWhyCursor = pv.isNotEmpty ? 1 : 0;
-        _showWhyLoading = false;
-      });
-    } catch (_) {
-      if (mounted && token == _showWhyToken) {
-        setState(() => _showWhyLoading = false);
-      }
+      moves = line();
     }
+    setState(() {
+      _showWhyLoading = false;
+      _showWhyIsBest = best;
+      _showWhyStartFen = startFen;
+      _showWhyMovesUci = moves;
+      _showWhyCursor = 0;
+    });
+    if (moves.isEmpty) return;
+    // Animate the line ply by ply; the user can then step back and forth.
+    _showWhyTimer = Timer.periodic(const Duration(milliseconds: 900), (t) {
+      if (!mounted ||
+          token != _showWhyToken ||
+          _showWhyCursor >= _showWhyMovesUci.length) {
+        t.cancel();
+        return;
+      }
+      setState(() => _showWhyCursor++);
+    });
+  }
+
+  void _stepShowWhy(int delta) {
+    _showWhyTimer?.cancel();
+    setState(() {
+      _showWhyCursor =
+          (_showWhyCursor + delta).clamp(0, _showWhyMovesUci.length);
+    });
   }
 
   /// Checks whether the game followed or deviated from any line in the player's
@@ -236,9 +307,28 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     return null;
   }
 
+  /// Phase accuracies for ONE side (previously both players' moves were mixed
+  /// into a single number). Uses the server's per-side values when present.
   static ({int? opening, int? middlegame, int? endgame}) _computePhaseAccuracies(
     GameReviewReport report,
+    Side side,
   ) {
+    final isWhite = side == Side.white;
+    final srvOp =
+        isWhite ? report.whiteOpeningAccuracy : report.blackOpeningAccuracy;
+    final srvMid = isWhite
+        ? report.whiteMiddlegameAccuracy
+        : report.blackMiddlegameAccuracy;
+    final srvEnd =
+        isWhite ? report.whiteEndgameAccuracy : report.blackEndgameAccuracy;
+    if (srvOp != null || srvMid != null || srvEnd != null) {
+      return (
+        opening: srvOp?.round(),
+        middlegame: srvMid?.round(),
+        endgame: srvEnd?.round(),
+      );
+    }
+    final sideMoves = report.moves.where((m) => m.moverSide == side);
     double? avgFor(Iterable<AnalyzedMove> moves) {
       final list = moves.toList(growable: false);
       if (list.isEmpty) return null;
@@ -250,9 +340,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       return sum / list.length;
     }
 
-    final op = avgFor(report.moves.where((m) => m.ply <= 16));
-    final mid = avgFor(report.moves.where((m) => m.ply > 16 && m.ply <= 40));
-    final end = avgFor(report.moves.where((m) => m.ply > 40));
+    final op = avgFor(sideMoves.where((m) => m.ply <= 16));
+    final mid = avgFor(sideMoves.where((m) => m.ply > 16 && m.ply <= 40));
+    final end = avgFor(sideMoves.where((m) => m.ply > 40));
     return (
       opening: op?.round(),
       middlegame: mid?.round(),
@@ -264,17 +354,23 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   void initState() {
     super.initState();
     _voiceCoach = ref.read(voiceCoachProvider);
+    // Warm both review voice indexes so the first narration starts at once.
+    ReviewVoicePack.load('en').ignore();
+    ReviewVoicePack.load('ar').ignore();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final review = ref.read(reviewControllerProvider);
       if (review.report != null && !review.isAnalyzing) {
         _loadMultiPv(review.displayedPosition, ref.read(settingsProvider));
+        final cur = review.currentMove;
+        if (cur != null && cur.isError) _ensureFresh(review.report!, cur);
       }
     });
   }
 
   @override
   void dispose() {
+    _showWhyTimer?.cancel();
     _multiPvToken++;
     _voiceCoach.stop();
     super.dispose();
@@ -383,33 +479,87 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     }
   }
 
-  Future<void> _speakExplanation(
-    String text, {
-    required bool isArabic,
-  }) async {
-    final token = ++_speakToken;
-    setState(() => _isSpeaking = true);
-    final ok = await _voiceCoach.speak(
-      text,
-      isArabic: isArabic,
-      onFinished: () {
-        if (mounted && token == _speakToken) {
-          setState(() => _isSpeaking = false);
-        }
-      },
-    );
-    if (!mounted || token != _speakToken) return;
-    if (!ok) {
-      setState(() => _isSpeaking = false);
-    }
-  }
-
   Future<void> _stopSpeaking() async {
     _speakToken++;
     if (mounted) {
-      setState(() => _isSpeaking = false);
+      setState(() {
+        _isSpeaking = false;
+        _narrationCaption = null;
+      });
     }
     await _voiceCoach.stop();
+  }
+
+  /// Builds the voiced-review script of the move at [ply] (1-based).
+  Future<NarrationScript?> _narrationFor(
+    GameReviewReport report,
+    int ply, {
+    required bool isArabic,
+  }) async {
+    if (ply <= 0 || ply > report.moves.length) return null;
+    final pack = await ReviewVoicePack.load(isArabic ? 'ar' : 'en');
+    if (pack == null) return null;
+    final move = report.moves[ply - 1];
+    return ReviewNarrationComposer.compose(
+      move,
+      previous: ply >= 2 ? report.moves[ply - 2] : null,
+      isArabic: isArabic,
+      has: pack.has,
+      confidence: _confidenceOf(report, move),
+    );
+  }
+
+  /// Voiced game review: the coach speaks the move with the offline phrase
+  /// pack (seamless clips); falls back to TTS of [fallbackText].
+  Future<void> _speakMove(
+    GameReviewReport report,
+    int ply, {
+    required bool isArabic,
+    required String fallbackText,
+  }) async {
+    final token = ++_speakToken;
+    setState(() {
+      _isSpeaking = true;
+      _narrationCaption = null;
+    });
+    // A verdict is only spoken after the engine re-check of the move.
+    if (ply >= 1 && ply <= report.moves.length) {
+      final move = report.moves[ply - 1];
+      if (move.isError && !move.verdictWithheld) {
+        try {
+          await _ensureFresh(report, move).timeout(const Duration(seconds: 8));
+        } catch (_) {}
+        if (!mounted || token != _speakToken) return;
+      }
+    }
+    final script = await _narrationFor(report, ply, isArabic: isArabic);
+    if (!mounted || token != _speakToken) return;
+    void done() {
+      if (mounted && token == _speakToken) {
+        setState(() {
+          _isSpeaking = false;
+          _narrationCaption = null;
+        });
+      }
+    }
+
+    bool ok;
+    if (script != null && script.voicedLines.isNotEmpty) {
+      setState(() => _narrationCaption = script.voicedText);
+      ok = await _voiceCoach.speakNarration(script, onFinished: done);
+    } else {
+      ok = await _voiceCoach.speak(fallbackText, isArabic: isArabic, onFinished: done);
+    }
+    if (!mounted || token != _speakToken) return;
+    if (!ok) {
+      done();
+      return;
+    }
+    // Warm the next move's clips so stepping forward speaks instantly.
+    final next = await _narrationFor(report, ply + 1, isArabic: isArabic);
+    if (next != null && mounted && token == _speakToken) {
+      _voiceCoach.prefetchNarration(next).ignore();
+    }
   }
 
   String? _extractOpeningLabel(
@@ -460,6 +610,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           (m) =>
               (m.classification == MoveClassification.mistake ||
                   m.classification == MoveClassification.blunder) &&
+              m.isConfidentError &&
               _isDifferentBestMove(m),
         )
         .toList();
@@ -492,46 +643,48 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             )
             .ignore();
         final nowIso = DateTime.now().toUtc().toIso8601String();
-        final handles = <String>{
-          if (curSettings.lichessUsername.trim().isNotEmpty)
-            curSettings.lichessUsername.trim().toLowerCase(),
-          if (curSettings.chessComUsername.trim().isNotEmpty)
-            curSettings.chessComUsername.trim().toLowerCase(),
-        };
-        Side? userSide;
-        if (handles.isNotEmpty) {
-          final wMatch = matchesPlayerHandles(next.report!.whiteName, handles);
-          final bMatch = matchesPlayerHandles(next.report!.blackName, handles);
-          if (wMatch && !bMatch) userSide = Side.white;
-          if (bMatch && !wMatch) userSide = Side.black;
-        }
-        for (final m in _mistakeMoves(next.report!)) {
+        final rep = next.report!;
+        final userSide = PostGameService.resolveUserSide(rep, curSettings);
+        final arReg = curSettings.coachEgyptian
+            ? CoachRegister.egyptian
+            : CoachRegister.fusha;
+        final existingCards = ref.read(userStatsProvider).mistakeCards;
+        for (final m in _mistakeMoves(rep)) {
           if (userSide != null && m.moverSide != userSide) continue;
-          String bestSan = m.bestMoveUci!;
-          try {
-            final beforePos = Chess.fromSetup(Setup.parseFen(m.fenBefore));
-            final bm = Move.parse(m.bestMoveUci!);
-            if (bm != null && beforePos.isLegal(bm)) {
-              bestSan = beforePos.makeSan(bm).$2;
-            }
-          } catch (_) {}
+          final bestSan = MoveExplainerService.bestSanOf(m) ?? m.bestMoveUci!;
           final card = PersonalMistakeCard(
             id: '',
-            sourceTitle: '${next.report!.whiteName} vs ${next.report!.blackName}',
+            sourceTitle: '${rep.whiteName} vs ${rep.blackName}',
             fen: m.fenBefore,
             bestMoveUci: m.bestMoveUci!,
             playedUci: m.uci,
             playedSan: m.san,
             bestSan: bestSan,
-            explanationAr:
-                'النقلة الأفضل كانت ${AppStrings.bidiLtr(bestSan)} بدلاً من ${AppStrings.bidiLtr(m.san)}',
+            explanationAr: MoveExplainerService.explainError(m, arReg),
             explanationEn:
-                'Best move was $bestSan instead of ${m.san}',
+                MoveExplainerService.explainError(m, CoachRegister.english),
             centipawnLoss: m.centipawnLoss,
             addedAtIso: nowIso,
             updatedAtIso: nowIso,
           );
+          // Re-reviewing a game must not reset a card's progress (nor
+          // re-open its "never reviewed" XP).
+          final existing = existingCards[card.canonicalKey];
+          if (existing != null && !existing.deleted) continue;
           statsNotifier.upsertMistakeCard(card);
+        }
+        // Mistake-pattern statistics: only the player's own games.
+        if (userSide != null) {
+          ref.read(mistakePatternStoreProvider.notifier).upsert(
+                GamePatternRecord(
+                  gameKey: PostGameService.gameKey(rep),
+                  dayIso: MistakeReviewScheduler.dayKey(DateTime.now()),
+                  errors: rep.moves
+                      .where((m) => m.moverSide == userSide && m.isConfidentError)
+                      .length,
+                  tags: PostGameService.tagsOfGame(rep, userSide),
+                ),
+              );
         }
       }
 
@@ -547,6 +700,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           !identical(prev?.report, next.report)) {
         if (_inShowWhy || _showWhyLoading) {
           _exitShowWhy();
+        }
+        final cur = next.currentMove;
+        if (next.report != null && !next.isAnalyzing && cur != null && cur.isError) {
+          _ensureFresh(next.report!, cur);
         }
       }
 
@@ -574,8 +731,17 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             move,
             isArabic: curSettings.isArabic,
             openingName: openingName,
+            register: coachRegisterOf(curSettings),
+            confidence: _confidenceOf(next.report, move),
+            punishPv: ReviewEngineLines.punishPv(move, _freshOf(next.report, move)),
+            bestPv: ReviewEngineLines.bestPv(move, _freshOf(next.report, move)),
           );
-          _speakExplanation(explanation, isArabic: curSettings.isArabic);
+          _speakMove(
+            next.report!,
+            next.selectedPly,
+            isArabic: curSettings.isArabic,
+            fallbackText: explanation,
+          );
         } else if (_isSpeaking) {
           _stopSpeaking();
         }
@@ -592,23 +758,32 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         ? _checkRepertoireDeviation(report, currentMove, repertoireLines, isAr)
         : null;
 
-    // Advance board position when actively stepping through "Show why / أظهر السبب"
+    // Board position while "Show me why" / "Show the better move" plays.
     Position pos = basePos;
     Move? showWhyLastMove;
+    List<String> showWhySans = const [];
     if (_inShowWhy && currentMove != null) {
       try {
-        Position cur = Chess.fromSetup(Setup.parseFen(currentMove.fenAfter));
-        for (var i = 0; i < _showWhyCursor && i < _showWhyMovesUci.length; i++) {
-          final mv = Move.parse(_showWhyMovesUci[i]);
-          if (mv == null) break;
-          final norm = mv is NormalMove ? cur.normalizeMove(mv) : mv;
-          if (!cur.isLegal(norm)) break;
-          cur = cur.playUnchecked(norm);
-          showWhyLastMove = norm;
-        }
-        pos = cur;
+        final at = ReviewEngineLines.positionAt(
+          _showWhyStartFen!,
+          _showWhyMovesUci,
+          _showWhyCursor,
+        );
+        pos = at.pos;
+        showWhyLastMove = at.last;
+        showWhySans = at.sans;
       } catch (_) {}
     }
+    final boardLastMove = _inShowWhy
+        ? (showWhyLastMove ?? (_showWhyIsBest ? null : currentMove?.move))
+        : currentMove?.move;
+    final reg = coachRegisterOf(settings);
+    final currentConfidence = currentMove == null
+        ? VerdictConfidence.confident
+        : _confidenceOf(report, currentMove);
+    final currentWithheld = currentMove != null &&
+        ReviewConfidence.isJudgement(currentMove.classification) &&
+        currentConfidence != VerdictConfidence.confident;
 
     final openingLabel = _extractOpeningLabel(
       review.pgnInput,
@@ -621,21 +796,26 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final shapes = <Shape>{};
     final annotations = <Square, Annotation>{};
 
-    if (_inShowWhy && showWhyLastMove is NormalMove) {
-      shapes.add(
-        Arrow(
-          color: AppColors.coral,
-          orig: showWhyLastMove.from,
-          dest: showWhyLastMove.to,
-        ),
-      );
+    if (_inShowWhy) {
+      if (showWhyLastMove is NormalMove) {
+        shapes.add(
+          Arrow(
+            color: _showWhyIsBest ? AppColors.emerald : AppColors.coral,
+            orig: showWhyLastMove.from,
+            dest: showWhyLastMove.to,
+          ),
+        );
+      }
     } else if (currentMove != null) {
       if (currentMove.move is NormalMove) {
         final nm = currentMove.move as NormalMove;
-        annotations[nm.to] = Annotation(
-          symbol: currentMove.classification.symbol,
-          color: currentMove.classification.color,
-        );
+        // A withheld verdict gets no symbol at all (wording only).
+        if (!currentWithheld) {
+          annotations[nm.to] = Annotation(
+            symbol: currentMove.classification.symbol,
+            color: currentMove.classification.color,
+          );
+        }
       }
       if (_isDifferentBestMove(currentMove) &&
           (currentMove.classification == MoveClassification.inaccuracy ||
@@ -650,13 +830,19 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       }
     }
 
+    final currentFresh = currentMove == null ? null : _freshOf(report, currentMove);
     final currentExplanation = currentMove == null
         ? null
         : MoveExplainerService.explain(
             currentMove,
             isArabic: isAr,
             openingName: openingLabel,
+            register: reg,
+            confidence: currentConfidence,
+            punishPv: ReviewEngineLines.punishPv(currentMove, currentFresh),
+            bestPv: ReviewEngineLines.bestPv(currentMove, currentFresh),
           );
+
 
     return Scaffold(
       appBar: AppBar(
@@ -675,33 +861,48 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
         ),
         actions: [
-          if (report != null) ...[
-            IconButton(
-              tooltip: isAr ? 'ملخص الدقة' : 'Accuracy summary',
-              onPressed: () =>
-                  setState(() => _showAccuracyOverlay = !_showAccuracyOverlay),
-              icon: Icon(
-                _showAccuracyOverlay
-                    ? Icons.analytics_rounded
-                    : Icons.analytics_outlined,
-              ),
-            ),
-            IconButton(
-              tooltip: s.importPgn,
-              onPressed: () => _openImportDialog(context, review, s, isAr),
-              icon: const Icon(Icons.upload_file_outlined),
-            ),
+          if (report != null)
             IconButton(
               tooltip: s.flip,
               onPressed: ctrl.flipBoard,
               icon: const Icon(Icons.swap_vert_rounded),
             ),
-          ],
-          IconButton(
-            tooltip: isAr ? 'الملف الشخصي' : 'Profile',
-            onPressed: () => context.push('/account'),
-            icon: const Icon(Icons.person_outline_rounded),
-          ),
+          if (report == null)
+            IconButton(
+              tooltip: isAr ? 'الملف الشخصي' : 'Profile',
+              onPressed: () => context.push('/account'),
+              icon: const Icon(Icons.person_outline_rounded),
+            )
+          else
+            // Secondary actions in one quiet "⋯" menu.
+            PopupMenuButton<String>(
+              key: const ValueKey('review_more_menu'),
+              tooltip: isAr ? 'المزيد' : 'More',
+              icon: const Icon(Icons.more_horiz_rounded),
+              onSelected: (v) {
+                switch (v) {
+                  case 'accuracy':
+                    setState(
+                      () => _showAccuracyOverlay = !_showAccuracyOverlay,
+                    );
+                  case 'import':
+                    _openImportDialog(context, review, s, isAr);
+                  case 'profile':
+                    context.push('/account');
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'accuracy',
+                  child: Text(isAr ? 'ملخص الدقة' : 'Accuracy summary'),
+                ),
+                PopupMenuItem(value: 'import', child: Text(s.importPgn)),
+                PopupMenuItem(
+                  value: 'profile',
+                  child: Text(isAr ? 'الملف الشخصي' : 'Profile'),
+                ),
+              ],
+            ),
         ],
       ),
       body: SafeArea(
@@ -782,7 +983,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   );
 
                   Widget buildSummaryCard(GameReviewReport r) {
-                    final phases = _computePhaseAccuracies(r);
+                    final phases =
+                        _computePhaseAccuracies(r, review.orientation);
                     return Card(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
@@ -809,7 +1011,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   r.result,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
-                                    color: AppColors.amber,
                                   ),
                                 ),
                               ),
@@ -865,10 +1066,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   Expanded(
                                     child: Row(
                                       children: [
-                                        const Icon(
+                                        Icon(
                                           Icons.menu_book_rounded,
                                           size: 15,
-                                          color: AppColors.sky,
+                                          color: Theme.of(context).hintColor,
                                         ),
                                         const SizedBox(width: 6),
                                         Expanded(
@@ -876,10 +1077,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                             openingLabel,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w600,
-                                              color: AppColors.sky,
+                                              color: Theme.of(context).hintColor,
                                             ),
                                           ),
                                         ),
@@ -889,11 +1090,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                 else
                                   const Spacer(),
                                 if (mistakes.isNotEmpty)
-                                  FilledButton.tonalIcon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: AppColors.orange
-                                          .withValues(alpha: 0.16),
-                                      foregroundColor: AppColors.orange,
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 12,
                                         vertical: 6,
@@ -906,7 +1104,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                       openingLabel,
                                     ),
                                     icon: const Icon(
-                                      Icons.replay_circle_filled_rounded,
+                                      Icons.replay_rounded,
                                       size: 18,
                                     ),
                                     label: Text(
@@ -948,13 +1146,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           showCoordinates: settings.showCoordinates,
                           shapes: shapes,
                           annotations: annotations,
-                          animateMoves: false,
+                          animateMoves: _inShowWhy,
                           gameData: GameData(
                             fen: pos.fen,
                             playerSide: PlayerSide.none,
                             sideToMove: pos.turn,
                             validMoves: const {},
-                            lastMove: currentMove?.move,
+                            lastMove: boardLastMove,
                             kingSquareInCheck: pos.isCheck
                                 ? pos.board.kingOf(pos.turn)
                                 : null,
@@ -1049,19 +1247,15 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                             ),
                           ),
                           child: Text(
-                            '$prefix${m.san} ${m.classification.symbol}',
+                            m.verdictWithheld
+                                ? '$prefix${m.san}'
+                                : '$prefix${m.san} ${m.classification.symbol}',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              color:
-                                  m.classification ==
-                                              MoveClassification.mistake ||
-                                          m.classification ==
-                                              MoveClassification.blunder ||
-                                          m.classification ==
-                                              MoveClassification.inaccuracy
-                                      ? m.classification.color
-                                      : null,
+                              color: m.isConfidentError
+                                  ? m.classification.color
+                                  : null,
                             ),
                           ),
                         ),
@@ -1089,7 +1283,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               Icons.tune_rounded,
                               size: 18,
                               color: _showAdvancedAnalysis
-                                  ? AppColors.emerald
+                                  ? Theme.of(context).colorScheme.primary
                                   : Theme.of(context).hintColor,
                             ),
                             const SizedBox(width: 9),
@@ -1132,12 +1326,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
                   Widget buildKeyMomentsBar(GameReviewReport rep) {
                     final criticalMoves = rep.moves
-                        .where(
-                          (m) =>
-                              m.classification == MoveClassification.blunder ||
-                              m.classification == MoveClassification.mistake ||
-                              m.classification == MoveClassification.inaccuracy,
-                        )
+                        .where((m) => m.isConfidentError)
                         .toList(growable: false);
                     if (criticalMoves.isEmpty) return const SizedBox.shrink();
                     final nextCritical = criticalMoves.firstWhere(
@@ -1152,9 +1341,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(
-                            Icons.crisis_alert_rounded,
-                            color: AppColors.amber,
+                          Icon(
+                            Icons.flag_outlined,
+                            color: Theme.of(context).hintColor,
                             size: 18,
                           ),
                           const SizedBox(width: 8),
@@ -1172,12 +1361,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          FilledButton.tonalIcon(
+                          TextButton.icon(
                             onPressed: () {
                               _exitShowWhy();
                               ctrl.selectPly(nextCritical.ply);
                             },
-                            style: FilledButton.styleFrom(
+                            style: TextButton.styleFrom(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
                                 vertical: 6,
@@ -1220,23 +1409,25 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                     vertical: 5,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: b.color.withValues(alpha: 0.13),
                                     borderRadius: BorderRadius.circular(999),
                                     border: Border.all(
-                                      color: b.color.withValues(alpha: 0.35),
+                                      color: Theme.of(context).dividerColor,
                                     ),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(b.icon, size: 14, color: b.color),
+                                      Icon(
+                                        b.icon,
+                                        size: 14,
+                                        color: Theme.of(context).hintColor,
+                                      ),
                                       const SizedBox(width: 5),
                                       Text(
                                         b.label(isAr),
-                                        style: TextStyle(
+                                        style: const TextStyle(
                                           fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: b.color,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                       ),
                                     ],
@@ -1259,16 +1450,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                 vertical: 9,
                               ),
                               decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .primary
-                                    .withValues(alpha: 0.10),
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .primary
-                                      .withValues(alpha: 0.32),
+                                  color: Theme.of(context).dividerColor,
                                 ),
                               ),
                               child: Row(
@@ -1276,7 +1460,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   Icon(
                                     Icons.menu_book_rounded,
                                     size: 17,
-                                    color: Theme.of(context).colorScheme.primary,
+                                    color: Theme.of(context).hintColor,
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
@@ -1294,11 +1478,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   ),
                                   const SizedBox(width: 6),
                                   Icon(
-                                    Directionality.of(context) == TextDirection.rtl
-                                        ? Icons.chevron_left_rounded
-                                        : Icons.chevron_right_rounded,
+                                    Icons.chevron_right_rounded, // auto-mirrors in RTL
                                     size: 18,
-                                    color: Theme.of(context).colorScheme.primary,
+                                    color: Theme.of(context).hintColor,
                                   ),
                                 ],
                               ),
@@ -1316,16 +1498,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   const SizedBox(width: 8),
                               itemBuilder: (context, idx) {
                                 final h = rep.highlights[idx];
-                                final hColor = switch (h.kind) {
-                                  GameHighlightKind.onlyMove =>
-                                    const Color(0xFF0A84FF),
-                                  GameHighlightKind.checkmateFinish =>
-                                    AppColors.emerald,
-                                  GameHighlightKind.decisiveBlunder =>
-                                    AppColors.coral,
-                                  GameHighlightKind.turningPoint =>
-                                    Theme.of(context).colorScheme.primary,
-                                };
+                                final hColor = Theme.of(context).dividerColor;
                                 return InkWell(
                                   borderRadius: BorderRadius.circular(12),
                                   onTap: () {
@@ -1339,11 +1512,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                       vertical: 8,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: hColor.withValues(alpha: 0.09),
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: hColor.withValues(alpha: 0.30),
-                                      ),
+                                      border: Border.all(color: hColor),
                                     ),
                                     child: Column(
                                       crossAxisAlignment:
@@ -1358,10 +1528,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                                 h.title(isAr),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
+                                                style: const TextStyle(
                                                   fontSize: 12,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: hColor,
+                                                  fontWeight: FontWeight.w700,
                                                 ),
                                               ),
                                             ),
@@ -1397,10 +1566,78 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     );
                   }
 
+                  Widget buildCoachCard(
+                    AnalyzedMove move,
+                    String explanation,
+                  ) =>
+                      _CoachExplanationCard(
+                        move: move,
+                        explanation: explanation,
+                        s: s,
+                        isAr: isAr,
+                        reg: reg,
+                        withheld: currentWithheld,
+                        isSpeaking: _isSpeaking,
+                        narrationCaption: _narrationCaption,
+                        voiceEnabled: settings.voiceCoachEnabled,
+                        inShowWhy: _inShowWhy,
+                        showWhyIsBest: _showWhyIsBest,
+                        showWhyLoading: _showWhyLoading,
+                        showWhyStep: _showWhyCursor,
+                        showWhySans: showWhySans,
+                        hasBestMove: _isDifferentBestMove(move),
+                        repertoireMatch: repertoireMatch,
+                        onStartShowWhy: report == null
+                            ? null
+                            : () => _startShowWhy(report, move),
+                        onStartShowBest: report == null
+                            ? null
+                            : () => _startShowWhy(report, move, best: true),
+                        onShowWhyBack: _showWhyCursor > 0
+                            ? () => _stepShowWhy(-1)
+                            : null,
+                        onShowWhyNext:
+                            _showWhyCursor < _showWhyMovesUci.length
+                                ? () => _stepShowWhy(1)
+                                : null,
+                        onShowWhyReplay: report == null
+                            ? null
+                            : () => _startShowWhy(
+                                  report,
+                                  move,
+                                  best: _showWhyIsBest,
+                                ),
+                        onExitShowWhy: _exitShowWhy,
+                        onToggleSpeak: () {
+                          if (_isSpeaking) {
+                            _stopSpeaking();
+                          } else {
+                            _speakMove(
+                              review.report!,
+                              review.selectedPly,
+                              isArabic: isAr,
+                              fallbackText: explanation,
+                            );
+                          }
+                        },
+                      );
+
+                  Widget buildPostGameEntry() => Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          key: const ValueKey('open-post-game'),
+                          onPressed: () {
+                            _stopSpeaking();
+                            context.push('/post-game');
+                          },
+                          child: Text(ReviewUiText.title(reg)),
+                        ),
+                      );
+
                   Widget buildAskAiRow(Position curPos) => Row(
                     children: [
                       Expanded(
-                        child: FilledButton.tonalIcon(
+                        child: TextButton.icon(
                           onPressed: () {
                             final ev = review.currentEval;
                             final evTxt = ev.mateIn != null
@@ -1419,9 +1656,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               ),
                             );
                           },
-                          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                          icon: const Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            size: 17,
+                          ),
                           label: Text(
-                            isAr ? 'اسأل المدرب الذكي عن هذه النقلة' : 'Ask AI Coach about this move',
+                            isAr ? 'اسأل المدرب عن هذه النقلة' : 'Ask the coach about this move',
                           ),
                         ),
                       ),
@@ -1466,6 +1706,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               if (report != null) ...[
                                 buildSummaryCard(report),
                                 const SizedBox(height: 8),
+                                if (!review.isAnalyzing) ...[
+                                  buildPostGameEntry(),
+                                  const SizedBox(height: 8),
+                                ],
                                 buildKeyMomentsBar(report),
                                 const SizedBox(height: 8),
                                 buildLotusReviewInsightsStrip(report),
@@ -1473,36 +1717,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               ],
                               if (currentMove != null &&
                                   currentExplanation != null) ...[
-                                _CoachExplanationCard(
-                                  move: currentMove,
-                                  explanation: currentExplanation,
-                                  s: s,
-                                  isAr: isAr,
-                                  isSpeaking: _isSpeaking,
-                                  voiceEnabled: settings.voiceCoachEnabled,
-                                  inShowWhy: _inShowWhy,
-                                  showWhyLoading: _showWhyLoading,
-                                  showWhyStep: _showWhyCursor,
-                                  showWhyTotal: _showWhyMovesUci.length,
-                                  repertoireMatch: repertoireMatch,
-                                  onStartShowWhy: () =>
-                                      _startShowWhy(currentMove),
-                                  onShowWhyNext: _showWhyCursor <
-                                          _showWhyMovesUci.length
-                                      ? () => setState(() => _showWhyCursor++)
-                                      : null,
-                                  onExitShowWhy: _exitShowWhy,
-                                  onToggleSpeak: () {
-                                    if (_isSpeaking) {
-                                      _stopSpeaking();
-                                    } else {
-                                      _speakExplanation(
-                                        currentExplanation,
-                                        isArabic: isAr,
-                                      );
-                                    }
-                                  },
-                                ),
+                                buildCoachCard(currentMove, currentExplanation),
                                 const SizedBox(height: 8),
                               ],
                               if (report != null && !review.isAnalyzing) ...[
@@ -1684,13 +1899,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   showCoordinates: settings.showCoordinates,
                                   shapes: shapes,
                                   annotations: annotations,
-                                  animateMoves: false,
+                                  animateMoves: _inShowWhy,
                                   gameData: GameData(
                                     fen: pos.fen,
                                     playerSide: PlayerSide.none,
                                     sideToMove: pos.turn,
                                     validMoves: const {},
-                                    lastMove: currentMove?.move,
+                                    lastMove: boardLastMove,
                                     kingSquareInCheck: pos.isCheck
                                         ? pos.board.kingOf(pos.turn)
                                         : null,
@@ -1765,6 +1980,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               if (report != null) ...[
                                 buildPlaybackRow(report),
                                 const SizedBox(height: 8),
+                                if (!review.isAnalyzing) ...[
+                                  buildPostGameEntry(),
+                                  const SizedBox(height: 8),
+                                ],
                                 buildKeyMomentsBar(report),
                                 const SizedBox(height: 8),
                                 buildLotusReviewInsightsStrip(report),
@@ -1772,37 +1991,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               ],
                               if (currentMove != null &&
                                   currentExplanation != null)
-                                _CoachExplanationCard(
-                                  move: currentMove,
-                                  explanation: currentExplanation,
-                                  s: s,
-                                  isAr: isAr,
-                                  isSpeaking: _isSpeaking,
-                                  voiceEnabled: settings.voiceCoachEnabled,
-                                  inShowWhy: _inShowWhy,
-                                  showWhyLoading: _showWhyLoading,
-                                  showWhyStep: _showWhyCursor,
-                                  showWhyTotal: _showWhyMovesUci.length,
-                                  repertoireMatch: repertoireMatch,
-                                  onStartShowWhy: () =>
-                                      _startShowWhy(currentMove),
-                                  onShowWhyNext:
-                                      _showWhyCursor < _showWhyMovesUci.length
-                                          ? () =>
-                                              setState(() => _showWhyCursor++)
-                                          : null,
-                                  onExitShowWhy: _exitShowWhy,
-                                  onToggleSpeak: () {
-                                    if (_isSpeaking) {
-                                      _stopSpeaking();
-                                    } else {
-                                      _speakExplanation(
-                                        currentExplanation,
-                                        isArabic: isAr,
-                                      );
-                                    }
-                                  },
-                                ),
+                                buildCoachCard(currentMove, currentExplanation),
                               if (report != null && !review.isAnalyzing) ...[
                                 const SizedBox(height: 8),
                                 buildAskAiRow(pos),
@@ -1882,15 +2071,12 @@ class _PhaseAccuracyChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = pct >= 85
-        ? AppColors.emerald
-        : (pct >= 68 ? AppColors.amber : AppColors.coral);
+    final color = Theme.of(context).colorScheme.onSurface;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: color.withValues(alpha: 0.30)),
+        border: Border.all(color: Theme.of(context).dividerColor),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1929,15 +2115,23 @@ class _CoachExplanationCard extends StatelessWidget {
     required this.explanation,
     required this.s,
     required this.isAr,
+    required this.reg,
+    required this.withheld,
     required this.isSpeaking,
+    this.narrationCaption,
     required this.voiceEnabled,
     required this.inShowWhy,
+    required this.showWhyIsBest,
     required this.showWhyLoading,
     required this.showWhyStep,
-    required this.showWhyTotal,
+    required this.showWhySans,
+    required this.hasBestMove,
     required this.repertoireMatch,
     required this.onStartShowWhy,
+    required this.onStartShowBest,
+    required this.onShowWhyBack,
     required this.onShowWhyNext,
+    required this.onShowWhyReplay,
     required this.onExitShowWhy,
     required this.onToggleSpeak,
   });
@@ -1946,30 +2140,60 @@ class _CoachExplanationCard extends StatelessWidget {
   final String explanation;
   final AppStrings s;
   final bool isAr;
+  final CoachRegister reg;
+
+  /// The engine is not sure of the verdict: it is only worded in the text.
+  final bool withheld;
   final bool isSpeaking;
+
+  /// Caption of the voiced review line being spoken (null when silent).
+  final String? narrationCaption;
   final bool voiceEnabled;
   final bool inShowWhy;
+  final bool showWhyIsBest;
   final bool showWhyLoading;
   final int showWhyStep;
-  final int showWhyTotal;
+  final List<String> showWhySans;
+  final bool hasBestMove;
   final ({String status, String? lineName, String? expectedSan})? repertoireMatch;
-  final VoidCallback onStartShowWhy;
+  final VoidCallback? onStartShowWhy;
+  final VoidCallback? onStartShowBest;
+  final VoidCallback? onShowWhyBack;
   final VoidCallback? onShowWhyNext;
+  final VoidCallback? onShowWhyReplay;
   final VoidCallback onExitShowWhy;
   final VoidCallback onToggleSpeak;
 
   @override
   Widget build(BuildContext context) {
     final cls = move.classification;
-    final bestSan = _computeBestSan(move);
-    final isMistakeOrBlunder = cls == MoveClassification.inaccuracy ||
-        cls == MoveClassification.mistake ||
-        cls == MoveClassification.blunder;
+    // A book/best/brilliant move needs no "Best: X" alternative — showing one
+    // next to a "book move" verdict reads as a contradiction.
+    final bestSan = (cls == MoveClassification.book ||
+            cls == MoveClassification.best ||
+            cls == MoveClassification.brilliant)
+        ? null
+        : _computeBestSan(move);
+    final isError = move.isError;
+    final neutral = Theme.of(context).hintColor;
+    final badgeColor = withheld ? neutral : cls.color;
+    final label = s.classificationLabel(cls.key);
+    Widget link(String text, VoidCallback? onTap, {Key? key}) => TextButton(
+          key: key,
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(0, 30),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+          ),
+          child: Text(text, style: const TextStyle(fontSize: 12.5)),
+        );
 
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: cls.color.withValues(alpha: 0.45)),
+        side: BorderSide(color: badgeColor.withValues(alpha: 0.45)),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -1978,9 +2202,10 @@ class _CoachExplanationCard extends StatelessWidget {
           children: [
             Row(
               children: [
+                if (!withheld) ...[
                 CircleAvatar(
                   radius: 13,
-                  backgroundColor: cls.color,
+                  backgroundColor: badgeColor,
                   child: Text(
                     cls.symbol,
                     style: const TextStyle(
@@ -1991,24 +2216,34 @@ class _CoachExplanationCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                ],
                 Flexible(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cls.color.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    padding: withheld
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                    decoration: withheld
+                        ? null
+                        : BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                     child: Text(
-                      '${move.san} — ${s.classificationLabel(cls.key)}',
+                      // A withheld verdict is said in the sentence below,
+                      // never as a label.
+                      withheld
+                          ? (isAr ? AppStrings.bidiLtr(move.san) : move.san)
+                          : '${isAr ? AppStrings.bidiLtr(move.san) : move.san} — $label',
+                      key: const ValueKey('review-verdict-label'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: cls.color,
+                        color: badgeColor,
                       ),
                     ),
                   ),
@@ -2018,7 +2253,7 @@ class _CoachExplanationCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsetsDirectional.only(end: 4),
                     child: Text(
-                      '${s.bestMoveLabel}: $bestSan',
+                      '${s.bestMoveLabel}: ${isAr ? AppStrings.bidiLtr(bestSan) : bestSan}',
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -2072,50 +2307,73 @@ class _CoachExplanationCard extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               explanation,
+              key: const ValueKey('review-explanation'),
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     height: 1.4,
                     fontWeight: FontWeight.w500,
                   ),
             ),
-            if (isMistakeOrBlunder || inShowWhy) ...[
-              const SizedBox(height: 10),
-              if (inShowWhy)
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (onShowWhyNext != null)
-                      FilledButton.tonalIcon(
-                        onPressed: onShowWhyNext,
-                        icon: const Icon(Icons.skip_next_rounded, size: 17),
-                        label: Text(
-                          isAr
-                              ? 'أظهر النقلة التالية ($showWhyStep/$showWhyTotal)'
-                              : 'Show next move ($showWhyStep/$showWhyTotal)',
-                        ),
-                      ),
-                    OutlinedButton.icon(
-                      onPressed: onExitShowWhy,
-                      icon: const Icon(Icons.undo_rounded, size: 16),
-                      label: Text(
-                        isAr ? 'ارجع وأكمل.' : 'Go back and continue.',
+            if (isSpeaking &&
+                narrationCaption != null &&
+                narrationCaption!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.record_voice_over_rounded,
+                    size: 16,
+                    color: AppColors.emerald,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      narrationCaption!,
+                      key: const ValueKey('review-narration-caption'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontStyle: FontStyle.italic,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.emerald,
                       ),
                     ),
-                  ],
-                )
-              else
-                FilledButton.tonalIcon(
-                  onPressed: showWhyLoading ? null : onStartShowWhy,
-                  icon: showWhyLoading
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.visibility_outlined, size: 17),
-                  label: Text(isAr ? 'أظهر السبب' : 'Show why'),
-                ),
+                  ),
+                ],
+              ),
+            ],
+            if (inShowWhy) ...[
+              const SizedBox(height: 6),
+              Text(
+                showWhySans.isEmpty
+                    ? ReviewUiText.noLine(reg)
+                    : ReviewUiText.lineCaption(showWhySans, showWhyStep, reg),
+                key: const ValueKey('review-show-why-line'),
+                style: TextStyle(fontSize: 12.5, color: neutral),
+              ),
+              Wrap(
+                children: [
+                  link(ReviewUiText.back(reg), onShowWhyBack),
+                  link(ReviewUiText.next(reg), onShowWhyNext),
+                  link(ReviewUiText.done(reg), onExitShowWhy),
+                ],
+              ),
+            ] else if (isError && hasBestMove) ...[
+              const SizedBox(height: 2),
+              Wrap(
+                children: [
+                  if (!withheld)
+                    link(
+                      ReviewUiText.showWhy(reg),
+                      showWhyLoading ? null : onStartShowWhy,
+                      key: const ValueKey('review-show-why'),
+                    ),
+                  link(
+                    ReviewUiText.showBetter(reg),
+                    showWhyLoading ? null : onStartShowBest,
+                    key: const ValueKey('review-show-better'),
+                  ),
+                ],
+              ),
             ],
           ],
         ),
@@ -2374,7 +2632,7 @@ class _RetryMistakesSheetState extends ConsumerState<_RetryMistakesSheet> {
 
     if (isCorrect) {
       if (settings.hapticsEnabled) {
-        HapticFeedback.mediumImpact();
+        appHaptic(ref, AppHapticKind.medium);
       }
       setState(() {
         _boardFen = nextPos.fen;
@@ -2384,7 +2642,7 @@ class _RetryMistakesSheetState extends ConsumerState<_RetryMistakesSheet> {
       });
     } else {
       if (settings.hapticsEnabled) {
-        HapticFeedback.lightImpact();
+        appHaptic(ref, AppHapticKind.light);
       }
       final token = ++_attemptToken;
       final curIdx = _index;

@@ -5,13 +5,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/l10n/app_strings.dart';
-import '../../core/services/share_card_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../account/connect_accounts_sheet.dart';
 import '../review/online_analytics_service.dart';
+import 'player_card_view.dart';
 import 'player_rarity.dart';
 import 'ranks_and_badges.dart';
 
@@ -24,45 +24,6 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _showDetailedStats = false;
-  final GlobalKey _playerCardKey = GlobalKey();
-  bool _sharingCard = false;
-
-  Future<void> _sharePlayerCard(
-    BuildContext context,
-    AppSettings settings,
-    UserStats stats,
-    ChessRank currentRank,
-  ) async {
-    if (_sharingCard) return;
-    setState(() => _sharingCard = true);
-    final isAr = settings.isArabic;
-    final name = settings.displayName.trim().isNotEmpty
-        ? settings.displayName.trim()
-        : (isAr ? 'لاعب تشيس مايند' : 'ChessMind Player');
-    final fallbackText = isAr
-        ? '$name • ${currentRank.title(true)} • Elo ${stats.effectiveElo} • سلسلة ${stats.effectiveForgivingStreak} يوم • ${stats.xp} XP'
-        : '$name • ${currentRank.title(false)} • Elo ${stats.effectiveElo} • ${stats.effectiveForgivingStreak}-day streak • ${stats.xp} XP';
-    try {
-      final outcome = await ShareCardService.shareWidgetAsPng(
-        boundaryKey: _playerCardKey,
-        fileName: 'chessmind_player_card.png',
-        fallbackText: fallbackText,
-      );
-      if (!context.mounted) return;
-      final msg = switch (outcome) {
-        ShareCardOutcome.sharedNative =>
-          isAr ? 'تم تجهيز بطاقة اللاعب للمشاركة!' : 'Player Card shared!',
-        ShareCardOutcome.copiedFallback => isAr
-            ? 'تم نسخ ملخص بطاقة اللاعب للحافظة'
-            : 'Player Card summary copied to clipboard',
-        ShareCardOutcome.failed =>
-          isAr ? 'تعذرت مشاركة البطاقة' : 'Could not share card',
-      };
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    } finally {
-      if (mounted) setState(() => _sharingCard = false);
-    }
-  }
 
   Future<void> _exportBackup(
     BuildContext context,
@@ -145,6 +106,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(
           s.profileTitle,
           style: const TextStyle(fontWeight: FontWeight.w700),
@@ -152,9 +114,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         actions: [
           IconButton(
             tooltip: isAr ? 'مشاركة بطاقة اللاعب' : 'Share Player Card',
-            onPressed: _sharingCard
-                ? null
-                : () => _sharePlayerCard(context, settings, stats, currentRank),
+            onPressed: () => PlayerCardScreen.open(context),
             icon: const Icon(Icons.ios_share_rounded),
           ),
         ],
@@ -170,8 +130,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               children: [
-                RepaintBoundary(
-                  key: _playerCardKey,
+                Semantics(
+                  button: true,
+                  hint: isAr ? 'افتح بطاقة اللاعب' : 'Open Player Card',
+                  child: GestureDetector(
+                  onTap: () => PlayerCardScreen.open(context),
+                  child: LotusPressScale(
+                  pressedScale: 0.985,
                   child: _RankHeroCard(
                     rank: currentRank,
                     nextRank: nextRank,
@@ -179,10 +144,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     progress: progress,
                     displayName: settings.displayName,
                     effectiveElo: stats.effectiveElo,
-                    bossStars: stats.totalBossStars,
-                    rarity: rarity,
                     s: s,
                     isAr: isAr,
+                  ),
+                  ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -273,6 +238,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           : 'Prove your level to unlock the next rank',
                       onTap: () => context.push('/rank-test'),
                     ),
+                    LotusListRow(
+                      icon: Icons.shield_outlined,
+                      title: isAr
+                          ? 'نجوم الزعماء: ${stats.totalBossStars}/15'
+                          : 'Boss Stars: ${stats.totalBossStars}/15',
+                      subtitle: isAr
+                          ? 'اهزم الزعماء لتجمع النجوم'
+                          : 'Beat the bosses to collect stars',
+                      onTap: () => context.push('/boss-battles'),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -290,7 +265,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         Icons.analytics_outlined,
                         size: 19,
                         color: _showDetailedStats
-                            ? AppColors.emerald
+                            ? Theme.of(context).colorScheme.primary
                             : Theme.of(context).hintColor,
                       ),
                       const SizedBox(width: 10),
@@ -300,8 +275,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           children: [
                             Text(
                               isAr
-                                  ? 'إحصائيات وشارات تفصيلية (متقدم)'
-                                  : 'Detailed Stats & Badges (Advanced)',
+                                  ? 'إحصائيات تفصيلية'
+                                  : 'Detailed stats',
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
@@ -376,22 +351,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           ),
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.emerald.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          '${unlocked.length}/${kChessAchievements.length} ${s.unlockedLabel}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.emerald,
-                          ),
+                      Text(
+                        '${unlocked.length}/${kChessAchievements.length} ${s.unlockedLabel}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(context).hintColor,
                         ),
                       ),
                     ],
@@ -429,7 +394,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             children: [
                               const Icon(
                                 Icons.sync_rounded,
-                                color: AppColors.sky,
                                 size: 20,
                               ),
                               const SizedBox(width: 8),
@@ -506,8 +470,8 @@ class _OnlineAccountAnalyticsCard extends ConsumerWidget {
           leading: const Icon(Icons.link_rounded, color: AppColors.emerald),
           title: Text(
             isAr
-                ? 'اربط حساب Chess.com أو Lichess لتحليلات Rust العميقة'
-                : 'Link Chess.com / Lichess for Deep Rust Analytics',
+                ? 'اربط حساب Chess.com أو Lichess لتحليل مبارياتك'
+                : 'Link Chess.com or Lichess to analyze your games',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
           ),
           subtitle: Text(
@@ -537,18 +501,25 @@ class _OnlineAccountAnalyticsCard extends ConsumerWidget {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
               const SizedBox(width: 10),
-              Text(
-                isAr
-                    ? 'جارٍ تحليل مباريات حسابك بمحرك Rust...'
-                    : 'Analyzing your linked games via Rust...',
+              Expanded(
+                child: Text(
+                  isAr
+                      ? 'جارٍ تحليل مباريات حسابك...'
+                      : 'Analyzing your linked games...',
+                ),
               ),
             ],
           ),
-          error: (_, _) => Text(
-            isAr
-                ? 'تعذر جلب بيانات الحساب حالياً (أوفلاين).'
-                : 'Linked account analytics unavailable offline.',
-            style: TextStyle(color: Theme.of(context).hintColor),
+          error: (_, _) => LotusStateView.error(
+            icon: Icons.cloud_off_rounded,
+            title: isAr
+                ? 'تعذر جلب بيانات الحساب حالياً'
+                : 'Linked account analytics unavailable',
+            message: isAr
+                ? 'تحقق من الاتصال ثم أعد المحاولة.'
+                : 'Check your connection and try again.',
+            actionLabel: isAr ? 'إعادة المحاولة' : 'Retry',
+            onAction: () => ref.invalidate(onlineProfileAnalyticsProvider),
           ),
           data: (snap) {
             if (snap == null) return const SizedBox.shrink();
@@ -579,11 +550,11 @@ class _OnlineAccountAnalyticsCard extends ConsumerWidget {
                   runSpacing: 6,
                   children: [
                     if (snap.rapidElo != null)
-                      Chip(label: Text('Rapid ${snap.rapidElo}')),
+                      Chip(label: Text('${isAr ? 'سريع' : 'Rapid'} ${snap.rapidElo}')),
                     if (snap.blitzElo != null)
-                      Chip(label: Text('Blitz ${snap.blitzElo}')),
+                      Chip(label: Text('${isAr ? 'خاطف' : 'Blitz'} ${snap.blitzElo}')),
                     if (snap.bulletElo != null)
-                      Chip(label: Text('Bullet ${snap.bulletElo}')),
+                      Chip(label: Text('${isAr ? 'رصاصي' : 'Bullet'} ${snap.bulletElo}')),
                     if (an != null)
                       Chip(
                         label: Text(
@@ -727,8 +698,6 @@ class _RankHeroCard extends StatelessWidget {
     required this.progress,
     required this.displayName,
     required this.effectiveElo,
-    this.bossStars = 0,
-    required this.rarity,
     required this.s,
     required this.isAr,
   });
@@ -739,334 +708,91 @@ class _RankHeroCard extends StatelessWidget {
   final double progress;
   final String displayName;
   final int effectiveElo;
-  final int bossStars;
-  final PlayerRarityInfo rarity;
   final AppStrings s;
   final bool isAr;
 
+  /// Lotus profile header: big rank emblem, rank name, one muted line and a
+  /// thin accent progress bar. No pills, no multi-hue badges.
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final remaining = nextRank == null ? 0 : (nextRank!.minXp - xp).clamp(0, 999999);
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final remaining =
+        nextRank == null ? 0 : (nextRank!.minXp - xp).clamp(0, 999999);
     final playerLabel = displayName.trim().isNotEmpty
         ? displayName.trim()
-        : (isAr ? 'لاعب عقل الشطرنج' : 'ChessMind Player');
+        : (isAr ? 'لاعب ChessMind' : 'ChessMind Player');
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: AlignmentDirectional.topStart,
-            end: AlignmentDirectional.bottomEnd,
-            colors: isDark
-                ? [
-                    Color.lerp(AppColors.darkSurfaceElevated, rank.color, 0.24)!,
-                    Color.lerp(AppColors.darkSurface, rarity.secondary, 0.22)!,
-                  ]
-                : [
-                    Color.lerp(Colors.white, rank.color, 0.10)!,
-                    Color.lerp(AppColors.lightSurfaceElevated, rank.color, 0.22)!,
-                  ],
-          ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: rank.color.withValues(alpha: 0.55),
-            width: 1.4,
-          ),
-        ),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: CustomPaint(
-                painter: _PlayerCardBandsPainter(
-                  accent: rank.color,
-                  isDark: isDark,
-                ),
-              ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        children: [
+          RankShieldEmblem(rank: rank, size: 84, active: true),
+          const SizedBox(height: 12),
+          Text(
+            rank.title(isAr),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
             ),
-            Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                playerLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: theme.colorScheme.onSurface,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: rarity.accent.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: rarity.accent.withValues(alpha: 0.45),
-                                ),
-                              ),
-                              child: Text(
-                                rarity.name(isAr),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: rarity.accent,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: (isDark ? Colors.white : Colors.black)
-                              .withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          'Elo $effectiveElo',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: theme.colorScheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      RankShieldEmblem(rank: rank, size: 62, active: true),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              s.currentRank,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: theme.hintColor,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              rank.title(isAr),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w900,
-                                color: rank.color,
-                                letterSpacing: -0.3,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.amber.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.star_rounded,
-                              size: 16,
-                              color: AppColors.amber,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '$xp XP',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.amber,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Builder(
-                    builder: (context) {
-                      final isDarkCard =
-                          Theme.of(context).brightness == Brightness.dark;
-                      final surfaceElevated = isDarkCard
-                          ? AppColors.darkSurfaceElevated
-                          : AppColors.lightSurfaceElevated;
-                      final border = isDarkCard
-                          ? AppColors.darkBorder
-                          : AppColors.lightBorder;
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: surfaceElevated,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: border.withValues(alpha: 0.75),
-                            width: 0.75,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.star_rounded,
-                              size: 15,
-                              color: AppColors.amber,
-                            ),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                isAr
-                                    ? 'نجوم الزعماء: $bossStars/15'
-                                    : 'Boss Stars: $bossStars/15',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 9,
-                      backgroundColor:
-                          theme.dividerColor.withValues(alpha: 0.45),
-                      valueColor: AlwaysStoppedAnimation<Color>(rank.color),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            // RLM / LRM keep "name · Elo 1234" in order inside RTL text.
+            isAr
+                ? '$playerLabel\u200F  ·  \u200EElo $effectiveElo\u200E'
+                : '$playerLabel  ·  Elo $effectiveElo',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: muted),
+          ),
+          const SizedBox(height: 16),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 6,
+                    backgroundColor: isDark
+                        ? AppColors.darkSurfaceElevated
+                        : AppColors.lightSurfaceElevated,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      theme.colorScheme.primary,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          nextRank == null
-                              ? (isAr
-                                    ? 'بلغت أعلى رتبة في عقل الشطرنج!'
-                                    : 'Maximum rank achieved!')
-                              : '${s.nextRank}: ${nextRank!.title(isAr)}',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: theme.hintColor,
-                          ),
-                        ),
-                      ),
-                      if (nextRank != null) ...[
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            isAr
-                                ? 'متبقي $remaining XP'
-                                : '$remaining XP left',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: rank.color,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  nextRank == null
+                      ? (isAr
+                          ? 'بلغت أعلى رتبة في ChessMind'
+                          : 'Highest rank reached')
+                      : (isAr
+                          ? '${s.nextRank}: ${nextRank!.title(isAr)} · متبقي \u200E$remaining XP\u200E'
+                          : '${s.nextRank}: ${nextRank!.title(isAr)} · $remaining XP left'),
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: muted,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
-}
-
-class _PlayerCardBandsPainter extends CustomPainter {
-  const _PlayerCardBandsPainter({
-    required this.accent,
-    required this.isDark,
-  });
-
-  final Color accent;
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final sheen = Paint()
-      ..color = (isDark ? Colors.white : accent)
-          .withValues(alpha: isDark ? 0.05 : 0.06)
-      ..style = PaintingStyle.fill;
-
-    final path1 = Path()
-      ..moveTo(size.width * 0.52, 0)
-      ..lineTo(size.width * 0.72, 0)
-      ..lineTo(size.width * 0.44, size.height)
-      ..lineTo(size.width * 0.24, size.height)
-      ..close();
-    canvas.drawPath(path1, sheen);
-
-    final path2 = Path()
-      ..moveTo(size.width * 0.78, 0)
-      ..lineTo(size.width * 0.88, 0)
-      ..lineTo(size.width * 0.60, size.height)
-      ..lineTo(size.width * 0.50, size.height)
-      ..close();
-    canvas.drawPath(path2, sheen);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PlayerCardBandsPainter oldDelegate) =>
-      oldDelegate.accent != accent || oldDelegate.isDark != isDark;
 }
 
 class _RankLadderStrip extends StatelessWidget {
@@ -1101,7 +827,7 @@ class _RankLadderStrip extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    isAr ? 'سلّم الرتب العشر' : '10-Rank Mastery Ladder',
+                    isAr ? 'الرتب' : 'Ranks',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -1116,7 +842,7 @@ class _RankLadderStrip extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: currentRank.color,
+                    color: theme.hintColor,
                   ),
                 ),
               ],
@@ -1140,13 +866,11 @@ class _RankLadderStrip extends StatelessWidget {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: isCurrent
-                        ? item.color.withValues(alpha: 0.14)
-                        : Colors.transparent,
+                    color: Colors.transparent,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: isCurrent
-                          ? item.color
+                          ? theme.colorScheme.primary
                           : theme.dividerColor.withValues(alpha: 0.45),
                       width: isCurrent ? 1.5 : 1,
                     ),
@@ -1268,7 +992,7 @@ class _StreakStatTile extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Icon(icon, color: color, size: 22),
+          Icon(icon, color: Theme.of(context).colorScheme.primary, size: 22),
           const SizedBox(height: 6),
           Text(
             value,
@@ -1577,10 +1301,13 @@ class _AchievementCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final accent = unlocked ? achievement.color : theme.hintColor;
 
-    return Opacity(
-      opacity: unlocked ? 1.0 : 0.62,
+    return Semantics(
+      container: true,
+      label:
+          '${achievement.title(isAr)}، ${unlocked ? s.unlockedLabel : s.lockedLabel}',
+      child: Opacity(
+      opacity: unlocked ? 1.0 : 0.72,
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
@@ -1598,21 +1325,19 @@ class _AchievementCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    achievement.icon,
-                    color: accent,
-                    size: 19,
-                  ),
+                AchievementBadgeArt(
+                  achievement: achievement,
+                  unlocked: unlocked,
+                  size: 40,
                 ),
+                const SizedBox(width: 6),
                 const Spacer(),
-                Container(
+                Flexible(
+                  flex: 6,
+                  child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 7,
                     vertical: 3,
@@ -1637,12 +1362,14 @@ class _AchievementCard extends StatelessWidget {
                       Text(
                         unlocked ? s.unlockedLabel : s.lockedLabel,
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           color: unlocked ? AppColors.emerald : theme.hintColor,
                         ),
                       ),
                     ],
+                  ),
+                ),
                   ),
                 ),
               ],
@@ -1664,7 +1391,7 @@ class _AchievementCard extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11.2,
+                  fontSize: 11.5,
                   color: theme.hintColor,
                   height: 1.25,
                 ),
@@ -1672,6 +1399,7 @@ class _AchievementCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -1694,48 +1422,21 @@ class _SpectralRarityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isPrismatic = rarity.key == 'prismatic';
-    final borderColors = isPrismatic
-        ? const [
-            AppColors.violet,
-            AppColors.sky,
-            AppColors.emeraldNeon,
-            AppColors.amber,
-          ]
-        : [rarity.accent, rarity.secondary];
-
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: LinearGradient(
-          colors: borderColors,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Container(
+    return LotusElevatedCard(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: Theme.of(context).cardTheme.color ?? AppColors.darkSurface,
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.auto_awesome_rounded, color: rarity.accent),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     isAr
                         ? 'بطاقة الندرة: ${rarity.name(true)}'
-                        : 'Spectral Rarity: ${rarity.name(false)}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 15.5,
-                      color: rarity.accent,
+                        : 'Rarity: ${rarity.name(false)}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
                     ),
                   ),
                 ),
@@ -1771,7 +1472,7 @@ class _SpectralRarityCard extends StatelessWidget {
                     label: isAr ? 'المباريات' : 'Games',
                     cur: rarity.gamesCurrent,
                     goal: rarity.gamesGoal,
-                    color: AppColors.sky,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1780,7 +1481,7 @@ class _SpectralRarityCard extends StatelessWidget {
                     label: isAr ? 'السلسلة' : 'Streak',
                     cur: rarity.streakCurrent,
                     goal: rarity.streakGoal,
-                    color: AppColors.amber,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1789,14 +1490,13 @@ class _SpectralRarityCard extends StatelessWidget {
                     label: isAr ? 'الإتقان' : 'Mastery',
                     cur: rarity.masteryCurrent,
                     goal: rarity.masteryGoal,
-                    color: AppColors.emeraldNeon,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
               ],
             ),
           ],
         ),
-      ),
     );
   }
 }

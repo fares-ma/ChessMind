@@ -1130,6 +1130,134 @@
         "piece_at_59": "queen",
         "event_types": ["shield_break"]
       }
+    },
+    {
+      "id": "gambit_hex_summon_spawns_next_to_white_king",
+      "state": {
+        "stage": "hex_king",
+        "difficulty": "hard",
+        "turn": "w",
+        "turn_number": 3,
+        "white_kills": 1,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "special_cd": 0,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 35, "side": "w", "kind": "hex_king", "shield_hp": 2 },
+          { "sq": 51, "side": "b", "kind": "pawn" },
+          { "sq": 63, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "move", "from": 35, "to": 51, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "outcome": "ongoing",
+        "white_kills": 2,
+        "piece_at_51": "hex_king",
+        "piece_at_3": "hex_knight",
+        "empty_at_43": true,
+        "event_types": ["capture", "hex_summon"],
+        "summoned_kind": "hex_knight"
+      }
+    },
+    {
+      "id": "the_wall_no_spear_summon_on_rank_8",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 9,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "wall_rank": 6,
+        "wall_hp": 5,
+        "wall_t5_applied": true,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 48, "side": "w", "kind": "wall_segment" },
+          { "sq": 49, "side": "w", "kind": "wall_segment" },
+          { "sq": 50, "side": "w", "kind": "wall_segment" },
+          { "sq": 51, "side": "w", "kind": "wall_segment" },
+          { "sq": 52, "side": "w", "kind": "wall_segment" },
+          { "sq": 53, "side": "w", "kind": "wall_segment" },
+          { "sq": 54, "side": "w", "kind": "wall_segment" },
+          { "sq": 55, "side": "w", "kind": "wall_segment" },
+          { "sq": 63, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "summon_spear", "from": -1, "to": 58, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": false
+      }
+    },
+    {
+      "id": "the_wall_spear_summon_on_rank_7_still_legal",
+      "state": {
+        "stage": "the_wall",
+        "difficulty": "medium",
+        "turn": "w",
+        "turn_number": 5,
+        "white_kills": 0,
+        "queen_leap_cd": 0,
+        "hive_march_cd": 0,
+        "wall_rank": 5,
+        "wall_hp": 5,
+        "wall_t5_applied": true,
+        "black_castling": 0,
+        "outcome": "ongoing",
+        "outcome_reason": "",
+        "board": [
+          { "sq": 4, "side": "w", "kind": "king" },
+          { "sq": 40, "side": "w", "kind": "wall_segment" },
+          { "sq": 41, "side": "w", "kind": "wall_segment" },
+          { "sq": 42, "side": "w", "kind": "wall_segment" },
+          { "sq": 43, "side": "w", "kind": "wall_segment" },
+          { "sq": 44, "side": "w", "kind": "wall_segment" },
+          { "sq": 45, "side": "w", "kind": "wall_segment" },
+          { "sq": 46, "side": "w", "kind": "wall_segment" },
+          { "sq": 47, "side": "w", "kind": "wall_segment" },
+          { "sq": 63, "side": "b", "kind": "king" }
+        ],
+        "history_hashes": []
+      },
+      "action": { "kind": "summon_spear", "from": -1, "to": 48, "is_queen_leap": false, "promotion": "" },
+      "expect": {
+        "legal": true,
+        "outcome": "ongoing",
+        "piece_at_48": "spear_knight",
+        "event_types": ["spear_summon"]
+      }
     }
+  ],
+  "bot_rng_vectors": [
+    { "seed": 0, "turn_number": 1, "value": 1698094276 },
+    { "seed": 1, "turn_number": 1, "value": 3309622326 },
+    { "seed": 12345, "turn_number": 2, "value": 3574588097 },
+    { "seed": 2147483647, "turn_number": 7, "value": 3893975942 },
+    { "seed": 987654321, "turn_number": 40, "value": 1528283579 },
+    { "seed": 42, "turn_number": 65535, "value": 3569692645 },
+    { "seed": 2654435769, "turn_number": 0, "value": 0 }
+  ],
+  "root_choice_vectors": [
+    { "difficulty": "hard", "rng": 0, "scores": [10, 30, 30, 5], "expect_index": 1 },
+    { "difficulty": "hard", "rng": 2, "scores": [10, 30, 30, 5], "expect_index": 2 },
+    { "difficulty": "easy", "rng": 0, "scores": [100, 50, 20], "expect_index": 1 },
+    { "difficulty": "easy", "rng": 1, "scores": [100, 50, 20], "expect_index": 0 },
+    { "difficulty": "easy", "rng": 0, "scores": [100, 5, 20], "expect_index": 2 },
+    { "difficulty": "easy", "rng": 0, "scores": [200, 50], "expect_index": 0 },
+    { "difficulty": "easy", "rng": 0, "scores": [60000, 59990], "expect_index": 0 },
+    { "difficulty": "easy", "rng": 0, "scores": [40, 40, 10], "expect_index": 0 },
+    { "difficulty": "easy", "rng": 3, "scores": [40, 40, 10], "expect_index": 1 },
+    { "difficulty": "medium", "rng": 5, "scores": [7], "expect_index": 0 }
   ]
 }

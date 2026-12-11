@@ -1733,7 +1733,14 @@ class HybridChessEngineService implements ChessEngineService {
         movetimeMs: bot.moveTimeMs.clamp(50, 3000),
       );
       if (res.success && res.data != null && res.data!.moveUci.isNotEmpty) {
-        return res.data!.moveUci;
+        // Never trust a remote move blindly: a misbehaving server/engine must
+        // not stall the game with an illegal reply.
+        final uci = res.data!.moveUci.trim();
+        final mv = Move.parse(uci);
+        try {
+          final pos = Chess.fromSetup(Setup.parseFen(fen));
+          if (mv != null && pos.isLegal(mv)) return uci;
+        } catch (_) {}
       }
     }
     return _local.chooseBotMove(fen, bot, isChess960: isChess960);

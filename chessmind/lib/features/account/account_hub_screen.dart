@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,9 +8,11 @@ import '../../core/services/app_update_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../auth/auth_error_text.dart';
 import '../profile/ranks_and_badges.dart';
 import 'chess_accounts_service.dart';
 import 'connect_accounts_sheet.dart';
+import '../../core/audio/app_haptics.dart';
 
 /// Pure Lotus Profile & Accounts Hub using official Lotus Chess 4.0.6 labels.
 /// Keeps online accounts, profile/stats/ranks, and quick preferences clean and
@@ -55,6 +56,7 @@ class AccountHubScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(
           isAr ? 'الملف الشخصي' : 'Profile',
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
@@ -271,7 +273,7 @@ class AccountHubScreen extends ConsumerWidget {
               const SizedBox(height: 24),
 
               LotusSectionHeader(
-                title: isAr ? 'السحابة والمزامنة (Cloud Turbo)' : 'Cloud Turbo & Sync',
+                title: isAr ? 'السحابة والمزامنة' : 'Cloud & Sync',
               ),
               LotusGroupedList(
                 children: [
@@ -332,7 +334,7 @@ class AccountHubScreen extends ConsumerWidget {
                         ? 'أضف أصدقاء، انضم للأندية، ونافس عالمياً'
                         : 'Add friends, join clubs & climb leaderboards',
                     onTap: () {
-                      HapticFeedback.selectionClick();
+                      appHaptic(ref);
                       context.push('/social');
                     },
                   ),
@@ -392,7 +394,7 @@ class AccountHubScreen extends ConsumerWidget {
                         ? 'غرف خاصة، تحدي الأصدقاء، وبحث سريع'
                         : 'Private rooms, friend challenges & quick pairing',
                     onTap: () {
-                      HapticFeedback.selectionClick();
+                      appHaptic(ref);
                       context.push('/multiplayer');
                     },
                   ),
@@ -477,7 +479,13 @@ Future<void> _openChangePasswordDialog(
                       if (!ctx.mounted) return;
                       setD(() => busy = false);
                       if (!res.success) {
-                        setD(() => error = res.error?.message ?? (isAr ? 'فشل التحديث' : 'Failed'));
+                        setD(
+                          () => error = authErrorText(
+                            res.error,
+                            isAr: isAr,
+                            action: AuthAction.changePassword,
+                          ),
+                        );
                         return;
                       }
                       Navigator.of(ctx).pop();

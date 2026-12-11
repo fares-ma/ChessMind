@@ -1,8 +1,20 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../core/coach/coach_text.dart';
 import '../../core/storage/app_storage.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/lotus_components.dart';
+import '../../data/eco_database_loader.dart';
+import '../../data/puzzle_theme_catalog.dart';
+import '../openings/openings_controller.dart';
+import '../openings/training/flash_session.dart';
+import '../puzzles/puzzle_progress_store.dart';
+import '../review/mistake_review_schedule.dart';
 import '../train/mistake_flashcards_service.dart';
 import 'auto_blunder_service.dart';
 import 'chess_accounts_service.dart';
@@ -575,3 +587,492 @@ final playerGuidedPlanProvider = Provider<PlayerGuidedPlan>((ref) {
     doneStepIdsToday: doneToday,
   );
 });
+
+// ===========================================================================
+// Daily 10-minute plan: about three short steps picked from the player's
+// weaknesses (due mistake cards, weakest puzzle theme, due opening positions,
+// next lesson). The choice is frozen for the day; completion reuses the
+// guided chain marks (fix_mistakes / weak_opening / guided_lesson) plus the
+// per-theme puzzle results.
+// ===========================================================================
+
+/// Puzzles of the weak theme that complete the puzzle step.
+const int kDailyPlanPuzzleTarget = 3;
+
+/// One frozen step of today's plan.
+class DailyPlanSpec {
+  const DailyPlanSpec({
+    required this.id,
+    this.count = 0,
+    this.theme,
+    this.baseAttempts = 0,
+    this.dataDriven = false,
+    this.attempts = 0,
+    this.solved = 0,
+  });
+
+  /// 'mistakes' | 'puzzles' | 'openings' | 'lesson'.
+  final String id;
+
+  /// Due cards / positions when the plan was made.
+  final int count;
+
+  /// Puzzle theme (catalog id) for the puzzle step.
+  final String? theme;
+
+  /// Attempts of [theme] when the plan was made (progress baseline).
+  final int baseAttempts;
+
+  /// The theme was chosen from enough results (not a starter suggestion).
+  final bool dataDriven;
+  final int attempts;
+  final int solved;
+
+  int get minutes => switch (id) {
+        'mistakes' => 3,
+        'puzzles' => 4,
+        'openings' => 3,
+        _ => 3,
+      };
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'n': count,
+        if (theme != null) 'theme': theme,
+        'base': baseAttempts,
+        'data': dataDriven,
+        'a': attempts,
+        's': solved,
+      };
+
+  static DailyPlanSpec? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    if (id is! String ||
+        !const {'mistakes', 'puzzles', 'openings', 'lesson'}.contains(id)) {
+      return null;
+    }
+    int n(Object? v) => v is int ? v : 0;
+    return DailyPlanSpec(
+      id: id,
+      count: n(raw['n']),
+      theme: raw['theme'] is String ? raw['theme'] as String : null,
+      baseAttempts: n(raw['base']),
+      dataDriven: raw['data'] == true,
+      attempts: n(raw['a']),
+      solved: n(raw['s']),
+    );
+  }
+}
+
+/// A step of today's plan with its live completion.
+class DailyPlanStep {
+  const DailyPlanStep({
+    required this.spec,
+    required this.done,
+    this.progress = 0,
+  });
+
+  final DailyPlanSpec spec;
+  final bool done;
+
+  /// Puzzles of the theme played today (puzzle step only).
+  final int progress;
+
+  String get id => spec.id;
+  int get minutes => spec.minutes;
+
+  String title(AppSettings s) {
+    switch (spec.id) {
+      case 'mistakes':
+        final n = math.min(spec.count, 5);
+        return coachText(
+          s,
+          fusha: 'راجع $n من بطاقات أخطائك المستحقة',
+          egy: 'راجع $n من كروت غلطاتك اللي معادها جه',
+          en: 'Review $n of your due mistake cards',
+        );
+      case 'puzzles':
+        final t = spec.theme ?? 'fork';
+        return coachText(
+          s,
+          fusha: 'حلّ $kDailyPlanPuzzleTarget ألغاز «${puzzleThemeTitle(t, true)}»',
+          egy: 'حل $kDailyPlanPuzzleTarget ألغاز «${puzzleThemeTitle(t, true)}»',
+          en: 'Solve $kDailyPlanPuzzleTarget "${puzzleThemeTitle(t, false)}" puzzles',
+        );
+      case 'openings':
+        return coachText(
+          s,
+          fusha: 'راجع مواقف الافتتاح المستحقة (${spec.count})',
+          egy: 'راجع مواقف الافتتاح اللي معادها جه (${spec.count})',
+          en: 'Review your due opening positions (${spec.count})',
+        );
+      default:
+        return coachText(
+          s,
+          fusha: 'أكمل درساً واحداً من مسارك',
+          egy: 'كمّل درس واحد من مسارك',
+          en: 'Finish one lesson of your course',
+        );
+    }
+  }
+
+  /// Why this step — only what the data shows.
+  String reason(AppSettings s) {
+    switch (spec.id) {
+      case 'mistakes':
+        return coachText(
+          s,
+          fusha: 'أخطاء من مبارياتك حان موعد مراجعتها.',
+          egy: 'غلطات من ماتشاتك وجه وقت مراجعتها.',
+          en: 'Mistakes from your own games that are due for review.',
+        );
+      case 'puzzles':
+        if (!spec.dataDriven) {
+          return coachText(
+            s,
+            fusha: 'لا توجد نتائج كافية بعد لتحديد أضعف موضوع؛ هذا موضوع أساسي للبدء.',
+            egy: 'لسه مفيش نتايج كفاية نعرف منها أضعف موضوع؛ ده موضوع أساسي نبدأ بيه.',
+            en: 'Not enough results yet to find your weakest theme; this is a core theme to start with.',
+          );
+        }
+        final pct = spec.attempts == 0 ? 0 : (spec.solved * 100 / spec.attempts).round();
+        return coachText(
+          s,
+          fusha: 'أضعف موضوع في نتائجك: حللت $pct% من ${spec.attempts} محاولة.',
+          egy: 'أضعف موضوع في نتايجك: حلّيت $pct% من ${spec.attempts} محاولة.',
+          en: 'Your weakest theme so far: $pct% solved in ${spec.attempts} attempts.',
+        );
+      case 'openings':
+        return coachText(
+          s,
+          fusha: 'مواقف من ترسانتك حان موعد مراجعتها حتى لا تنساها.',
+          egy: 'مواقف من ترسانتك جه وقت مراجعتها عشان ما تنساهاش.',
+          en: 'Positions from your repertoire that are due, so you do not forget them.',
+        );
+      default:
+        return coachText(
+          s,
+          fusha: 'خطوة جديدة في المسار.',
+          egy: 'خطوة جديدة في المسار.',
+          en: 'The next step of your course.',
+        );
+    }
+  }
+}
+
+class DailyTenPlan {
+  const DailyTenPlan(this.steps);
+
+  final List<DailyPlanStep> steps;
+
+  int get totalMinutes => steps.fold(0, (a, s) => a + s.minutes);
+  int get doneCount => steps.where((s) => s.done).length;
+  bool get allDone => steps.isNotEmpty && doneCount == steps.length;
+  int get remainingMinutes =>
+      steps.where((s) => !s.done).fold(0, (a, s) => a + s.minutes);
+
+  /// Gentle one-line reminder for the training tools sheet.
+  String reminder(AppSettings s) {
+    if (allDone) {
+      return coachText(
+        s,
+        fusha: 'أنهيت خطة اليوم.',
+        egy: 'خلّصت خطة النهارده.',
+        en: 'Today\'s plan is done.',
+      );
+    }
+    final left = steps.length - doneCount;
+    if (doneCount == 0) {
+      return coachText(
+        s,
+        fusha: '$left خطوات قصيرة، حوالي $totalMinutes دقائق.',
+        egy: '$left خطوات قصيرة، حوالي $totalMinutes دقايق.',
+        en: '$left short steps, about $totalMinutes minutes.',
+      );
+    }
+    return coachText(
+      s,
+      fusha: left == 1
+          ? 'بقيت خطوة واحدة، حوالي $remainingMinutes دقائق.'
+          : 'بقيت $left خطوات، حوالي $remainingMinutes دقائق.',
+      egy: left == 1
+          ? 'فاضل خطوة واحدة، حوالي $remainingMinutes دقايق.'
+          : 'فاضل $left خطوات، حوالي $remainingMinutes دقايق.',
+      en: left == 1
+          ? 'One step left, about $remainingMinutes minutes.'
+          : '$left steps left, about $remainingMinutes minutes.',
+    );
+  }
+
+  static String storageKeyFor(DateTime now) =>
+      'daily_ten_plan_${MistakeReviewScheduler.dayKey(now)}';
+
+  /// Picks today's steps (about 10 minutes) from the player's data.
+  static List<DailyPlanSpec> choose({
+    required int dueMistakes,
+    required Map<String, ThemeStat> themeStats,
+    required int dueOpeningPositions,
+  }) {
+    final pick = pickWeakestThemes(themeStats, count: 1);
+    final theme = pick.themes.isEmpty ? 'fork' : pick.themes.first;
+    final st = themeStats[theme] ?? const ThemeStat();
+    final puzzles = DailyPlanSpec(
+      id: 'puzzles',
+      theme: theme,
+      baseAttempts: st.attempts,
+      dataDriven: pick.dataDriven,
+      attempts: st.attempts,
+      solved: st.solved,
+    );
+    final out = <DailyPlanSpec>[
+      if (dueMistakes > 0) DailyPlanSpec(id: 'mistakes', count: dueMistakes),
+      puzzles,
+      if (dueOpeningPositions > 0)
+        DailyPlanSpec(id: 'openings', count: dueOpeningPositions),
+    ];
+    if (out.length < 3) out.add(const DailyPlanSpec(id: 'lesson'));
+    return out.take(3).toList(growable: false);
+  }
+
+  /// Live completion of the frozen [specs].
+  static DailyTenPlan evaluate(
+    List<DailyPlanSpec> specs, {
+    required Set<String> doneChainIds,
+    required Map<String, ThemeStat> themeStats,
+  }) {
+    return DailyTenPlan([
+      for (final spec in specs)
+        switch (spec.id) {
+          'mistakes' => DailyPlanStep(
+              spec: spec,
+              done: doneChainIds.contains('fix_mistakes'),
+            ),
+          'openings' => DailyPlanStep(
+              spec: spec,
+              done: doneChainIds.contains('weak_opening'),
+            ),
+          'lesson' => DailyPlanStep(
+              spec: spec,
+              done: doneChainIds.contains('guided_lesson'),
+            ),
+          _ => () {
+              final played = math.max(
+                0,
+                (themeStats[spec.theme]?.attempts ?? 0) - spec.baseAttempts,
+              );
+              return DailyPlanStep(
+                spec: spec,
+                done: played >= kDailyPlanPuzzleTarget,
+                progress: math.min(played, kDailyPlanPuzzleTarget),
+              );
+            }(),
+        },
+    ]);
+  }
+}
+
+/// Due mistake cards: active cards never scheduled yet or due today.
+int dueMistakeCardCount(
+  UserStats stats,
+  Map<String, MistakeSchedule> schedule, [
+  DateTime? now,
+]) {
+  final t = now ?? DateTime.now();
+  var n = 0;
+  for (final c in stats.mistakeCards.values) {
+    if (c.deleted || c.bucket == MistakeBucket.mastered) continue;
+    final s = schedule[c.canonicalKey];
+    if (s == null || MistakeReviewScheduler.isDue(s, t)) n++;
+  }
+  return n;
+}
+
+/// Today's 10-minute plan (frozen once per day, live completion).
+final dailyTenPlanProvider = Provider<DailyTenPlan>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  final themeStats = ref.watch(puzzleThemeStatsProvider);
+  final doneToday = ref.watch(guidedChainProgressProvider);
+  final key = DailyTenPlan.storageKeyFor(DateTime.now());
+  List<DailyPlanSpec>? specs;
+  final raw = prefs.getString(key);
+  if (raw != null && raw.isNotEmpty) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        specs = decoded.map(DailyPlanSpec.fromJson).whereType<DailyPlanSpec>().toList();
+      }
+    } catch (_) {}
+  }
+  if (specs == null || specs.isEmpty) {
+    final stats = ref.read(userStatsProvider);
+    final schedule = ref.read(mistakeScheduleProvider);
+    ref.watch(ecoDatabaseProvider);
+    final dueOpenings = ref.read(openingsControllerProvider).dueCount;
+    specs = DailyTenPlan.choose(
+      dueMistakes: dueMistakeCardCount(stats, schedule),
+      themeStats: themeStats,
+      dueOpeningPositions: dueOpenings,
+    );
+    // Freeze the choice for the day once the opening data is loaded (before
+    // that, due opening positions cannot be counted yet).
+    if (ref.read(ecoDatabaseProvider).hasValue) {
+      prefs.setString(key, jsonEncode([for (final s in specs) s.toJson()]));
+    }
+  }
+  return DailyTenPlan.evaluate(
+    specs,
+    doneChainIds: doneToday,
+    themeStats: themeStats,
+  );
+});
+
+/// Route of a plan step (the opening step first starts a due-positions session).
+String dailyPlanStepRoute(WidgetRef ref, DailyPlanStep step) {
+  switch (step.id) {
+    case 'mistakes':
+      return '/flashcards';
+    case 'puzzles':
+      return '/puzzles/theme/${step.spec.theme ?? 'fork'}';
+    case 'openings':
+      ref
+          .read(openingsControllerProvider.notifier)
+          .startSession(OpeningSessionMode.rehearse);
+      return '/openings';
+    default:
+      return '/courses';
+  }
+}
+
+/// First entry of the training tools sheet: the plan with a gentle reminder.
+class DailyTenPlanToolRow extends ConsumerWidget {
+  const DailyTenPlanToolRow({super.key, required this.onOpen});
+
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final plan = ref.watch(dailyTenPlanProvider);
+    return LotusListRow(
+      key: const ValueKey('daily_ten_plan_row'),
+      icon: Icons.timer_outlined,
+      iconColor: Theme.of(context).colorScheme.primary,
+      title: coachText(
+        settings,
+        fusha: 'خطة اليوم: 10 دقائق',
+        egy: 'خطة النهارده: 10 دقايق',
+        en: 'Today\'s 10-minute plan',
+      ),
+      subtitle: plan.reminder(settings),
+      onTap: onOpen,
+    );
+  }
+}
+
+/// Bottom sheet with today's steps; tapping a step opens it.
+Future<void> showDailyTenPlanSheet(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => const _DailyTenPlanSheet(),
+  );
+}
+
+class _DailyTenPlanSheet extends ConsumerWidget {
+  const _DailyTenPlanSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final plan = ref.watch(dailyTenPlanProvider);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final accent = theme.colorScheme.primary;
+    final isAr = settings.isArabic;
+    return SafeArea(
+      child: Padding(
+        key: const ValueKey('daily_ten_plan_sheet'),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              coachText(
+                settings,
+                fusha: 'خطة اليوم: 10 دقائق',
+                egy: 'خطة النهارده: 10 دقايق',
+                en: 'Today\'s 10-minute plan',
+              ),
+              style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(plan.reminder(settings), style: TextStyle(color: muted, fontSize: 13)),
+            const SizedBox(height: 12),
+            for (var i = 0; i < plan.steps.length; i++)
+              InkWell(
+                key: ValueKey('daily_plan_step_${plan.steps[i].id}'),
+                onTap: () {
+                  final router = GoRouter.of(context);
+                  final route = dailyPlanStepRoute(ref, plan.steps[i]);
+                  Navigator.of(context).pop();
+                  router.push(route);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 26,
+                        child: plan.steps[i].done
+                            ? Icon(Icons.check_rounded, size: 20, color: accent)
+                            : Text(
+                                '${i + 1}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: muted,
+                                ),
+                              ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              plan.steps[i].title(settings),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: plan.steps[i].done ? muted : null,
+                                decoration: plan.steps[i].done
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              plan.steps[i].id == 'puzzles' && !plan.steps[i].done
+                                  ? '${plan.steps[i].reason(settings)} '
+                                      '(${plan.steps[i].progress}/$kDailyPlanPuzzleTarget)'
+                                  : plan.steps[i].reason(settings),
+                              style: TextStyle(fontSize: 12, color: muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        isAr ? '${plan.steps[i].minutes} د' : '${plan.steps[i].minutes} min',
+                        style: TextStyle(fontSize: 12, color: muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

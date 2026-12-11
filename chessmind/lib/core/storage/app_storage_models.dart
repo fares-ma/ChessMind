@@ -59,7 +59,7 @@ class AppSettings {
   const AppSettings({
     this.locale = const Locale('ar'),
     this.themeMode = ThemeMode.system,
-    this.accentTheme = AppAccentTheme.appleObsidian,
+    this.accentTheme = AppAccentTheme.lotusOrange,
     this.appIcon = AppIconOption.classic,
     this.boardTheme = BoardThemeOption.walnut,
     this.pieceSet = PieceSetOption.chessnut,
@@ -68,7 +68,8 @@ class AppSettings {
     this.showCoordinates = true,
     this.showEvalBarInPlay = true,
     this.voiceCoachEnabled = true,
-    this.voiceAutoRead = false,
+    this.voiceAutoRead = true,
+    this.coachEgyptian = false,
     this.lichessUsername = '',
     this.chessComUsername = '',
     this.cloudEvalEnabled = true,
@@ -112,6 +113,9 @@ class AppSettings {
   final bool showEvalBarInPlay;
   final bool voiceCoachEnabled;
   final bool voiceAutoRead;
+
+  /// Coach text register: true = Egyptian colloquial, false = simplified Fusha.
+  final bool coachEgyptian;
   final String lichessUsername;
   final String chessComUsername;
   final bool cloudEvalEnabled;
@@ -161,6 +165,7 @@ class AppSettings {
     bool? showEvalBarInPlay,
     bool? voiceCoachEnabled,
     bool? voiceAutoRead,
+    bool? coachEgyptian,
     String? lichessUsername,
     String? chessComUsername,
     bool? cloudEvalEnabled,
@@ -204,6 +209,7 @@ class AppSettings {
         showEvalBarInPlay: showEvalBarInPlay ?? this.showEvalBarInPlay,
         voiceCoachEnabled: voiceCoachEnabled ?? this.voiceCoachEnabled,
         voiceAutoRead: voiceAutoRead ?? this.voiceAutoRead,
+        coachEgyptian: coachEgyptian ?? this.coachEgyptian,
         lichessUsername: lichessUsername ?? this.lichessUsername,
         chessComUsername: chessComUsername ?? this.chessComUsername,
         cloudEvalEnabled: cloudEvalEnabled ?? this.cloudEvalEnabled,

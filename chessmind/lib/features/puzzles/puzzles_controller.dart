@@ -1,10 +1,15 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/coach/graded_hints.dart';
+import '../../core/coach/move_facts.dart';
+import '../../core/coach/refutation.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/platform/platform_compat.dart';
 import '../../core/storage/app_storage.dart';
@@ -13,8 +18,36 @@ import '../../core/theme/app_theme.dart';
 import '../../data/puzzles_data.dart';
 import '../../data/puzzles_database_loader.dart';
 import '../account/guided_coach_plan.dart';
+import 'puzzle_progress_store.dart';
 
 enum PuzzleStatus { playing, wrong, solved, failed }
+
+/// A wrong move being explained on the board (non-rush puzzles).
+class PuzzleWrongState {
+  const PuzzleWrongState({
+    required this.before,
+    required this.lastMoveBefore,
+    required this.wrongMove,
+    this.feedback,
+  });
+
+  /// Position the learner moved from (restored by "Try again").
+  final Position before;
+  final Move? lastMoveBefore;
+  final NormalMove wrongMove;
+
+  /// Null while the refutation is being computed.
+  final WrongMoveFeedback? feedback;
+
+  bool get isPending => feedback == null;
+
+  PuzzleWrongState withFeedback(WrongMoveFeedback f) => PuzzleWrongState(
+        before: before,
+        lastMoveBefore: lastMoveBefore,
+        wrongMove: wrongMove,
+        feedback: f,
+      );
+}
 
 class PuzzlesState {
   const PuzzlesState({
@@ -39,6 +72,13 @@ class PuzzlesState {
     this.rushSecondsLeft = 180,
     this.isDailyPuzzle = false,
     this.dailyStats,
+    this.ratingDelta,
+    this.solutionRevealed = false,
+    this.weaknessThemes = const [],
+    this.attemptHintStage = 0,
+    this.wrongMoves = 0,
+    this.wrongState,
+    this.xpEarned,
   });
 
   final String? selectedTheme;
@@ -52,7 +92,8 @@ class PuzzlesState {
   final int moveCursor;
   final PuzzleStatus status;
 
-  /// 0 = no hint, 1 = circle on origin square, 2 = arrow to destination.
+  /// Graded hint for the current move: 0 = none, 1 = the idea (text),
+  /// 2 = the piece to move (circle), 3 = the move (arrow).
   final int hintStep;
   final Move? lastMove;
   final bool madeMistakeInAttempt;
@@ -68,14 +109,67 @@ class PuzzlesState {
   final bool isDailyPuzzle;
   final ApiDailyStats? dailyStats;
 
+  /// Puzzle-rating change caused by the current puzzle (null until rated).
+  final int? ratingDelta;
+
+  /// True when the line was auto-played via "Solution" (not solved by the user).
+  final bool solutionRevealed;
+
+  /// Non-empty while a Weakness Radar session (mixed weakest themes) runs.
+  final List<String> weaknessThemes;
+
+  bool get isWeaknessSession => weaknessThemes.isNotEmpty;
+
+  /// Highest hint stage used in this attempt (scoring, see [HintScoring]).
+  final int attemptHintStage;
+
+  /// Wrong moves played in this attempt.
+  final int wrongMoves;
+
+  /// Wrong-move explanation shown on the board (null otherwise).
+  final PuzzleWrongState? wrongState;
+
+  /// XP this attempt earned (null until something was awarded).
+  final int? xpEarned;
+
+  /// The expected next move of the learner (null when the line is over).
+  NormalMove? get expectedMove {
+    if (moveCursor >= currentPuzzle.movesUci.length) return null;
+    final pos = wrongState?.before ?? position;
+    return legalNormalMove(pos, Move.parse(currentPuzzle.movesUci[moveCursor]));
+  }
+
+  /// Stage-1 idea for the current move (verified facts / theme tag).
+  HintIdea get hintIdea {
+    final pos = wrongState?.before ?? position;
+    final line = moveCursor < currentPuzzle.movesUci.length
+        ? currentPuzzle.movesUci.sublist(moveCursor)
+        : const <String>[];
+    return puzzleHintIdea(
+      pos: pos,
+      remainingLine: line,
+      tags: currentPuzzle.effectiveTags,
+    );
+  }
+
+  /// Hide the motif name until solved when the learner did not pick the theme
+  /// (mixed / daily / weakness sessions) — the title would spoil the tactic.
+  bool get hideMotifTitle =>
+      (selectedTheme == null || isWeaknessSession) &&
+      status != PuzzleStatus.solved;
+
   ChessPuzzle get currentPuzzle => filteredPuzzles[puzzleIndex];
 
   Set<Shape> get shapes {
-    if (status == PuzzleStatus.solved || hintStep == 0) return const {};
-    if (moveCursor >= currentPuzzle.movesUci.length) return const {};
-    final expected = Move.parse(currentPuzzle.movesUci[moveCursor]);
-    if (expected is! NormalMove) return const {};
-    if (hintStep == 1) {
+    final refutation = wrongState?.feedback?.refutation;
+    if (status == PuzzleStatus.wrong && refutation != null) {
+      final m = refutation.reply.move;
+      return {Arrow(color: AppColors.coral, orig: m.from, dest: m.to)};
+    }
+    if (status != PuzzleStatus.playing || hintStep < 2) return const {};
+    final expected = expectedMove;
+    if (expected == null) return const {};
+    if (hintStep == 2) {
       return {Circle(color: AppColors.amber, orig: expected.from)};
     }
     return {
@@ -96,8 +190,12 @@ class PuzzlesState {
       };
     }
     if (status == PuzzleStatus.wrong) {
+      final ws = wrongState;
+      // Once the refutation is on the board the arrow tells the story.
+      if (ws != null && ws.feedback?.refutation != null) return const {};
+      final sq = ws?.wrongMove.to ?? dest;
       return {
-        dest: const Annotation(symbol: '✗', color: AppColors.coral),
+        sq: const Annotation(symbol: '✗', color: AppColors.coral),
       };
     }
     return const {};
@@ -128,6 +226,14 @@ class PuzzlesState {
     bool? isDailyPuzzle,
     ApiDailyStats? dailyStats,
     bool clearDailyStats = false,
+    int? ratingDelta,
+    bool? solutionRevealed,
+    List<String>? weaknessThemes,
+    int? attemptHintStage,
+    int? wrongMoves,
+    PuzzleWrongState? wrongState,
+    bool clearWrongState = false,
+    int? xpEarned,
   }) => PuzzlesState(
     selectedTheme: clearTheme ? null : (selectedTheme ?? this.selectedTheme),
     selectedBracketId: clearBracket
@@ -152,6 +258,13 @@ class PuzzlesState {
     rushSecondsLeft: rushSecondsLeft ?? this.rushSecondsLeft,
     isDailyPuzzle: isDailyPuzzle ?? this.isDailyPuzzle,
     dailyStats: clearDailyStats ? null : (dailyStats ?? this.dailyStats),
+    ratingDelta: ratingDelta ?? this.ratingDelta,
+    solutionRevealed: solutionRevealed ?? this.solutionRevealed,
+    weaknessThemes: weaknessThemes ?? this.weaknessThemes,
+    attemptHintStage: attemptHintStage ?? this.attemptHintStage,
+    wrongMoves: wrongMoves ?? this.wrongMoves,
+    wrongState: clearWrongState ? null : (wrongState ?? this.wrongState),
+    xpEarned: xpEarned ?? this.xpEarned,
   );
 }
 
@@ -160,7 +273,78 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   static const int rushMaxStrikes = 3;
 
   Timer? _rushTimer;
+  final Stopwatch _rushClock = Stopwatch();
   bool _disposed = false;
+
+  /// Puzzles whose result already affected the rating — persisted, so neither
+  /// fail → Retry → clean solve nor fail → restart app → solve can farm
+  /// Elo/XP, and a puzzle is never penalised twice.
+  static const String _kRatedPuzzleIdsKey = 'puzzles_rated_attempt_ids';
+  static const int _maxPersistedRatedIds = 5000;
+  Set<String>? _ratedPuzzleIdsCache;
+
+  Set<String> _ratedPuzzleIds() {
+    final cached = _ratedPuzzleIdsCache;
+    if (cached != null) return cached;
+    final stored = ref
+            .read(sharedPreferencesProvider)
+            .getStringList(_kRatedPuzzleIdsKey) ??
+        const <String>[];
+    return _ratedPuzzleIdsCache = <String>{...stored};
+  }
+
+  /// Puzzle whose rated miss was recorded in the *current* attempt: only it
+  /// may receive the graded-hint XP bonus when the learner then solves it
+  /// (cleared on every new attempt, so hint → Retry → solve earns nothing).
+  String? _helpedBonusPuzzleId;
+
+  /// Increments on every new attempt / wrong move (stale async guards).
+  int _attemptToken = 0;
+  Future<void>? _pendingRefutation;
+
+  /// Completes when the current wrong-move refutation is on the board.
+  Future<void> get pendingRefutation => _pendingRefutation ?? Future.value();
+
+  void _recordPuzzleResultOnce({required bool solvedCleanly}) {
+    final puzzle = state.currentPuzzle;
+    final rated = _ratedPuzzleIds();
+    if (!rated.add(puzzle.id)) return;
+    if (!solvedCleanly) _helpedBonusPuzzleId = puzzle.id;
+    final xpBefore = ref.read(userStatsProvider).xp;
+    final ids = rated.toList(growable: false);
+    ref.read(sharedPreferencesProvider).setStringList(
+          _kRatedPuzzleIdsKey,
+          ids.length > _maxPersistedRatedIds
+              ? ids.sublist(ids.length - _maxPersistedRatedIds)
+              : ids,
+        );
+    final before = ref.read(userStatsProvider).puzzleElo;
+    ref.read(userStatsProvider.notifier).recordPuzzleResult(
+          puzzleId: puzzle.id,
+          puzzleRating: puzzle.rating,
+          solvedCleanly: solvedCleanly,
+        );
+    final delta = ref.read(userStatsProvider).puzzleElo - before;
+    final xpDelta = ref.read(userStatsProvider).xp - xpBefore;
+    ref
+        .read(puzzleThemeStatsProvider.notifier)
+        .recordPuzzle(puzzle, solvedCleanly: solvedCleanly);
+    state = state.copyWith(ratingDelta: delta, xpEarned: xpDelta);
+  }
+
+  /// Graded XP for a helped solve of a puzzle first rated in this attempt.
+  void _awardHelpedSolveBonus() {
+    final puzzle = state.currentPuzzle;
+    if (_helpedBonusPuzzleId != puzzle.id || state.solutionRevealed) return;
+    _helpedBonusPuzzleId = null;
+    final bonus = HintScoring.puzzleHelpedSolveBonus(
+      hintStage: state.attemptHintStage,
+      wrongMoves: state.wrongMoves,
+    );
+    if (bonus <= 0) return;
+    ref.read(userStatsProvider.notifier).addXp(bonus, countActivity: false);
+    state = state.copyWith(xpEarned: (state.xpEarned ?? 0) + bonus);
+  }
   int _shardLoadToken = 0;
   DateTime _puzzleStartedAt = DateTime.now();
   PuzzlesDatabase _activeDb = PuzzlesDatabase.fallback;
@@ -271,7 +455,10 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   }
 
   void _scheduleThemeShardUpgrade(String? theme) {
-    if (_disposed || state.isRushMode || state.isDailyPuzzle) {
+    if (_disposed ||
+        state.isRushMode ||
+        state.isDailyPuzzle ||
+        state.isWeaknessSession) {
       return;
     }
     final token = ++_shardLoadToken;
@@ -298,6 +485,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
           state.nearMyElo != nearMyElo ||
           state.isRushMode ||
           state.isDailyPuzzle ||
+          state.isWeaknessSession ||
           state.status != PuzzleStatus.playing ||
           state.madeMistakeInAttempt ||
           state.hintStep > 0 ||
@@ -404,8 +592,12 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     int rushStrikesLeft = rushMaxStrikes,
     int rushSecondsLeft = rushDurationSeconds,
     bool isDailyPuzzle = false,
+    List<String> weaknessThemes = const [],
   }) {
     _puzzleStartedAt = DateTime.now();
+    _helpedBonusPuzzleId = null;
+    _attemptToken++;
+    _pendingRefutation = null;
     final puzzle = list[index];
     Position pos;
     try {
@@ -448,7 +640,30 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       rushSecondsLeft: rushSecondsLeft,
       isDailyPuzzle: isDailyPuzzle,
       dailyStats: null,
+      weaknessThemes: weaknessThemes,
     );
+  }
+
+  /// Starts a Weakness Radar session: [puzzles] mixed from [themes] (the
+  /// learner's weakest motifs). Motif titles stay hidden until solved.
+  void startWeaknessSession(List<ChessPuzzle> puzzles, List<String> themes) {
+    if (puzzles.isEmpty) return;
+    _cancelRushTimer();
+    _shardLoadToken++;
+    state = _initPuzzle(
+      selectedTheme: null,
+      selectedBracketId: null,
+      list: puzzles,
+      index: 0,
+      nearMyElo: false,
+      weaknessThemes: List<String>.unmodifiable(themes),
+    );
+  }
+
+  /// Leaves a Weakness Radar session back to the normal mixed feed.
+  void exitWeaknessSession() {
+    if (!state.isWeaknessSession) return;
+    selectTheme(null);
   }
 
   void selectTheme(String? theme) {
@@ -543,6 +758,9 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       rushStrikesLeft: rushMaxStrikes,
       rushSecondsLeft: rushDurationSeconds,
     );
+    _rushClock
+      ..reset()
+      ..start();
     _rushTimer = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _onRushTick(),
@@ -579,7 +797,10 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       _cancelRushTimer();
       return;
     }
-    final nextSeconds = state.rushSecondsLeft - 1;
+    // Wall-clock catch-up: browsers throttle timers in background tabs, so a
+    // pure tick count would let a hidden Rush run far longer than 3 minutes.
+    final byClock = rushDurationSeconds - _rushClock.elapsed.inSeconds;
+    final nextSeconds = math.min(state.rushSecondsLeft - 1, byClock);
     if (nextSeconds <= 0) {
       _finishPuzzleRush(secondsLeft: 0);
     } else {
@@ -676,6 +897,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       rushStrikesLeft: state.rushStrikesLeft,
       rushSecondsLeft: state.rushSecondsLeft,
       isDailyPuzzle: state.isDailyPuzzle,
+      weaknessThemes: state.weaknessThemes,
     );
   }
 
@@ -693,6 +915,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       rushScore: state.rushScore,
       rushStrikesLeft: state.rushStrikesLeft,
       rushSecondsLeft: state.rushSecondsLeft,
+      weaknessThemes: state.weaknessThemes,
     );
   }
 
@@ -712,11 +935,19 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       rushScore: state.rushScore,
       rushStrikesLeft: state.rushStrikesLeft,
       rushSecondsLeft: state.rushSecondsLeft,
+      weaknessThemes: state.weaknessThemes,
     );
   }
 
+  /// Graded hint: 1 = the idea, 2 = the piece, 3 = the move.
   void showHint() {
-    if (state.isRushMode || state.status == PuzzleStatus.solved) return;
+    if (state.isRushMode ||
+        state.status == PuzzleStatus.solved ||
+        state.status == PuzzleStatus.failed) {
+      return;
+    }
+    if (state.status == PuzzleStatus.wrong) retryAfterWrongMove();
+    if (state.hintStep >= kMaxHintStage) return;
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);
     sound.play(
@@ -724,19 +955,116 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       soundEnabled: settings.soundEnabled,
       hapticsEnabled: settings.hapticsEnabled,
     );
-    sound
-        .playVoiceClip(
-          'puzzle_hint',
-          isArabic: settings.isArabic,
-          voiceEnabled: settings.voiceCoachEnabled,
-        )
-        .ignore();
-    final nextHint = (state.hintStep + 1).clamp(1, 2);
-    state = state.copyWith(hintStep: nextHint, madeMistakeInAttempt: true);
+    final nextHint = state.hintStep + 1;
+    if (nextHint == 1) {
+      // Generic "look at checks, captures and threats" cue — true for every
+      // idea text, so it never contradicts what is shown.
+      sound
+          .playVoiceClip(
+            'puzzle_hint',
+            isArabic: settings.isArabic,
+            voiceEnabled: settings.voiceCoachEnabled,
+          )
+          .ignore();
+    }
+    // Taking a hint before finding the solution counts as a rated miss
+    // (rating rule unchanged); the XP is graded on solve.
+    if (!state.madeMistakeInAttempt) {
+      _recordPuzzleResultOnce(solvedCleanly: false);
+    }
+    state = state.copyWith(
+      hintStep: nextHint,
+      attemptHintStage: math.max(state.attemptHintStage, nextHint),
+      madeMistakeInAttempt: true,
+    );
+  }
+
+  /// Leaves the wrong-move explanation and restores the position the learner
+  /// moved from, so they can try again (light penalty: the attempt already
+  /// counts as a miss for the rating; XP is graded).
+  void retryAfterWrongMove() {
+    final ws = state.wrongState;
+    if (state.status != PuzzleStatus.wrong || ws == null) return;
+    _attemptToken++;
+    _pendingRefutation = null;
+    state = state.copyWith(
+      position: ws.before,
+      lastMove: ws.lastMoveBefore,
+      status: PuzzleStatus.playing,
+      clearWrongState: true,
+    );
+  }
+
+  /// Computes the opponent's refutation of [wrong] (facts + engine reply)
+  /// and plays it on the board.
+  Future<void> _explainWrongMove(
+    Position before,
+    NormalMove wrong,
+    int token,
+  ) async {
+    final after = before.play(wrong);
+    final started = DateTime.now();
+    String? replyUci;
+    int? moverScore;
+    if (!after.isGameOver) {
+      try {
+        final engine = ref.read(chessEngineProvider);
+        final ev = await engine
+            .evaluate(
+              after.fen,
+              depth: engine.isNativeStockfish ? 12 : 8,
+              moveTimeMs: engine.isNativeStockfish ? 350 : 600,
+            )
+            .timeout(const Duration(seconds: 6));
+        replyUci = ev.bestMoveUci ?? (ev.pv.isNotEmpty ? ev.pv.first : null);
+        moverScore = moverScoreFromWhiteView(
+          mover: before.turn,
+          centipawns: ev.centipawns,
+          mateIn: ev.mateIn,
+        );
+      } catch (_) {
+        // No engine: the verified facts below still apply.
+      }
+    }
+    final feedback = analyzeWrongMove(
+      before,
+      wrong,
+      engineReplyUci: replyUci,
+      moverScoreCp: moverScore,
+    );
+    // Let the learner see their own move before the reply animates in.
+    final elapsed = DateTime.now().difference(started);
+    const minShow = Duration(milliseconds: 450);
+    if (elapsed < minShow) await Future<void>.delayed(minShow - elapsed);
+    final ws = state.wrongState;
+    if (_disposed ||
+        token != _attemptToken ||
+        ws == null ||
+        state.status != PuzzleStatus.wrong) {
+      return;
+    }
+    final reply = feedback.refutation?.reply;
+    if (reply != null) {
+      final settings = ref.read(settingsProvider);
+      ref.read(soundServiceProvider).play(
+            reply.isCapture
+                ? ChessSoundType.capture
+                : (reply.givesCheck ? ChessSoundType.check : ChessSoundType.move),
+            soundEnabled: settings.soundEnabled,
+            hapticsEnabled: settings.hapticsEnabled,
+          );
+    }
+    state = state.copyWith(
+      wrongState: ws.withFeedback(feedback),
+      position: reply?.after,
+      lastMove: reply?.move,
+    );
   }
 
   Future<void> showSolution() async {
     if (state.isRushMode || state.status == PuzzleStatus.solved) return;
+    if (state.status == PuzzleStatus.wrong) retryAfterWrongMove();
+    _helpedBonusPuzzleId = null;
     var pos = state.position;
     var cursor = state.moveCursor;
     Move? last = state.lastMove;
@@ -756,13 +1084,17 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       lastMove: last,
       hintStep: 0,
       madeMistakeInAttempt: true,
+      solutionRevealed: true,
     );
     if (!wasMistakeAlreadyRecorded) {
-      ref.read(userStatsProvider.notifier).recordPuzzleResult(
-        puzzleId: state.currentPuzzle.id,
-        puzzleRating: state.currentPuzzle.rating,
-        solvedCleanly: false,
-      );
+      _recordPuzzleResultOnce(solvedCleanly: false);
+    }
+    if (state.isDailyPuzzle) {
+      ref.read(dailyPuzzleProgressProvider.notifier).markDone(
+            state.currentPuzzle.id,
+            solvedCleanly: false,
+            revealed: true,
+          );
     }
   }
 
@@ -774,6 +1106,9 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         state.status != PuzzleStatus.wrong) {
       return;
     }
+    // While a wrong move is being explained the board is read-only; "Try
+    // again" restores the position.
+    if (state.wrongState != null) return;
     if (!state.position.isLegal(move)) return;
     if (state.moveCursor >= state.currentPuzzle.movesUci.length) return;
 
@@ -824,21 +1159,36 @@ class PuzzlesController extends Notifier<PuzzlesState> {
 
       if (!state.madeMistakeInAttempt) {
         state = state.copyWith(madeMistakeInAttempt: true);
-        ref.read(userStatsProvider.notifier).recordPuzzleResult(
-          puzzleId: state.currentPuzzle.id,
-          puzzleRating: state.currentPuzzle.rating,
-          solvedCleanly: false,
-        );
+        _recordPuzzleResultOnce(solvedCleanly: false);
       }
+      state = state.copyWith(wrongMoves: state.wrongMoves + 1);
       if (!settings.puzzleRetryAfterMistake) {
         await showSolution();
         return;
       }
+      final wrongNorm = playedNorm is NormalMove ? playedNorm : null;
+      if (wrongNorm == null) {
+        state = state.copyWith(
+          status: PuzzleStatus.wrong,
+          madeMistakeInAttempt: true,
+          lastMove: playedNorm,
+        );
+        return;
+      }
+      // Show the learner's move, then the opponent's refutation.
+      final before = state.position;
       state = state.copyWith(
         status: PuzzleStatus.wrong,
         madeMistakeInAttempt: true,
+        position: nextAfterUser,
         lastMove: playedNorm,
+        wrongState: PuzzleWrongState(
+          before: before,
+          lastMoveBefore: state.lastMove,
+          wrongMove: wrongNorm,
+        ),
       );
+      _pendingRefutation = _explainWrongMove(before, wrongNorm, ++_attemptToken);
       return;
     }
 
@@ -876,11 +1226,9 @@ class PuzzlesController extends Notifier<PuzzlesState> {
 
       final clean = !state.madeMistakeInAttempt;
       if (clean) {
-        ref.read(userStatsProvider.notifier).recordPuzzleResult(
-          puzzleId: state.currentPuzzle.id,
-          puzzleRating: state.currentPuzzle.rating,
-          solvedCleanly: true,
-        );
+        _recordPuzzleResultOnce(solvedCleanly: true);
+      } else {
+        _awardHelpedSolveBonus();
       }
       ref.read(guidedChainProgressProvider.notifier).markDone('tactical_drills');
       final updatedStreak = ref.read(userStatsProvider).puzzleStreak;
@@ -893,16 +1241,22 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         voiceClip = 'streak_5';
       } else if (clean && updatedStreak > 0 && updatedStreak % 3 == 0) {
         voiceClip = 'streak_up';
-      } else {
+      } else if (clean) {
         voiceClip = 'puzzle_correct';
+      } else {
+        // The bundled "puzzle_correct" clip says it was solved cleanly —
+        // never play it after hints or a wrong move.
+        voiceClip = '';
       }
-      unawaited(
-        sound.playVoiceClip(
-          voiceClip,
-          isArabic: settings.isArabic,
-          voiceEnabled: settings.voiceCoachEnabled,
-        ),
-      );
+      if (voiceClip.isNotEmpty) {
+        unawaited(
+          sound.playVoiceClip(
+            voiceClip,
+            isArabic: settings.isArabic,
+            voiceEnabled: settings.voiceCoachEnabled,
+          ),
+        );
+      }
       state = state.copyWith(
         position: currentPos,
         moveCursor: nextCursor,
@@ -910,6 +1264,12 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         hintStep: 0,
         lastMove: lastMove,
       );
+      if (state.isDailyPuzzle) {
+        ref.read(dailyPuzzleProgressProvider.notifier).markDone(
+              state.currentPuzzle.id,
+              solvedCleanly: clean,
+            );
+      }
       _maybeSubmitDailyAttempt(clean);
       return;
     }

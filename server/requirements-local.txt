@@ -1,0 +1,8 @@
+# Personal/local run (Windows/macOS/Linux, Python 3.11 - 3.14).
+# requirements.txt keeps the exact pins used by the Docker image (Python 3.12);
+# those pins have no wheels for Python 3.14, so run_local.ps1 uses this file.
+fastapi>=0.115.6
+uvicorn[standard]>=0.34.0
+pydantic>=2.10.4
+chess>=1.11.2
+httpx>=0.28.1

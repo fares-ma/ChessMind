@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../theme/app_theme.dart';
 
@@ -66,10 +67,57 @@ class _LotusPressableState extends State<LotusPressable> {
         onTapCancel: () => setState(() => _pressed = false),
         child: AnimatedScale(
           scale: _pressed ? widget.pressedScale : 1.0,
-          duration: const Duration(milliseconds: 110),
+          duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+              ? Duration.zero
+              : const Duration(milliseconds: 110),
           curve: Curves.easeOutCubic,
           child: widget.child,
         ),
+      ),
+    );
+  }
+}
+
+/// Press-scale micro-interaction for any button (FilledButton, OutlinedButton,
+/// cards…). Unlike [LotusPressable] it does not consume the tap: it only
+/// listens to raw pointer events, so the child keeps its own gestures,
+/// semantics, focus and ripple. Instant under reduce motion.
+class LotusPressScale extends StatefulWidget {
+  const LotusPressScale({
+    super.key,
+    required this.child,
+    this.pressedScale = 0.965,
+    this.enabled = true,
+  });
+
+  final Widget child;
+  final double pressedScale;
+  final bool enabled;
+
+  @override
+  State<LotusPressScale> createState() => _LotusPressScaleState();
+}
+
+class _LotusPressScaleState extends State<LotusPressScale> {
+  bool _down = false;
+
+  void _set(bool v) {
+    if (_down != v && mounted) setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return Listener(
+      onPointerDown: (_) => _set(true),
+      onPointerUp: (_) => _set(false),
+      onPointerCancel: (_) => _set(false),
+      child: AnimatedScale(
+        scale: _down && !reduce ? widget.pressedScale : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
       ),
     );
   }
@@ -106,10 +154,24 @@ class _LotusFloatingBubbleState extends State<LotusFloatingBubble>
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1500),
-    )..repeat(reverse: true);
+    );
     _delta = Tween<double>(begin: 0, end: -4).animate(
       CurvedAnimation(parent: _ctrl, curve: Curves.easeInOutSine),
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Honour the OS "reduce motion" / "remove animations" accessibility
+    // setting instead of bobbing forever.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _ctrl
+        ..stop()
+        ..value = 0;
+    } else if (!_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    }
   }
 
   @override
@@ -277,7 +339,7 @@ class LotusElevatedCard extends StatelessWidget {
 
     final inner = Padding(padding: padding, child: child);
 
-    return Container(
+    final card = Container(
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(radius),
@@ -306,6 +368,7 @@ class LotusElevatedCard extends StatelessWidget {
               ),
             ),
     );
+    return onTap == null ? card : LotusPressScale(pressedScale: 0.985, child: card);
   }
 }
 
@@ -478,12 +541,18 @@ class LotusSegmentedTabs extends StatelessWidget {
             }
           }
           return Expanded(
-            child: GestureDetector(
+            child: Semantics(
+              button: true,
+              selected: selected,
+              inMutuallyExclusiveGroup: true,
+              child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => onChanged(i),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 curve: Curves.easeOutCubic,
+                // >= 44 dp touch target incl. the 4 dp track padding.
+                constraints: const BoxConstraints(minHeight: 40),
                 padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
                 decoration: BoxDecoration(
                   color: selected ? activeBg : Colors.transparent,
@@ -510,6 +579,75 @@ class LotusSegmentedTabs extends StatelessWidget {
                         fontSize: 12.5,
                         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                         color: selected ? activeText : inactiveText,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+/// Lotus-style text tabs: plain labels, the selected one bold with a thin
+/// underline, a hairline under the whole row. No pills, no fills.
+class LotusUnderlineTabs extends StatelessWidget {
+  const LotusUnderlineTabs({
+    super.key,
+    required this.labels,
+    required this.selectedIndex,
+    required this.onChanged,
+  });
+
+  final List<String> labels;
+  final int selectedIndex;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final active = isDark ? AppColors.darkText : AppColors.lightText;
+    final inactive = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final hairline = (isDark ? AppColors.darkBorder : AppColors.lightBorder);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: hairline, width: 0.8)),
+      ),
+      child: Row(
+        children: List.generate(labels.length, (i) {
+          final selected = i == selectedIndex;
+          return Expanded(
+            child: Semantics(
+              button: true,
+              selected: selected,
+              inMutuallyExclusiveGroup: true,
+              child: InkWell(
+                onTap: () => onChanged(i),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: selected ? active : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      labels[i],
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected ? active : inactive,
                       ),
                     ),
                   ),
@@ -630,9 +768,11 @@ class LotusListRow extends StatelessWidget {
                 ),
                 if (subtitle != null && subtitle!.isNotEmpty) ...[
                   const SizedBox(height: 2),
+                  // Descriptive subtitles get a second line instead of being
+                  // cut mid-sentence (long Arabic explanations were truncated).
                   Text(
                     subtitle!,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: muted,
@@ -643,9 +783,10 @@ class LotusListRow extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null)
-            trailing!
-          else ...[
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            trailing!,
+          ] else ...[
             if (trailingText != null) ...[
               const SizedBox(width: 8),
               Text(
@@ -665,10 +806,15 @@ class LotusListRow extends StatelessWidget {
       ),
     );
 
-    if (onTap == null) return content;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(onTap: onTap, child: content),
+    if (onTap == null) {
+      // A trailing Switch/Checkbox is announced together with the title.
+      return trailing != null ? MergeSemantics(child: content) : content;
+    }
+    return MergeSemantics(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(onTap: onTap, child: content),
+      ),
     );
   }
 }
@@ -682,9 +828,10 @@ class LotusChevron extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    // chevron_right_rounded has matchTextDirection: true, so Flutter mirrors it
+    // in RTL. Swapping it by hand as well mirrored it twice (wrong in Arabic).
     return Icon(
-      isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+      Icons.chevron_right_rounded,
       size: size,
       color: color,
     );
@@ -803,16 +950,20 @@ class LotusFeedbackBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // White text needs >= 4.5:1: #15803D / #166534 (5.0 / 7.1:1) and
+    // #DC2626 / #B91C1C (4.8 / 6.5:1). The old #4BBA3A green was 2.5:1.
     final colors = isSuccess
-        ? const [Color(0xFF4BBA3A), Color(0xFF22C55E)]
-        : const [Color(0xFFEF4444), Color(0xFFDC2626)];
+        ? const [Color(0xFF15803D), Color(0xFF166534)]
+        : const [Color(0xFFDC2626), Color(0xFFB91C1C)];
 
-    return Container(
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Container(
       width: double.infinity,
       constraints: const BoxConstraints(minHeight: 50),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: colors),
-      ),
+      // Flat fill (no gradient), Lotus-style.
+      color: colors.first,
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -842,6 +993,138 @@ class LotusFeedbackBanner extends StatelessWidget {
           ],
         ],
       ),
+      ),
     );
   }
 }
+
+/// AppBar `leading` for full-screen routes that can also be opened directly
+/// by URL (deep link, browser refresh, notification). Pops when there is a
+/// previous page; otherwise goes to the main Learn tab, so the player is never
+/// stranded on a screen without a way back.
+class LotusBackOrHomeButton extends StatelessWidget {
+  const LotusBackOrHomeButton({super.key, this.homeLocation = '/train'});
+
+  final String homeLocation;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: const BackButtonIcon(),
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      onPressed: () {
+        final navigator = Navigator.of(context);
+        if (navigator.canPop()) {
+          navigator.maybePop();
+        } else {
+          GoRouter.maybeOf(context)?.go(homeLocation);
+        }
+      },
+    );
+  }
+}
+
+/// Shared empty / loading / error state (Lotus `centered_message.dart` /
+/// `framed_message.dart` parity): one icon, one line, one optional action.
+class LotusStateView extends StatelessWidget {
+  const LotusStateView.empty({
+    super.key,
+    required this.title,
+    this.message,
+    this.icon = Icons.inbox_outlined,
+    this.actionLabel,
+    this.onAction,
+  }) : kind = LotusStateKind.empty;
+
+  const LotusStateView.loading({
+    super.key,
+    required this.title,
+    this.message,
+  })  : kind = LotusStateKind.loading,
+        icon = Icons.hourglass_empty_rounded,
+        actionLabel = null,
+        onAction = null;
+
+  const LotusStateView.error({
+    super.key,
+    required this.title,
+    this.message,
+    this.icon = Icons.error_outline_rounded,
+    this.actionLabel,
+    this.onAction,
+  }) : kind = LotusStateKind.error;
+
+  final LotusStateKind kind;
+  final String title;
+  final String? message;
+  final IconData icon;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final tint = kind == LotusStateKind.error ? theme.colorScheme.error : muted;
+    return Semantics(
+      liveRegion: kind != LotusStateKind.empty,
+      container: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (kind == LotusStateKind.loading)
+              const SizedBox(
+                width: 32,
+                height: 32,
+                child: CircularProgressIndicator(strokeWidth: 2.6),
+              )
+            else
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: tint.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: tint, size: 28),
+              ),
+            const SizedBox(height: 14),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (message != null && message!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                message!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: muted,
+                  height: 1.4,
+                ),
+              ),
+            ],
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 16),
+              LotusPressScale(
+                child: FilledButton.tonal(
+                  onPressed: onAction,
+                  style: FilledButton.styleFrom(minimumSize: const Size(120, 44)),
+                  child: Text(actionLabel!),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum LotusStateKind { empty, loading, error }

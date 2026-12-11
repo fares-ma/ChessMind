@@ -303,6 +303,25 @@ class _EcoTrieNode {
   OpeningLine? line;
   int count = 0;
   OpeningLine? sample;
+
+  /// The ECO data encodes castling king-takes-rook (`e1h1`) while played
+  /// moves may be standard UCI (`e1g1`) or vice versa. Try the exact move
+  /// first, then the other castling encoding, so opening detection and
+  /// candidate moves keep working after castling.
+  _EcoTrieNode? child(String uci) =>
+      children[uci] ??
+      (_castlingAlias[uci] == null ? null : children[_castlingAlias[uci]!]);
+
+  static const Map<String, String> _castlingAlias = {
+    'e1g1': 'e1h1',
+    'e1h1': 'e1g1',
+    'e1c1': 'e1a1',
+    'e1a1': 'e1c1',
+    'e8g8': 'e8h8',
+    'e8h8': 'e8g8',
+    'e8c8': 'e8a8',
+    'e8a8': 'e8c8',
+  };
 }
 
 /// Fast O(moves) prefix-trie backed database of ECO opening lines.
@@ -378,7 +397,7 @@ class EcoDatabase {
     var bestLen = 0;
     var cur = _root;
     for (var i = 0; i < playedUci.length; i++) {
-      final next = cur.children[playedUci[i]];
+      final next = cur.child(playedUci[i]);
       if (next == null) break;
       cur = next;
       if (cur.line != null) {
@@ -415,7 +434,7 @@ class EcoDatabase {
   }) {
     _EcoTrieNode? cur = _root;
     for (final move in prefixUci) {
-      cur = cur?.children[move];
+      cur = cur?.child(move);
       if (cur == null) break;
     }
 

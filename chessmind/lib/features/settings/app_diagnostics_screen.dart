@@ -115,12 +115,21 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
       ..writeln('Opening Book Positions: $_bookPositions')
       ..writeln('Rust FFI: $_rustAvailable (cache=$_rustCacheStats)');
 
-    await Clipboard.setData(ClipboardData(text: summary.toString()));
+    var copied = true;
+    try {
+      await Clipboard.setData(ClipboardData(text: summary.toString()));
+    } catch (_) {
+      copied = false; // browsers may block clipboard writes
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          isAr ? 'تم نسخ تقرير التشخيص' : 'Diagnostics snapshot copied',
+          copied
+              ? (isAr ? 'تم نسخ تقرير التشخيص' : 'Diagnostics snapshot copied')
+              : (isAr
+                  ? 'لم يسمح المتصفح بالنسخ — حاول مرة أخرى.'
+                  : 'The browser blocked copying — please try again.'),
         ),
       ),
     );
@@ -151,6 +160,7 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
         title: Text(isAr ? 'صحة التطبيق والتحديثات' : 'App Health & Updates'),
         actions: [
           IconButton(
@@ -232,8 +242,8 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                         : const Icon(Icons.cloud_download_outlined, size: 19),
                     label: Text(
                       isAr
-                          ? 'فحص التحديثات لنسختك (${AppEditionConfig.slug.toUpperCase()})'
-                          : 'Check updates for ${AppEditionConfig.slug.toUpperCase()} edition',
+                          ? 'فحص التحديثات لهذه النسخة'
+                          : 'Check for updates for this edition',
                     ),
                   ),
                 ),
@@ -336,7 +346,7 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                 subtitle: engine.engineDisplayName,
                 trailingText: engine.isNativeStockfish
                     ? (isAr ? 'جاهز' : 'Active')
-                    : (isAr ? 'خمول/بديل' : 'Lazy/Idle'),
+                    : (isAr ? 'يعمل عند الحاجة' : 'Loads on demand'),
               ),
               LotusListRow(
                 icon: Icons.psychology_outlined,

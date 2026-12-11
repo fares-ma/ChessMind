@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/chessmind_api_client.dart';
+import 'friend_play_controller.dart';
 
 enum LeaderboardKind {
   onlineElo('online_elo', 'تقييم الأونلاين', 'Online Elo'),
@@ -28,6 +29,7 @@ class SocialState {
     this.leaderboard,
     this.clubs = const [],
     this.activeClub,
+    this.myUserId,
   });
 
   final bool isLoading;
@@ -41,6 +43,10 @@ class SocialState {
   final ApiLeaderboardResponse? leaderboard;
   final List<ApiClubSummary> clubs;
   final ApiClubDetail? activeClub;
+
+  /// The viewer's own player id — shown so a friend can add them by id
+  /// (guest accounts have no searchable display name).
+  final String? myUserId;
 
   SocialState copyWith({
     bool? isLoading,
@@ -56,6 +62,7 @@ class SocialState {
     List<ApiClubSummary>? clubs,
     ApiClubDetail? activeClub,
     bool clearActiveClub = false,
+    String? myUserId,
   }) => SocialState(
     isLoading: isLoading ?? this.isLoading,
     errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
@@ -68,6 +75,7 @@ class SocialState {
     leaderboard: leaderboard ?? this.leaderboard,
     clubs: clubs ?? this.clubs,
     activeClub: clearActiveClub ? null : (activeClub ?? this.activeClub),
+    myUserId: myUserId ?? this.myUserId,
   );
 }
 
@@ -99,9 +107,21 @@ class SocialController extends Notifier<SocialState> {
       refreshFriends(),
       loadLeaderboard(state.leaderboardKind),
       loadClubs(),
+      _loadMyUserId(),
+      ref.read(friendPlayProvider.notifier).refreshPuzzles(),
     ]);
     if (!_disposed) {
       state = state.copyWith(isLoading: false);
+    }
+  }
+
+  Future<void> _loadMyUserId() async {
+    if (state.myUserId != null) return;
+    final res = await ref.read(chessMindApiClientProvider).getMe();
+    if (_disposed) return;
+    final id = res.data?.userId;
+    if (res.success && id != null && id.isNotEmpty) {
+      state = state.copyWith(myUserId: id);
     }
   }
 
@@ -244,6 +264,17 @@ class SocialController extends Notifier<SocialState> {
     }
     await openClub(clubId);
     return true;
+  }
+
+  /// Friends Rivalry with [friendUserId]; null (and an error banner) on failure.
+  Future<ApiRivalry?> loadRivalry(String friendUserId) async {
+    final res = await ref.read(chessMindApiClientProvider).getRivalry(friendUserId);
+    if (_disposed) return null;
+    if (!res.success || res.data == null) {
+      state = state.copyWith(errorMessage: res.error?.message ?? 'Could not load rivalry.');
+      return null;
+    }
+    return res.data;
   }
 
   void clearActiveClub() {

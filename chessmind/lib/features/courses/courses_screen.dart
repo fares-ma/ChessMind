@@ -13,6 +13,7 @@ import '../../core/widgets/lotus_components.dart';
 import '../../data/courses_data.dart';
 import '../../data/lotus_courses_loader.dart';
 import 'courses_controller.dart';
+import 'lesson_snippet_rules.dart';
 import 'lotus_lesson_player.dart';
 
 class CoursesScreen extends ConsumerWidget {
@@ -50,11 +51,13 @@ class CoursesScreen extends ConsumerWidget {
             .where((l) => stats.completedLessonIds.contains(l.id))
             .length;
     final nextLesson = nextUnfinishedLesson(stats.completedLessonIds);
+    // "Continue" = first unfinished lesson (in the order shown below) whose
+    // exercises the learner can actually complete — never a dead end.
     final nextLotus = hasLotus
-        ? lotusDb.chapters
-            .expand((c) => c.allLessons)
-            .where((l) => !stats.completedLessonIds.contains(l.id))
-            .firstOrNull
+        ? nextContinueLesson(
+            lotusDb.chapters.expand((c) => c.allLessons),
+            stats.completedLessonIds,
+          )
         : null;
 
     final body = Align(
@@ -74,8 +77,8 @@ class CoursesScreen extends ConsumerWidget {
               continueTitleOverride: hasLotus ? nextLotus?.title(isAr) : null,
               subtitleOverride: hasLotus
                   ? (isAr
-                      ? '14 فصلاً • ${lotusDb.totalSections} قسماً • ${lotusDb.totalLessons} درساً تفاعلياً'
-                      : '14 Chapters • ${lotusDb.totalSections} Sections • ${lotusDb.totalLessons} Interactive Lessons')
+                      ? '${lotusDb.totalChapters} فصلاً • ${lotusDb.totalSections} قسماً • ${lotusDb.totalLessons} درساً تفاعلياً'
+                      : '${lotusDb.totalChapters} Chapters • ${lotusDb.totalSections} Sections • ${lotusDb.totalLessons} Interactive Lessons')
                   : null,
               onContinue: hasLotus
                   ? (nextLotus == null
@@ -220,7 +223,7 @@ class CoursesScreen extends ConsumerWidget {
     CourseLesson lesson,
   ) {
     ref.read(coursesControllerProvider.notifier).loadLesson(chapter, lesson);
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => const LessonPlayerPage(),
       ),
@@ -232,7 +235,7 @@ class CoursesScreen extends ConsumerWidget {
     LotusCourseChapter chapter,
     LotusCourseLesson lesson,
   ) {
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => LotusLessonPlayerPage(chapter: chapter, lesson: lesson),
       ),

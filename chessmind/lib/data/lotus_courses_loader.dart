@@ -308,7 +308,7 @@ class LotusCoursesDatabase {
             .toList(growable: false);
       }
     } catch (_) {}
-    final full = await loadFromAssets();
+    final full = await loadWithExtras();
     for (final ch in full.chapters) {
       for (final l in ch.allLessons) {
         if (l.id == lesson.id && l.snippets.isNotEmpty) {
@@ -375,85 +375,7 @@ class LotusCoursesDatabase {
         for (var i = 0; i < rawChapters.length; i++) {
           final chEl = rawChapters[i];
           if (chEl is! Map<String, dynamic>) continue;
-          final chId = chEl['chapter'] as String? ?? 'chapter_${i + 1}';
-          final titles = _chapterTitles[chId];
-          final chEn = titles?.en ?? chId;
-          final chAr = titles?.ar ?? chId;
-
-          final sections = <LotusCourseSection>[];
-          final rawSections = chEl['sections'] as List<dynamic>? ?? const [];
-          for (final secEl in rawSections) {
-            if (secEl is! Map<String, dynamic>) continue;
-            final secTitle = _readStringOrArray(secEl, 'section_title', '');
-            final dispEn = _readStringOrArray(secEl, 'display_title', secTitle);
-            var dispAr = _readStringOrArray(secEl, 'display_title_ar', '');
-            if (dispAr.trim().isEmpty) dispAr = _lookupAr(arabicDict, dispEn);
-            final introEn = _readStringOrArray(secEl, 'introduction', '');
-            var introAr = _readStringOrArray(secEl, 'introduction_ar', '');
-            if (introAr.trim().isEmpty) introAr = _lookupAr(arabicDict, introEn);
-
-            final lessons = <LotusCourseLesson>[];
-            final rawElements = secEl['elements'] as List<dynamic>? ?? const [];
-            for (final el in rawElements) {
-              if (el is! Map<String, dynamic>) continue;
-              final data = el['data'];
-              if (data is! Map<String, dynamic>) continue;
-              final name = _readStringOrArray(
-                data,
-                'name',
-                'lesson_${lessons.length + 1}',
-              );
-              final lTitleEn = _readStringOrArray(data, 'display_name', name);
-              var lTitleAr = _readStringOrArray(data, 'display_name_ar', '');
-              if (lTitleAr.trim().isEmpty) {
-                lTitleAr = _lookupAr(arabicDict, lTitleEn);
-              }
-              final lessonId = '$chId:$secTitle:$name';
-
-              final snippets = <LotusCourseSnippet>[];
-              final rawSnippets =
-                  data['snippets'] as List<dynamic>? ?? const [];
-              for (final sn in rawSnippets) {
-                if (sn is Map<String, dynamic>) {
-                  snippets.add(_parseSnippet(sn, arabicDict));
-                }
-              }
-              final xp = (15 + (snippets.length ~/ 3)).clamp(15, 60);
-              lessons.add(
-                LotusCourseLesson(
-                  id: lessonId,
-                  chapterId: chId,
-                  sectionTitle: secTitle,
-                  name: name,
-                  titleEn: lTitleEn,
-                  titleAr: lTitleAr,
-                  xpReward: xp,
-                  snippets: snippets,
-                ),
-              );
-            }
-
-            sections.add(
-              LotusCourseSection(
-                sectionTitle: secTitle,
-                displayTitleEn: dispEn,
-                displayTitleAr: dispAr,
-                introductionEn: introEn,
-                introductionAr: introAr,
-                lessons: lessons,
-              ),
-            );
-          }
-
-          chapters.add(
-            LotusCourseChapter(
-              chapterId: chId,
-              order: i + 1,
-              titleEn: chEn,
-              titleAr: chAr,
-              sections: sections,
-            ),
-          );
+          chapters.add(parseChapter(chEl, order: i + 1, arabicDict: arabicDict));
         }
       } catch (_) {}
     }
@@ -462,6 +384,138 @@ class LotusCoursesDatabase {
       chapters: chapters,
       arabicDictionary: arabicDict,
     );
+  }
+
+  /// Parses one chapter (`{chapter, sections:[{section_title, elements}]}`).
+  /// Chapter titles come from [_chapterTitles], else from the chapter's own
+  /// `title_en` / `title_ar` (used by the extra Lotus lessons pack).
+  static LotusCourseChapter parseChapter(
+    Map<String, dynamic> chEl, {
+    required int order,
+    Map<String, String> arabicDict = const {},
+  }) {
+    final chId = chEl['chapter'] as String? ?? 'chapter_$order';
+    final titles = _chapterTitles[chId];
+    final chEn = titles?.en ?? (chEl['title_en'] as String? ?? chId);
+    final chAr = titles?.ar ?? (chEl['title_ar'] as String? ?? chEn);
+
+    final sections = <LotusCourseSection>[];
+    final rawSections = chEl['sections'] as List<dynamic>? ?? const [];
+    for (final secEl in rawSections) {
+      if (secEl is! Map<String, dynamic>) continue;
+      final secTitle = _readStringOrArray(secEl, 'section_title', '');
+      final dispEn = _readStringOrArray(secEl, 'display_title', secTitle);
+      var dispAr = _readStringOrArray(secEl, 'display_title_ar', '');
+      if (dispAr.trim().isEmpty) dispAr = _lookupAr(arabicDict, dispEn);
+      final introEn = _readStringOrArray(secEl, 'introduction', '');
+      var introAr = _readStringOrArray(secEl, 'introduction_ar', '');
+      if (introAr.trim().isEmpty) introAr = _lookupAr(arabicDict, introEn);
+
+      final lessons = <LotusCourseLesson>[];
+      final rawElements = secEl['elements'] as List<dynamic>? ?? const [];
+      for (final el in rawElements) {
+        if (el is! Map<String, dynamic>) continue;
+        final data = el['data'];
+        if (data is! Map<String, dynamic>) continue;
+        final name = _readStringOrArray(
+          data,
+          'name',
+          'lesson_${lessons.length + 1}',
+        );
+        final lTitleEn = _readStringOrArray(data, 'display_name', name);
+        var lTitleAr = _readStringOrArray(data, 'display_name_ar', '');
+        if (lTitleAr.trim().isEmpty) {
+          lTitleAr = _lookupAr(arabicDict, lTitleEn);
+        }
+        final lessonId = '$chId:$secTitle:$name';
+
+        final snippets = <LotusCourseSnippet>[];
+        final rawSnippets = data['snippets'] as List<dynamic>? ?? const [];
+        for (final sn in rawSnippets) {
+          if (sn is Map<String, dynamic>) {
+            snippets.add(_parseSnippet(sn, arabicDict));
+          }
+        }
+        final xp = (15 + (snippets.length ~/ 3)).clamp(15, 60);
+        lessons.add(
+          LotusCourseLesson(
+            id: lessonId,
+            chapterId: chId,
+            sectionTitle: secTitle,
+            name: name,
+            titleEn: lTitleEn,
+            titleAr: lTitleAr,
+            xpReward: xp,
+            snippets: snippets,
+          ),
+        );
+      }
+
+      sections.add(
+        LotusCourseSection(
+          sectionTitle: secTitle,
+          displayTitleEn: dispEn,
+          displayTitleAr: dispAr,
+          introductionEn: introEn,
+          introductionAr: introAr,
+          lessons: lessons,
+        ),
+      );
+    }
+
+    return LotusCourseChapter(
+      chapterId: chId,
+      order: order,
+      titleEn: chEn,
+      titleAr: chAr,
+      sections: sections,
+    );
+  }
+
+  /// Asset holding the Lotus 4.0.6 `course_debug` lessons (chess notation,
+  /// engine evaluation, endgame_8) with full Arabic, appended after the 14
+  /// base chapters. Provenance: `"source": "lotus_chess_4.0.6"`.
+  static const String extraLessonsAsset =
+      'assets/data/courses_extra_lotus.json.gz';
+
+  /// Decodes the gzipped extra-lessons pack into chapters numbered from
+  /// [firstOrder].
+  static List<LotusCourseChapter> decodeExtraChapters(
+    Uint8List gzBytes, {
+    int firstOrder = 15,
+  }) {
+    final out = <LotusCourseChapter>[];
+    try {
+      final json = jsonDecode(utf8.decode(gzipDecodeBytes(gzBytes)))
+          as Map<String, dynamic>;
+      final raw = json['chapters'] as List<dynamic>? ?? const [];
+      for (final ch in raw) {
+        if (ch is! Map<String, dynamic>) continue;
+        out.add(parseChapter(ch, order: firstOrder + out.length));
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// The 14 base chapters plus the extra Lotus lessons (chapters 15–16).
+  static Future<LotusCoursesDatabase> loadWithExtras() async {
+    final base = await loadFromAssets();
+    try {
+      final data = await rootBundle.load(extraLessonsAsset);
+      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final known = {for (final c in base.chapters) c.chapterId};
+      final extras = decodeExtraChapters(
+        bytes,
+        firstOrder: base.chapters.length + 1,
+      ).where((c) => !known.contains(c.chapterId)).toList(growable: false);
+      if (extras.isEmpty) return base;
+      return LotusCoursesDatabase(
+        chapters: [...base.chapters, ...extras],
+        arabicDictionary: base.arabicDictionary,
+      );
+    } catch (_) {
+      return base;
+    }
   }
 
   static LotusCourseSnippet _parseSnippet(
@@ -771,5 +825,12 @@ class TutorialBoardState {
 
 final lotusCoursesDatabaseProvider =
     FutureProvider<LotusCoursesDatabase>((ref) async {
-  return LotusCoursesDatabase.loadLazy();
+  // Use the asset loader (as before c1e320a). `loadLazy()` reads keys that the
+  // bundled SQLite DB does not have (`section_title`, `display_title*`,
+  // `introduction*`, `xp` vs the real `title_en/title_ar/xp_reward`) and its
+  // lesson ids (`beginner_1_s0_the_rook`) differ from the asset ids
+  // (`chapter:section:name`) stored in completedLessonIds — on Android/iOS it
+  // made course progress look wiped, blanked section titles and dropped ~47%
+  // of the Arabic lesson text. Re-enable it once its mapping is fixed.
+  return LotusCoursesDatabase.loadWithExtras();
 });

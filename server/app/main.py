@@ -52,6 +52,8 @@ from .models import (
     AuthMeResponse,
     AuthResponse,
     ChangePasswordRequest,
+    BossChallengeCreateRequest,
+    BossRecordReport,
     ClubMessageRequest,
     CreateClubRequest,
     DailyAttemptRequest,
@@ -65,6 +67,7 @@ from .models import (
     GuestAuthRequest,
     LoginRequest,
     MpCreateRoomRequest,
+    MpGameActionRequest,
     MpJoinRoomRequest,
     MpQueueRequest,
     OAuthAppleRequest,
@@ -72,6 +75,8 @@ from .models import (
     RecoverPasswordRequest,
     RegisterRequest,
     ResetPasswordRequest,
+    PuzzleShareCreateRequest,
+    PuzzleShareResultRequest,
     ShareGameRequest,
     SyncPushRequest,
 )
@@ -115,6 +120,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     syzygy = SyzygyService(db, cfg.syzygy_upstream_url)
     mp_hub = MultiplayerHub(db)
     ai_coach_cache: OrderedDict[str, str] = OrderedDict()
+    club_msg_times: dict[str, list[float]] = {}
+    CLUB_MSG_LIMIT = 8
+    CLUB_MSG_WINDOW_SEC = 30.0
     apple_jwks_cache: dict[str, Any] = {"fetched_at": 0.0, "last_attempt": 0.0, "keys": []}
     require_user = get_auth_dependency(auth)
     require_user_details = get_auth_details_dependency(auth)
@@ -441,6 +449,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if raw_tok and user_info.get("account_type") in ("guest", "registered"):
             db.revoke_session(str(raw_tok))
         return {"status": "ok"}
+
+    @app.delete("/v1/account")
+    async def delete_account(user_info: dict = Depends(require_user_details)):
+        """In-app account deletion (Apple 5.1.1(v) / Google Play policy):
+        removes the account, all sessions and all synced/social data."""
+        if user_info.get("account_type") not in ("guest", "registered"):
+            raise ApiError(400, "VALIDATION_ERROR", "Only user accounts can be deleted.")
+        uid = str(user_info["user_id"])
+        # End live games first so their results are persisted (and the
+        # opponent is notified) before the account rows are anonymised.
+        await mp_hub.forfeit_user(uid)
+        db.delete_user_account(uid)
+        return {"status": "deleted"}
 
     @app.get("/v1/auth/providers")
     async def get_auth_providers():
@@ -1338,6 +1359,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(403, "FORBIDDEN", "Private room access denied.")
         return st
 
+    @app.post("/v1/mp/games/{game_id}/action")
+    async def post_mp_game_action(
+        game_id: str,
+        req: MpGameActionRequest,
+        user_id: str = Depends(require_user),
+    ):
+        # Same rules as the WebSocket path; lets clients behind proxies that
+        # block WebSockets still move/resign/draw. Opponents connected over
+        # WebSocket receive the usual broadcast.
+        payload: dict[str, object] = {"type": req.type}
+        if req.type == "move":
+            if not req.uci:
+                raise ApiError(422, "VALIDATION_ERROR", "uci is required for move.")
+            payload["uci"] = req.uci
+        err = await mp_hub.handle_ws_action(game_id=game_id, user_id=user_id, payload=payload)
+        if err is not None and err.get("type") == "error":
+            code = str(err.get("code") or "ACTION_FAILED")
+            status = {"NOT_FOUND": 404, "FORBIDDEN": 403}.get(code, 409)
+            raise ApiError(status, code, str(err.get("message") or "Action failed."))
+        st = await mp_hub.get_game_state(game_id, user_id)
+        if st is None:
+            raise ApiError(404, "NOT_FOUND", "Multiplayer game not found.")
+        return st
+
+    @app.get("/v1/mp/active")
+    async def get_mp_active(user_id: str = Depends(require_user)):
+        """The caller's live game (or open waiting room), for resuming after a
+        page refresh / app restart. ``game`` is null when there is none."""
+        return {"game": await mp_hub.get_active_game(user_id)}
+
     @app.get("/v1/mp/history")
     async def get_mp_history(limit: int = Query(default=20, ge=1, le=50), user_id: str = Depends(require_user)):
         return {
@@ -1541,6 +1592,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/v1/daily/attempt")
     async def post_daily_attempt(req: DailyAttemptRequest, user_id: str = Depends(require_user)):
         day_utc = _validate_day_utc(req.day_utc)
+        # Attempts are only accepted for the current daily puzzle (±1 day for
+        # time zones); past days could otherwise be farmed for rank 1 / 100%.
+        today = datetime.now(timezone.utc).date()
+        if abs((datetime.strptime(day_utc, "%Y-%m-%d").date() - today).days) > 1:
+            raise ApiError(422, "VALIDATION_ERROR", "Attempts are only accepted for the current daily puzzle.")
         return db.record_daily_attempt(
             day_utc=day_utc,
             user_id=user_id,
@@ -1686,9 +1742,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         return await asyncio.to_thread(db.get_leaderboard, board=board, viewer_user_id=user_id, limit=limit)
 
+    @app.get("/v1/social/rivalry/{friend_user_id}")
+    async def get_social_rivalry(friend_user_id: str, user_id: str = Depends(require_user)):
+        if not friend_user_id or len(friend_user_id) > 64:
+            raise ApiError(422, "VALIDATION_ERROR", "Invalid friend id.")
+        return await asyncio.to_thread(db.get_rivalry, user_id, friend_user_id)
+
     @app.get("/v1/social/clubs")
     async def get_social_clubs(
-        q: str | None = None,
+        q: str | None = Query(default=None, max_length=64),
         limit: int = Query(default=40, ge=1, le=80),
         user_id: str = Depends(require_user),
     ):
@@ -1725,7 +1787,88 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         req: ClubMessageRequest,
         user_id: str = Depends(require_user),
     ):
+        now_mono = time.monotonic()
+        stamps = club_msg_times.setdefault(user_id, [])
+        if not _ws_rate_ok(stamps, now_mono, limit=CLUB_MSG_LIMIT, window=CLUB_MSG_WINDOW_SEC):
+            raise ApiError(
+                429,
+                "RATE_LIMITED",
+                "You are posting too fast; wait a moment.",
+                retry_after_ms=int(CLUB_MSG_WINDOW_SEC * 1000),
+            )
+        if len(club_msg_times) > 5000:
+            club_msg_times.clear()
         return db.post_club_message(club_id, user_id, req.body)
+
+    # --- Friends play: "beat my boss result" + puzzles sent to a friend ---
+
+    def _valid_id(raw: str, prefix: str) -> str:
+        if not raw.startswith(prefix) or len(raw) > 40:
+            raise ApiError(404, "NOT_FOUND", "Not found.")
+        return raw
+
+    @app.get("/v1/social/boss-challenges")
+    async def get_boss_challenges(
+        friend_user_id: str | None = Query(default=None, min_length=2, max_length=64),
+        user_id: str = Depends(require_user),
+    ):
+        items = await asyncio.to_thread(db.list_boss_challenges, user_id, friend_user_id)
+        return {"items": items}
+
+    @app.post("/v1/social/boss-challenges", status_code=201)
+    async def post_boss_challenge(req: BossChallengeCreateRequest, user_id: str = Depends(require_user)):
+        return await asyncio.to_thread(
+            lambda: db.create_boss_challenge(
+                user_id,
+                to_user_id=req.to_user_id,
+                stage_id=req.stage_id,
+                stars=req.stars,
+                best_turns=req.best_turns,
+            )
+        )
+
+    @app.post("/v1/social/boss-records")
+    async def post_boss_record(req: BossRecordReport, user_id: str = Depends(require_user)):
+        return await asyncio.to_thread(
+            lambda: db.report_boss_record(user_id, stage_id=req.stage_id, stars=req.stars, best_turns=req.best_turns)
+        )
+
+    @app.delete("/v1/social/boss-challenges/{challenge_id}")
+    async def delete_boss_challenge(challenge_id: str, user_id: str = Depends(require_user)):
+        return await asyncio.to_thread(db.delete_boss_challenge, user_id, _valid_id(challenge_id, "bch_"))
+
+    @app.get("/v1/social/puzzle-shares")
+    async def get_puzzle_shares(user_id: str = Depends(require_user)):
+        return await asyncio.to_thread(db.list_puzzle_shares, user_id)
+
+    @app.post("/v1/social/puzzle-shares", status_code=201)
+    async def post_puzzle_share(req: PuzzleShareCreateRequest, user_id: str = Depends(require_user)):
+        return await asyncio.to_thread(
+            lambda: db.create_puzzle_share(
+                user_id,
+                to_user_id=req.to_user_id,
+                puzzle_id=req.puzzle_id,
+                fen=req.fen,
+                moves_uci=req.moves_uci,
+                rating=req.rating,
+                themes=req.themes,
+            )
+        )
+
+    @app.post("/v1/social/puzzle-shares/{share_id}/result")
+    async def post_puzzle_share_result(
+        share_id: str, req: PuzzleShareResultRequest, user_id: str = Depends(require_user)
+    ):
+        return await asyncio.to_thread(
+            lambda: db.finish_puzzle_share(
+                user_id,
+                _valid_id(share_id, "pzs_"),
+                solved=req.solved,
+                wrong_moves=req.wrong_moves,
+                revealed=req.revealed,
+                time_ms=req.time_ms,
+            )
+        )
 
     return app
 

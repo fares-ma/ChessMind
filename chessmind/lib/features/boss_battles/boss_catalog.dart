@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_theme.dart';
+import '../../core/theme/app_theme.dart';
 import 'engine/boss_models.dart';
 
 class BossBriefingPoint {
@@ -280,21 +280,46 @@ class BossCatalog {
         _ => null,
       };
 
+  /// Short spoken/readable name for a board piece (screen readers, tooltips).
+  static String pieceName(BossPieceKind kind, bool isAr) => switch (kind) {
+        BossPieceKind.pawn => isAr ? 'بيدق' : 'Pawn',
+        BossPieceKind.knight => isAr ? 'حصان' : 'Knight',
+        BossPieceKind.bishop => isAr ? 'فيل' : 'Bishop',
+        BossPieceKind.rook => isAr ? 'رخ' : 'Rook',
+        BossPieceKind.queen => isAr ? 'وزير' : 'Queen',
+        BossPieceKind.king => isAr ? 'ملك' : 'King',
+        BossPieceKind.hexKing => isAr ? 'ملك السحر' : 'Hex King',
+        BossPieceKind.hexKnight => isAr ? 'حصان السحر' : 'Hex Knight',
+        BossPieceKind.hexBishop => isAr ? 'فيل السحر' : 'Hex Bishop',
+        BossPieceKind.hexRook => isAr ? 'رخ السحر' : 'Hex Rook',
+        BossPieceKind.hexQueen => isAr ? 'وزير السحر' : 'Hex Queen',
+        BossPieceKind.alienPawn => isAr ? 'جندي فضائي' : 'Alien Pawn',
+        BossPieceKind.alienBeast => isAr ? 'وحش فضائي' : 'Alien Beast',
+        BossPieceKind.arcaneBoss => isAr ? 'الساحر الزعيم' : 'Arcane Boss',
+        BossPieceKind.alienUfo => isAr ? 'الطبق الطائر' : 'UFO',
+        BossPieceKind.cow => isAr ? 'بقرة' : 'Cow',
+        BossPieceKind.wallSegment => isAr ? 'جدار' : 'Wall',
+        BossPieceKind.spearKnight => isAr ? 'فارس الرمح' : 'Spear Knight',
+        BossPieceKind.royalLancer => isAr ? 'الرمّاح الملكي' : 'Royal Lancer',
+      };
+
   static String difficultyName(BossDifficulty d, bool isAr) => switch (d) {
         BossDifficulty.easy => isAr ? 'سهل' : 'Easy',
         BossDifficulty.medium => isAr ? 'متوسط' : 'Medium',
         BossDifficulty.hard => isAr ? 'صعب' : 'Hard',
       };
 
+  /// Accurate tier text: Easy and Medium bosses step up one search tier
+  /// in phase 2 (Easy caps at Medium); Hard is the top tier throughout.
   static String difficultyDesc(BossDifficulty d, bool isAr) => switch (d) {
         BossDifficulty.easy => isAr
-            ? 'لا يتفادى القدرات الخاصة ويدعم التراجع للتدريب'
-            : 'Ignores custom abilities and allows Undo for learning',
+            ? 'الأهدأ، ويقوى درجة بعد خسارة ثلث جيشه. التراجع متاح.'
+            : 'Gentlest; steps up one level after losing a third of its army. Undo allowed.',
         BossDifficulty.medium => isAr
-            ? 'يتفادى الأخطار الواضحة؛ بدون تراجع للنجمة الثانية'
-            : 'Avoids obvious ability traps; no Undo for the 2nd star',
+            ? 'يقوى درجة بعد خسارة ثلث جيشه. بلا تراجع مجاني (الرجعة بالتركيز).'
+            : 'Steps up one level after losing a third of its army. No free Undo (Rewind costs Focus).',
         BossDifficulty.hard => isAr
-            ? 'واعي بالكامل بالقدرات ومؤقتاتها؛ اختبار الإتقان'
-            : 'Fully ability-aware AI; true mastery test for the 3rd star',
+            ? 'أقوى مستوى من أول نقلة. بلا تراجع مجاني (الرجعة بالتركيز).'
+            : 'Strongest level from the first move. No free Undo (Rewind costs Focus).',
       };
 }

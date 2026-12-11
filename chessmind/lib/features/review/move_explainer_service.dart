@@ -1,13 +1,88 @@
 import 'package:dartchess/dartchess.dart';
 
+import '../../core/coach/coach_text.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/native/chessmind_rust_bridge.dart';
 import 'game_review_service.dart';
+import 'mistake_why_service.dart';
+import 'review_confidence.dart';
 
 class MoveExplainerService {
   const MoveExplainerService._();
 
+  /// Explanation of [move].
+  ///
+  /// Judged moves (inaccuracy / mistake / blunder / brilliant) obey the
+  /// confidence rule: when [confidence] (default: the move's own) is not
+  /// confident, only the neutral "Both moves are close / The engine isn't
+  /// sure" text is given. Confident errors are explained from engine facts
+  /// ([MistakeWhyService]); [punishPv] / [bestPv] may supply deeper engine
+  /// lines than the ones stored in the review.
   static String explain(
+    AnalyzedMove move, {
+    required bool isArabic,
+    String? openingName,
+    CoachRegister? register,
+    VerdictConfidence? confidence,
+    List<String>? punishPv,
+    List<String>? bestPv,
+  }) {
+    final reg = register ??
+        (isArabic ? CoachRegister.fusha : CoachRegister.english);
+    final conf = confidence ?? move.confidence;
+    if (ReviewConfidence.isJudgement(move.classification) &&
+        conf != VerdictConfidence.confident) {
+      return ReviewConfidence.explanation(
+        conf,
+        reg,
+        playedSan: move.san,
+        bestSan: bestSanOf(move),
+        cpLoss: move.centipawnLoss,
+        depth: move.evalBefore.depth < move.evalAfter.depth
+            ? move.evalBefore.depth
+            : move.evalAfter.depth,
+      );
+    }
+    if (move.isError) {
+      return explainError(move, reg, punishPv: punishPv, bestPv: bestPv);
+    }
+    return _explainClassic(move, isArabic: isArabic, openingName: openingName);
+  }
+
+  /// Evidence-based "why" of a confident error: the verdict, the punishing
+  /// reply and what it wins, then the better move with its idea and the
+  /// evaluations. Sentences whose fact can't be established are left out.
+  static String explainError(
+    AnalyzedMove move,
+    CoachRegister reg, {
+    List<String>? punishPv,
+    List<String>? bestPv,
+  }) {
+    final facts =
+        MistakeWhyService.compute(move, punishPv: punishPv, bestPv: bestPv);
+    final parts = <String>[MistakeWhyText.lead(move, reg)];
+    if (facts != null) parts.addAll(MistakeWhyText.sentences(move, facts, reg));
+    return parts.where((p) => p.trim().isNotEmpty).join(' ');
+  }
+
+  /// SAN of the engine's best move when it differs from the played move.
+  static String? bestSanOf(AnalyzedMove move) {
+    final bestUci = move.bestMoveUci;
+    if (bestUci == null) return null;
+    try {
+      final Position pos = Chess.fromSetup(Setup.parseFen(move.fenBefore));
+      if (isSameMove(pos, bestUci, move.uci)) return null;
+      final parsed = Move.parse(bestUci);
+      if (parsed == null) return null;
+      final norm = parsed is NormalMove ? pos.normalizeMove(parsed) : parsed;
+      if (!pos.isLegal(norm)) return null;
+      return pos.makeSan(norm).$2;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _explainClassic(
     AnalyzedMove move, {
     required bool isArabic,
     String? openingName,

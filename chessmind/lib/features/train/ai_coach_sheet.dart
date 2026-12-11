@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/audio/voice_coach_service.dart';
+import '../../core/coach/coach_phrases.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/platform/platform_compat.dart';
 import '../../core/services/external_ai_coach_service.dart';
@@ -101,16 +102,12 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
           setState(() {
             _byokWarning = fallbackMsg.isNotEmpty
                 ? fallbackMsg
-                : (isAr
-                    ? 'تعذّر الاتصال بالمفتاح الخارجي — تم التبديل للمدرب المحلي.'
-                    : 'External AI key failed — fell back to local coach.');
+                : CoachPhrases.aiCoachFallbackLocal.of(settings);
           });
         } catch (_) {
           if (!mounted) return;
           setState(() {
-            _byokWarning = isAr
-                ? 'تعذّر الاتصال بالمفتاح الخارجي — تم التبديل للمدرب المحلي.'
-                : 'External AI key failed — fell back to local coach.';
+            _byokWarning = CoachPhrases.aiCoachFallbackLocal.of(settings);
           });
         }
       }
@@ -187,9 +184,7 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
           if (mounted && streamQuotaHit) {
             setState(() {
               _serviceUnavailableWarning = true;
-              _errorText = isAr
-                  ? 'تم استنفاد حصة المدرب السحابي لهذا اليوم — تم التبديل تلقائياً للمدرب المحلي أو يمكنك إضافة مفتاح AI في الإعدادات.'
-                  : 'Daily cloud AI quota reached — switched to the offline coach, or add your own AI key in Settings.';
+              _errorText = CoachPhrases.aiCoachQuota.of(settings);
             });
           }
         } catch (_) {
@@ -211,9 +206,8 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _errorText = isAr
-            ? 'تعذّر تحليل الموقف حالياً.'
-            : 'Unable to analyze this position right now.';
+        _errorText = CoachPhrases.aiCoachCannotAnalyze
+            .of(ref.read(settingsProvider));
       });
     } finally {
       if (mounted) {
@@ -236,8 +230,8 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
             : ((settings.useCloudServer || settings.cloudAiCoachEnabled)
                 ? (isAr ? 'المدرب الذكي السحابي' : 'Cloud AI Coach')
                 : (isAr
-                    ? 'مدرب محلي • Stockfish + Rust'
-                    : 'Local Coach • Stockfish + Rust')));
+                    ? 'مدرب محلي'
+                    : 'Local coach')));
 
     final content = Container(
       decoration: BoxDecoration(
@@ -276,11 +270,11 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
               ),
               Row(
                 children: [
-                  const Icon(Icons.auto_awesome_rounded, color: AppColors.iosBlue),
+                  Icon(Icons.chat_bubble_outline_rounded, color: Theme.of(context).colorScheme.primary),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      isAr ? 'المدرب الذكي للشطرنج' : 'AI Chess Coach',
+                      isAr ? 'اسأل المدرب' : 'Ask the coach',
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
@@ -370,17 +364,14 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: AppColors.amber.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.amber.withValues(alpha: 0.4),
-                    ),
+                    border: Border.all(color: Theme.of(context).dividerColor),
                   ),
                   child: Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.info_outline_rounded,
-                        color: AppColors.amber,
+                        color: Theme.of(context).hintColor,
                         size: 18,
                       ),
                       const SizedBox(width: 8),
@@ -399,20 +390,17 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.amber.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: AppColors.amber.withValues(alpha: 0.5),
-                    ),
+                    border: Border.all(color: Theme.of(context).dividerColor),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          const Icon(
-                            Icons.warning_amber_rounded,
-                            color: AppColors.amber,
+                          Icon(
+                            Icons.info_outline_rounded,
+                            color: Theme.of(context).hintColor,
                             size: 20,
                           ),
                           const SizedBox(width: 8),
@@ -422,8 +410,7 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
                                   ? 'الخدمة الافتراضية غير متاحة حالياً'
                                   : 'Default AI Service Out of Service',
                               style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.amber,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),

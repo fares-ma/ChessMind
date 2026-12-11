@@ -5,17 +5,36 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/coach/coach_phrases.dart';
+import '../../core/coach/graded_hints.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../../data/puzzle_theme_catalog.dart';
 import '../../data/puzzles_data.dart';
 import '../../data/puzzles_database_loader.dart';
+import '../social/friend_puzzles.dart';
 import 'daily_puzzle_service.dart';
+import 'puzzle_progress_store.dart';
 import 'puzzles_controller.dart';
+import 'weakness_radar_screen.dart';
 
 const String _allBracketsKey = '__all__';
+
+/// Title shown for [puzzle]: the motif name is hidden until solved in mixed,
+/// daily and Weakness Radar sessions (it would spoil the tactic).
+String visiblePuzzleTitle(ChessPuzzle puzzle, PuzzlesState pState, bool isAr) {
+  if (!pState.hideMotifTitle) return puzzle.title(isAr);
+  return isAr ? 'لغز · ${puzzle.rating}' : 'Puzzle · ${puzzle.rating}';
+}
+
+void openWeaknessRadar(BuildContext context) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => const WeaknessRadarScreen()),
+  );
+}
 
 class PuzzlesScreen extends ConsumerStatefulWidget {
   const PuzzlesScreen({super.key, this.embedded = false});
@@ -28,6 +47,14 @@ class PuzzlesScreen extends ConsumerStatefulWidget {
 
 class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
   bool _showAdvancedFilters = false;
+
+  /// Embedded (Learn tab) puzzles open on a calm Lotus-style home first.
+  bool _started = false;
+
+  void _startSession(String? themeId) {
+    ref.read(puzzlesControllerProvider.notifier).selectTheme(themeId);
+    setState(() => _started = true);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -108,13 +135,32 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                           pState: pState,
                           alreadySolved: alreadySolved,
                           isAr: isAr,
-                          statusLine: _statusLine(pState, s),
+                          statusLine: _statusLine(pState, s, settings),
                         ),
                         if (pState.hintStep > 0 &&
-                            pState.status != PuzzleStatus.solved) ...[
+                            pState.status == PuzzleStatus.playing) ...[
                           const SizedBox(height: 8),
-                          _buildHintBanner(puzzle, isAr),
+                          _buildHintBanner(pState, settings),
                         ],
+                        if (pState.status == PuzzleStatus.wrong &&
+                            pState.wrongState != null) ...[
+                          const SizedBox(height: 8),
+                          _buildWrongPanel(pState, settings),
+                        ],
+                        if (pState.status == PuzzleStatus.solved) ...[
+                          const SizedBox(height: 8),
+                          _buildSolvedBanner(pState, settings),
+                        ],
+                        if (pState.isWeaknessSession) ...[
+                          const SizedBox(height: 8),
+                          _WeaknessSessionBanner(
+                            themes: pState.weaknessThemes,
+                            isAr: isAr,
+                            onExit: ctrl.exitWeaknessSession,
+                          ),
+                        ],
+                        if (pState.status == PuzzleStatus.solved)
+                          MotifTeachingCard(puzzle: puzzle, isAr: isAr),
                         const SizedBox(height: 12),
                         _buildActionControls(
                           s: s,
@@ -164,6 +210,15 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                     ctrl: ctrl,
                     horizontalPadding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
                   ),
+                if (pState.isWeaknessSession)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                    child: _WeaknessSessionBanner(
+                      themes: pState.weaknessThemes,
+                      isAr: isAr,
+                      onExit: ctrl.exitWeaknessSession,
+                    ),
+                  ),
                 if (!pState.isRushMode && showFilters) ...[
                   _buildThemeBar(
                     s: s,
@@ -211,7 +266,8 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                     puzzle: puzzle,
                     pState: pState,
                     isAr: isAr,
-                    onShowWhy: ctrl.showSolution,
+                    settings: settings,
+                    ctrl: ctrl,
                   ),
                   _buildActionControls(
                     s: s,
@@ -228,7 +284,30 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     );
 
     if (widget.embedded) {
-      return body;
+      final inSpecialSession = pState.isRushMode || pState.isWeaknessSession;
+      if (!_started && !inSpecialSession) {
+        return _PuzzlesHome(
+          isAr: isAr,
+          rating: stats.puzzleElo,
+          solved: stats.puzzlesSolvedIds.length,
+          onStart: _startSession,
+        );
+      }
+      return Column(
+        children: [
+          if (!inSpecialSession)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const ValueKey('puzzles_back_home'),
+                onPressed: () => setState(() => _started = false),
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: Text(isAr ? 'أنواع الألغاز' : 'Puzzle types'),
+              ),
+            ),
+          Expanded(child: body),
+        ],
+      );
     }
 
     return Scaffold(
@@ -303,6 +382,27 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
             letterSpacing: -0.6,
           ),
         ),
+        if ((pState.ratingDelta ?? 0) != 0) ...[
+          const SizedBox(width: 6),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(
+              pState.ratingDelta! > 0
+                  ? '+${pState.ratingDelta}'
+                  : '${pState.ratingDelta}',
+              semanticsLabel: isAr
+                  ? 'تغيّر التقييم ${pState.ratingDelta}'
+                  : 'Rating change ${pState.ratingDelta}',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: pState.ratingDelta! > 0
+                    ? AppColors.emerald
+                    : AppColors.coral,
+              ),
+            ),
+          ),
+        ],
         if (stats.puzzleStreak > 0) ...[
           const SizedBox(width: 8),
           Container(
@@ -380,6 +480,15 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                         const BoxConstraints(minWidth: 32, minHeight: 32),
                     icon: const Icon(Icons.add_rounded, size: 20),
                   ),
+                  IconButton(
+                    tooltip: isAr ? 'رادار نقاط الضعف' : 'Weakness Radar',
+                    onPressed: () => openWeaknessRadar(context),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    icon: const Icon(Icons.radar_rounded, size: 19),
+                  ),
                   if (widget.embedded)
                     IconButton(
                       tooltip: isAr ? 'فلاتر' : 'Filters',
@@ -397,6 +506,20 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                         size: 19,
                       ),
                     ),
+                  if (!pState.isRushMode)
+                    PopupMenuButton<String>(
+                      key: const ValueKey('puzzle_more_menu'),
+                      icon: const Icon(Icons.more_horiz_rounded, size: 19),
+                      padding: EdgeInsets.zero,
+                      onSelected: (_) =>
+                          showSendPuzzleToFriendSheet(context, ref, puzzle),
+                      itemBuilder: (_) => [
+                        PopupMenuItem<String>(
+                          value: 'send',
+                          child: Text(isAr ? 'أرسله لصديق' : 'Send to friend'),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -406,18 +529,59 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     );
   }
 
+  /// Result line of a solved puzzle: clean / helped / revealed, plus the XP
+  /// this attempt earned.
+  String _solvedText(PuzzlesState pState, AppSettings settings) {
+    if (pState.solutionRevealed) {
+      return CoachPhrases.solutionShownShort.of(settings);
+    }
+    return pState.madeMistakeInAttempt
+        ? CoachPhrases.solvedWithHelp.of(settings)
+        : CoachPhrases.wellDone.of(settings);
+  }
+
+  Widget _buildSolvedBanner(PuzzlesState pState, AppSettings settings) {
+    return LotusFeedbackBanner(
+      isSuccess: !pState.solutionRevealed,
+      text: _solvedText(pState, settings),
+    );
+  }
+
+  /// The wrong-move sentence: the opponent's refutation is a quiet arrow on
+  /// the board; this is the one short line that explains it. "Try again"
+  /// lives in the existing action row (the hint button's slot).
+  String _wrongText(PuzzlesState pState, AppSettings settings) {
+    final fb = pState.wrongState?.feedback;
+    return fb == null
+        ? CoachPhrases.notQuite.of(settings)
+        : fb.line.of(settings);
+  }
+
+  Widget _buildWrongPanel(PuzzlesState pState, AppSettings settings) {
+    return Text(
+      _wrongText(pState, settings),
+      key: const ValueKey('puzzle_wrong_line'),
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 13.5, height: 1.4),
+    );
+  }
+
   Widget _buildBoardCueStrip({
     required ChessPuzzle puzzle,
     required PuzzlesState pState,
     required bool isAr,
-    required VoidCallback onShowWhy,
+    required AppSettings settings,
+    required PuzzlesController ctrl,
   }) {
     if (pState.status == PuzzleStatus.solved) {
       final ds = pState.dailyStats;
       if (ds == null) {
-        return LotusFeedbackBanner(
-          isSuccess: true,
-          text: isAr ? 'أحسنت!' : 'Well done',
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildSolvedBanner(pState, settings),
+            MotifTeachingCard(puzzle: puzzle, isAr: isAr),
+          ],
         );
       }
       final pctTxt = ds.fasterThanPercent != null
@@ -430,10 +594,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LotusFeedbackBanner(
-            isSuccess: true,
-            text: isAr ? 'أحسنت!' : 'Well done',
-          ),
+          _buildSolvedBanner(pState, settings),
           const SizedBox(height: 6),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -454,25 +615,17 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
       );
     }
     if (pState.status == PuzzleStatus.wrong) {
+      if (pState.wrongState != null) {
+        return LotusExplanationBar(
+          key: const ValueKey('puzzle_wrong_line'),
+          text: _wrongText(pState, settings),
+        );
+      }
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: LotusFeedbackBanner(
-                isSuccess: false,
-                text: isAr
-                    ? 'نقلة غير صحيحة — حاول مجدداً'
-                    : 'Not quite — try again',
-              ),
-            ),
-            const SizedBox(width: 8),
-            TextButton.icon(
-              onPressed: onShowWhy,
-              icon: const Icon(Icons.visibility_outlined, size: 16),
-              label: Text(isAr ? 'أظهر السبب' : 'Show Why'),
-            ),
-          ],
+        child: LotusFeedbackBanner(
+          isSuccess: false,
+          text: CoachPhrases.notQuite.of(settings),
         ),
       );
     }
@@ -491,9 +644,9 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
             ),
             const SizedBox(width: 8),
             TextButton.icon(
-              onPressed: onShowWhy,
+              onPressed: ctrl.showSolution,
               icon: const Icon(Icons.visibility_outlined, size: 16),
-              label: Text(isAr ? 'أظهر السبب' : 'Show Why'),
+              label: Text(isAr ? 'أظهر الحل' : 'Show solution'),
             ),
           ],
         ),
@@ -502,9 +655,19 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     final turnLabel = pState.playerSide == Side.white
         ? (isAr ? 'دور الأبيض' : 'White to move')
         : (isAr ? 'دور الأسود' : 'Black to move');
+    final daily = ref.watch(dailyPuzzleProgressProvider);
+    if (pState.isDailyPuzzle &&
+        pState.hintStep == 0 &&
+        daily.isDoneOn(DateTime.now())) {
+      return LotusExplanationBar(
+        text: isAr
+            ? 'حللت لغز اليوم ✓ — يمكنك التدرّب عليه مجددًا • $turnLabel'
+            : "Today's puzzle is done ✓ — replay it for practice • $turnLabel",
+      );
+    }
     final cue = pState.hintStep > 0
-        ? puzzle.hintText(isAr)
-        : '${puzzle.title(isAr)} • $turnLabel';
+        ? _hintText(pState, settings)
+        : '${visiblePuzzleTitle(puzzle, pState, isAr)} • $turnLabel';
     return LotusExplanationBar(text: cue);
   }
 
@@ -517,7 +680,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
   }) {
     final canMoveOnBoard = pState.isRushMode
         ? (pState.rushActive && !pState.rushGameOver)
-        : pState.status != PuzzleStatus.solved;
+        : (pState.status != PuzzleStatus.solved && pState.wrongState == null);
 
     return ChessBoardWrapper(
       size: boardSize,
@@ -558,6 +721,9 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
         : kRatingBrackets
               .where((b) => b.id == pState.selectedBracketId)
               .firstOrNull;
+    final dailyDone =
+        ref.watch(dailyPuzzleProgressProvider).isDoneOn(DateTime.now());
+    final isArLabel = ref.read(settingsProvider).isArabic;
 
     return Padding(
       padding: horizontalPadding,
@@ -604,12 +770,16 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
             const SizedBox(width: 6),
             ActionChip(
               avatar: Icon(
-                Icons.today_rounded,
+                dailyDone ? Icons.check_circle_rounded : Icons.today_rounded,
                 size: 16,
-                color: pState.isDailyPuzzle ? AppColors.emerald : null,
+                color: pState.isDailyPuzzle || dailyDone
+                    ? AppColors.emerald
+                    : null,
               ),
               label: Text(
-                ref.read(settingsProvider).isArabic ? 'لغز اليوم' : 'Daily',
+                ref.read(settingsProvider).isArabic
+                    ? (dailyDone ? 'لغز اليوم ✓' : 'لغز اليوم')
+                    : (dailyDone ? 'Daily ✓' : 'Daily'),
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -621,6 +791,22 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                 if (!context.mounted) return;
                 ctrl.openCustomPuzzle(bundle.puzzle, isDaily: true);
               },
+            ),
+            ActionChip(
+              avatar: const Icon(
+                Icons.radar_rounded,
+                size: 16,
+                color: AppColors.coral,
+              ),
+              label: Text(
+                isArLabel ? 'رادار نقاط الضعف' : 'Weakness Radar',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => openWeaknessRadar(context),
             ),
             if (!pState.isRushMode) ...[
               const SizedBox(width: 6),
@@ -772,14 +958,23 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
               onSelected: (_) => ctrl.selectTheme(null),
             ),
           ),
-          ...kAll24PuzzleThemes.map(
-            (theme) => Padding(
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 6),
+            child: ActionChip(
+              avatar: const Icon(Icons.category_rounded, size: 16),
+              label: Text(s.isArabic ? 'تصفّح المواضيع ▾' : 'Browse themes ▾'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _showThemeBrowser(context, pState, ctrl, s.isArabic),
+            ),
+          ),
+          ...kPuzzleThemeCatalog.map(
+            (info) => Padding(
               padding: const EdgeInsetsDirectional.only(end: 6),
               child: ChoiceChip(
-                label: Text(s.themeLabel(theme)),
-                selected: pState.selectedTheme == theme,
+                label: Text(info.title(s.isArabic)),
+                selected: pState.selectedTheme == info.id,
                 visualDensity: VisualDensity.compact,
-                onSelected: (_) => ctrl.selectTheme(theme),
+                onSelected: (_) => ctrl.selectTheme(info.id),
               ),
             ),
           ),
@@ -788,10 +983,121 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     );
   }
 
-  Widget _buildHintBanner(ChessPuzzle puzzle, bool isAr) {
+  /// Grouped theme browser (Tactics / Mates / Endgames / Phases) with the
+  /// Lotus per-band puzzle counts for the active rating bracket.
+  void _showThemeBrowser(
+    BuildContext context,
+    PuzzlesState pState,
+    PuzzlesController ctrl,
+    bool isAr,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => Consumer(
+        builder: (ctx, ref, _) {
+          final manifest =
+              ref.watch(lotusPuzzleManifestProvider).value ??
+                  LotusPuzzleManifest.empty;
+          final themeStats = ref.watch(puzzleThemeStatsProvider);
+          final bracket = pState.selectedBracketId;
+          String countLabel(PuzzleThemeInfo info) {
+            if (!info.lotus) return '';
+            final n = bracket == null
+                ? (manifest.themes[info.id] ?? 0)
+                : manifest.countInBand(info.id, bracket);
+            return n > 0 ? ' · $n' : '';
+          }
+
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+              ),
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                children: [
+                  Text(
+                    isAr ? 'مواضيع الألغاز' : 'Puzzle themes',
+                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    bracket == null
+                        ? (isAr
+                            ? 'كل المستويات — اختر مستوى من شريط التقييم للتصفية.'
+                            : 'All levels — pick a rating level to filter.')
+                        : (isAr
+                            ? 'المستوى ${bracket.replaceAll('_', '–')}'
+                            : 'Level ${bracket.replaceAll('_', '–')}'),
+                    style: TextStyle(color: Theme.of(ctx).hintColor),
+                  ),
+                  const SizedBox(height: 8),
+                  ChoiceChip(
+                    label: Text(isAr ? 'مختلط (كل المواضيع)' : 'Mixed (all themes)'),
+                    selected: pState.selectedTheme == null,
+                    onSelected: (_) {
+                      ctrl.selectTheme(null);
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                  for (final group in PuzzleThemeGroup.values) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14, bottom: 6),
+                      child: Text(
+                        puzzleThemeGroupLabel(group, isAr),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final info in kPuzzleThemeCatalog
+                            .where((t) => t.group == group))
+                          ChoiceChip(
+                            avatar: (themeStats[info.id]?.attempts ?? 0) > 0
+                                ? Text(
+                                    '${(themeStats[info.id]!.rate * 100).round()}%',
+                                    style: const TextStyle(fontSize: 10),
+                                  )
+                                : null,
+                            label: Text('${info.title(isAr)}${countLabel(info)}'),
+                            selected: pState.selectedTheme == info.id,
+                            onSelected: (_) {
+                              ctrl.selectTheme(info.id);
+                              Navigator.of(ctx).pop();
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Text of the current graded hint stage.
+  String _hintText(PuzzlesState pState, AppSettings settings) =>
+      hintStageLine(
+        stage: pState.hintStep,
+        idea: pState.hintIdea,
+        pos: pState.wrongState?.before ?? pState.position,
+        expected: pState.expectedMove,
+      ).of(settings);
+
+  Widget _buildHintBanner(PuzzlesState pState, AppSettings settings) {
     return Text(
-      puzzle.hintText(isAr),
-      maxLines: 2,
+      _hintText(pState, settings),
+      maxLines: 4,
       overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.center,
       style: const TextStyle(
@@ -839,9 +1145,13 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     required PuzzlesController ctrl,
     required EdgeInsetsGeometry padding,
   }) {
-    final isAr = s.isArabic;
     final finished = pState.status == PuzzleStatus.solved ||
         pState.status == PuzzleStatus.failed;
+    final settings = ref.read(settingsProvider);
+    final hintsLeft = pState.hintStep < kMaxHintStage;
+    // While a wrong move is explained, the same button becomes "Try again".
+    final explainingWrong =
+        pState.status == PuzzleStatus.wrong && pState.wrongState != null;
     return Padding(
       padding: padding,
       child: Row(
@@ -849,19 +1159,30 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
           IconButton.outlined(
             onPressed: ctrl.previousPuzzle,
             icon: Icon(
-              isAr ? Icons.chevron_right_rounded : Icons.chevron_left_rounded,
+              Icons.chevron_left_rounded, // auto-mirrors in RTL
             ),
           ),
           const SizedBox(width: 6),
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: finished ? ctrl.retryPuzzle : ctrl.showHint,
+              key: const ValueKey('puzzle_hint_button'),
+              onPressed: finished
+                  ? ctrl.retryPuzzle
+                  : (explainingWrong
+                      ? ctrl.retryAfterWrongMove
+                      : (hintsLeft ? ctrl.showHint : null)),
               icon: Icon(
-                finished ? Icons.refresh_rounded : Icons.lightbulb_outline_rounded,
+                finished || explainingWrong
+                    ? Icons.refresh_rounded
+                    : Icons.lightbulb_outline_rounded,
                 size: 18,
               ),
               label: Text(
-                finished ? s.retry : s.hint,
+                finished
+                    ? s.retry
+                    : (explainingWrong
+                        ? CoachPhrases.tryAgain.of(settings)
+                        : s.hint),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -893,7 +1214,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
           IconButton.outlined(
             onPressed: ctrl.nextPuzzle,
             icon: Icon(
-              isAr ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+              Icons.chevron_right_rounded, // auto-mirrors in RTL
             ),
           ),
         ],
@@ -901,12 +1222,18 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     );
   }
 
-  String _statusLine(PuzzlesState pState, AppStrings s) {
+  String _statusLine(PuzzlesState pState, AppStrings s, AppSettings settings) {
     switch (pState.status) {
       case PuzzleStatus.solved:
+        if (pState.solutionRevealed) {
+          return CoachPhrases.solutionShown.of(settings);
+        }
+        if (pState.madeMistakeInAttempt) {
+          return CoachPhrases.solvedWithHelpShort.of(settings);
+        }
         return s.puzzleSolved;
       case PuzzleStatus.wrong:
-        return s.wrongMove;
+        return CoachPhrases.notQuite.of(settings);
       case PuzzleStatus.playing:
       case PuzzleStatus.failed:
         return pState.playerSide == Side.white
@@ -968,7 +1295,7 @@ class _PuzzleHeaderCard extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        puzzle.title(isAr),
+                        visiblePuzzleTitle(puzzle, pState, isAr),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1361,6 +1688,235 @@ class _RushGameOverCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Short motif teaching card shown after a puzzle is solved (AR+EN).
+class MotifTeachingCard extends StatelessWidget {
+  const MotifTeachingCard({super.key, required this.puzzle, required this.isAr});
+
+  final ChessPuzzle puzzle;
+  final bool isAr;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = primaryCatalogTheme([...puzzle.effectiveTags, puzzle.theme]);
+    final info = id == null ? null : kPuzzleThemeById[id];
+    if (info == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: AppColors.sky.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.sky.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.school_rounded, size: 18, color: AppColors.sky),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: isAr
+                          ? 'الفكرة: ${info.title(true)} — '
+                          : 'Motif: ${info.title(false)} — ',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    TextSpan(text: info.teach(isAr)),
+                  ],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, height: 1.3),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WeaknessSessionBanner extends StatelessWidget {
+  const _WeaknessSessionBanner({
+    required this.themes,
+    required this.isAr,
+    required this.onExit,
+  });
+
+  final List<String> themes;
+  final bool isAr;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 4),
+      decoration: BoxDecoration(
+        color: AppColors.coral.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.radar_rounded, size: 18, color: AppColors.coral),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              isAr
+                  ? 'جلسة رادار الضعف: ${themes.length} مواضيع مختلطة'
+                  : 'Weakness Radar session: ${themes.length} mixed themes',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 12.5,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onExit,
+            child: Text(isAr ? 'إنهاء' : 'Exit'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Lotus-style puzzles home: rating + solved, the puzzle types, one button.
+class _PuzzlesHome extends StatelessWidget {
+  const _PuzzlesHome({
+    required this.isAr,
+    required this.rating,
+    required this.solved,
+    required this.onStart,
+  });
+
+  final bool isAr;
+  final int rating;
+  final int solved;
+  final ValueChanged<String?> onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final themes = kPuzzleThemeCatalog
+        .where((t) => t.group == PuzzleThemeGroup.tactics)
+        .take(12)
+        .toList();
+
+    Widget stat(String label, String value) => Expanded(
+          child: LotusElevatedCard(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            radius: 18,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 12.5, color: muted)),
+                const SizedBox(height: 4),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    return Stack(
+      children: [
+        ListView(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 96),
+          children: [
+            Row(
+              children: [
+                stat(isAr ? 'تصنيف الألغاز' : 'Puzzle rating', '$rating'),
+                const SizedBox(width: 10),
+                stat(isAr ? 'ألغاز محلولة' : 'Solved', '$solved'),
+              ],
+            ),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    isAr ? 'أنواع الألغاز' : 'Puzzle types',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => openWeaknessRadar(context),
+                  child: Text(isAr ? 'نقاط ضعفي' : 'My weak spots'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            GridView(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                mainAxisExtent: 64,
+              ),
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                for (final t in themes)
+                  LotusElevatedCard(
+                    key: ValueKey('puzzle_type_${t.id}'),
+                    onTap: () => onStart(t.id),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    radius: 16,
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        t.title(isAr),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        PositionedDirectional(
+          start: 18,
+          end: 18,
+          bottom: 14,
+          child: FilledButton(
+            key: const ValueKey('puzzles_start'),
+            onPressed: () => onStart(null),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+            child: Text(isAr ? 'ابدأ حل الألغاز' : 'Start solving'),
+          ),
+        ),
+      ],
     );
   }
 }

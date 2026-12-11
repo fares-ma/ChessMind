@@ -366,6 +366,9 @@ pub struct BossState {
     pub wall_t5_applied: bool,
     pub special_cd: u8,
     pub mutate_charges: u8,
+    /// Per-match random seed for the bot's tie-breaking and Easy noise.
+    /// Not part of the rules or the repetition hash; 0 = fixed (tests).
+    pub seed: u32,
     pub black_castling: u8,
     pub outcome: Outcome,
     pub outcome_reason: String,
@@ -448,6 +451,7 @@ impl BossState {
             wall_t5_applied: false,
             special_cd: 0,
             mutate_charges: 0,
+            seed: 0,
             black_castling: 3,
             outcome: Outcome::Ongoing,
             outcome_reason: String::new(),
@@ -1033,8 +1037,10 @@ impl BossState {
                     promotion: None,
                 });
             }
+            // Spear Knights only move forward, so a summon onto rank 8 would be a
+            // dead piece: summoning needs a front rank of 7 or lower.
             let front_rank = self.wall_rank + 1;
-            if front_rank <= 7 {
+            if front_rank <= 6 {
                 for f in 0..8 {
                     let sq = (front_rank as usize) * 8 + f;
                     if self.board[sq].is_none() {
@@ -1893,7 +1899,7 @@ impl BossState {
                     || self.stage != BossStage::TheWall
                     || next.wall_hp == 0
                     || next.wall_rank < 0
-                    || next.wall_rank >= 7
+                    || next.wall_rank >= 6
                 {
                     return None;
                 }
@@ -2157,11 +2163,10 @@ impl BossState {
                                     2 => PieceKind::HexRook,
                                     _ => PieceKind::HexQueen,
                                 };
-                                let origin = if self.find_kind(Side::White, PieceKind::HexKing).is_some() {
-                                    Some(to)
-                                } else {
-                                    next.find_king(Side::White)
-                                };
+                                // Summons are guards: they appear next to the White
+                                // king, not at the capture square in Black's camp
+                                // (that fed a forced mate in 2-3 from the start).
+                                let origin = next.find_king(Side::White);
                                 if let Some(orig_sq) = origin {
                                     if let Some(spawn_sq) = find_nearest_empty(&next.board, orig_sq)
                                     {
@@ -2988,6 +2993,46 @@ fn negamax(
     best
 }
 
+/// Deterministic per-match random word for the bot: a 32-bit shift-add
+/// mixer that mirrors `BossEngineDart.botRng` bit for bit.
+pub fn bot_rng(seed: u32, turn_number: u16) -> u32 {
+    let mut x: u32 = seed ^ ((turn_number as u32) << 16) ^ 0x9E37_79B9;
+    for _ in 0..2 {
+        x = x.wrapping_add(x << 10);
+        x ^= x >> 6;
+        x = x.wrapping_add(x << 3);
+        x ^= x >> 11;
+        x = x.wrapping_add(x << 15);
+    }
+    x
+}
+
+/// Seeded root choice (mirrors `BossEngineDart.seededRootChoice`):
+/// - Easy: when the best move is unique, not a mate, and the runner-up is
+///   within 90 cp, a coin flip from `rng` plays the runner-up.
+/// - Every tier: exact ties are broken by `rng` instead of move order.
+fn seeded_root_choice(
+    scored: &[(BossAction, i32)],
+    difficulty: BossDifficulty,
+    rng: u32,
+) -> Option<(BossAction, i32)> {
+    let best = scored.iter().map(|&(_, s)| s).max()?;
+    let mut target = best;
+    let tie_count = scored.iter().filter(|&&(_, s)| s == best).count();
+    if difficulty == BossDifficulty::Easy && best < 50000 && tie_count == 1 && (rng & 1) == 0 {
+        if let Some(second) = scored.iter().map(|&(_, s)| s).filter(|&s| s < best).max() {
+            if best - second <= 90 {
+                target = second;
+            }
+        }
+    }
+    let cands: Vec<(BossAction, i32)> = scored.iter().copied().filter(|&(_, s)| s == target).collect();
+    if cands.is_empty() {
+        return None;
+    }
+    Some(cands[((rng >> 1) as usize) % cands.len()])
+}
+
 pub fn pick_best_move(
     state: &BossState,
     difficulty: BossDifficulty,
@@ -3033,13 +3078,11 @@ pub fn pick_best_move(
         if ctx.aborted {
             break;
         }
-        if difficulty == BossDifficulty::Easy && scored.len() >= 2 && iter_best_score < 50000 {
-            scored.sort_by_key(|&(_, s)| -s);
-            let diff_gap = scored[0].1 - scored[1].1;
-            if diff_gap <= 90 && (state.turn_number % 2 == 0) {
-                iter_best_act = scored[1].0;
-                iter_best_score = scored[1].1;
-            }
+        if let Some((act, score)) =
+            seeded_root_choice(&scored, difficulty, bot_rng(state.seed, state.turn_number))
+        {
+            iter_best_act = act;
+            iter_best_score = score;
         }
         best_action = iter_best_act;
         best_eval = iter_best_score;
@@ -3098,6 +3141,7 @@ pub fn state_to_json(state: &BossState) -> String {
     out.push_str(&format!("\"wall_t5_applied\":{},", state.wall_t5_applied));
     out.push_str(&format!("\"special_cd\":{},", state.special_cd));
     out.push_str(&format!("\"mutate_charges\":{},", state.mutate_charges));
+    out.push_str(&format!("\"seed\":{},", state.seed));
     out.push_str(&format!("\"black_castling\":{},", state.black_castling));
     out.push_str(&format!("\"outcome\":\"{}\",", state.outcome.as_str()));
     out.push_str(&format!(
@@ -3454,6 +3498,11 @@ fn state_from_val(val: &JVal) -> Option<BossState> {
         .and_then(|v| v.as_i64())
         .unwrap_or(0)
         .clamp(0, 20) as u8;
+    let seed = val
+        .get("seed")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .clamp(0, u32::MAX as i64) as u32;
     let black_castling = val
         .get("black_castling")
         .and_then(|v| v.as_i64())
@@ -3534,6 +3583,7 @@ fn state_from_val(val: &JVal) -> Option<BossState> {
         wall_t5_applied,
         special_cd,
         mutate_charges,
+        seed,
         black_castling,
         outcome,
         outcome_reason,
@@ -3801,6 +3851,73 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_bot_rng_and_seeded_root_choice_shared_vectors() {
+        let parity_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../shared/boss_battles/parity_vectors.json");
+        let raw = std::fs::read_to_string(&parity_path)
+            .expect("shared/boss_battles/parity_vectors.json must exist");
+        let root = JsonParser::new(&raw)
+            .parse()
+            .expect("parity_vectors.json must be valid JSON");
+
+        let rng_vectors = root
+            .get("bot_rng_vectors")
+            .and_then(|v| v.as_arr())
+            .expect("bot_rng_vectors array must exist");
+        assert!(!rng_vectors.is_empty(), "expected bot_rng_vectors");
+        for v in rng_vectors {
+            let seed = v.get("seed").and_then(|x| x.as_i64()).expect("seed") as u32;
+            let turn = v
+                .get("turn_number")
+                .and_then(|x| x.as_i64())
+                .expect("turn_number") as u16;
+            let expected = v.get("value").and_then(|x| x.as_i64()).expect("value") as u32;
+            assert_eq!(bot_rng(seed, turn), expected, "bot_rng({seed}, {turn})");
+        }
+
+        let choice_vectors = root
+            .get("root_choice_vectors")
+            .and_then(|v| v.as_arr())
+            .expect("root_choice_vectors array must exist");
+        assert!(!choice_vectors.is_empty(), "expected root_choice_vectors");
+        for v in choice_vectors {
+            let diff = BossDifficulty::from_str(
+                v.get("difficulty")
+                    .and_then(|x| x.as_str())
+                    .expect("difficulty"),
+            );
+            let rng = v.get("rng").and_then(|x| x.as_i64()).expect("rng") as u32;
+            let scored: Vec<(BossAction, i32)> = v
+                .get("scores")
+                .and_then(|x| x.as_arr())
+                .expect("scores")
+                .iter()
+                .enumerate()
+                .map(|(i, sc)| {
+                    (
+                        BossAction::move_sq(i, i + 8),
+                        sc.as_i64().expect("score") as i32,
+                    )
+                })
+                .collect();
+            let expected = v
+                .get("expect_index")
+                .and_then(|x| x.as_i64())
+                .expect("expect_index");
+            let (act, _) =
+                seeded_root_choice(&scored, diff, rng).expect("non-empty scored list");
+            assert_eq!(act.from as i64, expected, "root choice {diff:?} rng={rng}");
+        }
+
+        // The per-match seed survives the JSON round trip used by the FFI.
+        let mut seeded = BossState::new(BossStage::HexKing, BossDifficulty::Easy);
+        seeded.seed = 2_147_483_647;
+        let back = state_from_json(&state_to_json(&seeded)).expect("state round trip");
+        assert_eq!(back.seed, 2_147_483_647);
+        assert!(seeded_root_choice(&[], BossDifficulty::Hard, 7).is_none());
     }
 
     #[test]

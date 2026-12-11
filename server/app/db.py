@@ -19,6 +19,7 @@ import httpx
 import io
 
 from .auth import hash_recovery_code, verify_recovery_code
+from .friend_play import FRIEND_PLAY_SCHEMA, FRIEND_PLAY_TABLES, FriendPlayMixin
 from .models import (
     ApiError,
     DailyPuzzleResponse,
@@ -157,6 +158,18 @@ def fen_4_key(fen: str) -> str:
     return " ".join(parts[:4])
 
 
+def iso_week_bounds(now: datetime | None = None) -> tuple[str, datetime, datetime]:
+    """ISO week key ("2026-W50") plus its UTC [Monday 00:00, next Monday) bounds."""
+    cur = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    start = (cur - timedelta(days=cur.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    iso = start.isocalendar()
+    return f"{iso[0]}-W{iso[1]:02d}", start, start + timedelta(days=7)
+
+
+def iso_week_key(now: datetime | None = None) -> str:
+    return iso_week_bounds(now)[0]
+
+
 def validate_board_fen(fen: str) -> chess.Board:
     """Validate a strict 6-field FEN and return a legal chess.Board, or raise ApiError(422, INVALID_FEN)."""
     cleaned = fen.strip()
@@ -239,7 +252,10 @@ def sanitize_puzzle_themes(raw_themes: list[str]) -> list[str]:
     return canonical_out if canonical_out else fallback_out
 
 
-class Database:
+class Database(FriendPlayMixin):
+    MAX_PENDING_FRIEND_REQUESTS = 50
+    MAX_OWNED_CLUBS = 10
+
     def __init__(self, db_path: str, lichess_daily_url: str, *, session_ttl_days: int = 30) -> None:
         self._db_path = db_path
         self._lichess_daily_url = lichess_daily_url
@@ -507,6 +523,32 @@ class Database:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_uls_xp ON user_leaderboard_stats(has_xp, xp DESC, user_id ASC)"
             )
+            # QA-D: weekly baselines for the Friends Rivalry challenge plus
+            # indexes for per-user lookups that previously scanned tables
+            # (account deletion, club lists, OAuth/reset joins, weekly stats).
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS weekly_stat_baselines (
+                    user_id TEXT NOT NULL,
+                    week_key TEXT NOT NULL,
+                    puzzles_solved INTEGER NOT NULL DEFAULT 0,
+                    xp INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (user_id, week_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_club_members_user ON club_members(user_id);
+                CREATE INDEX IF NOT EXISTS idx_club_messages_user ON club_messages(user_id);
+                CREATE INDEX IF NOT EXISTS idx_clubs_owner ON clubs(owner_user_id);
+                CREATE INDEX IF NOT EXISTS idx_oauth_identities_user ON oauth_identities(user_id);
+                CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id);
+                CREATE INDEX IF NOT EXISTS idx_shared_games_user ON shared_games(user_id);
+                CREATE INDEX IF NOT EXISTS idx_daily_attempts_user ON daily_puzzle_attempts(user_id, day_utc);
+                CREATE INDEX IF NOT EXISTS idx_mp_games_status_updated ON mp_games(status, updated_at);
+                CREATE INDEX IF NOT EXISTS idx_mp_games_black_white ON mp_games(black_user_id, white_user_id, updated_at);
+                """
+            )
+            # Friends play: boss challenges + puzzles sent between friends.
+            conn.executescript(FRIEND_PLAY_SCHEMA)
 
             # Backfill leaderboard projection for any existing sync_states rows not yet projected
             missing_uls = conn.execute(
@@ -570,6 +612,10 @@ class Database:
             puzzle_elo = max(0, min(4000, int(elo_val)))
         else:
             puzzle_elo = 200
+        # The value is client-reported: bound it to what the app can produce.
+        # The app clamps puzzle Elo to 100..2800 and each rated puzzle moves it
+        # by at most 28 points, so a forged sync cannot top the board.
+        puzzle_elo = min(puzzle_elo, 2800, 1200 + 28 * puzzles_solved)
 
         xp_val = state.get("xp") if state.get("xp") is not None else legacy_stats.get("xp")
         has_xp = 0 if (xp_val is None and not legacy_stats) else 1
@@ -578,6 +624,21 @@ class Database:
         else:
             xp = 0
         return display_name, puzzle_elo, xp, puzzles_solved, has_puzzle_elo, has_xp
+
+    LEADERBOARD_XP_PER_DAY_CAP = 5000
+
+    @classmethod
+    def _max_plausible_xp(cls, created_at: object) -> int:
+        days = 1
+        if created_at:
+            try:
+                created = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                days = max(1, (datetime.now(timezone.utc) - created).days + 1)
+            except ValueError:
+                days = 1
+        return cls.LEADERBOARD_XP_PER_DAY_CAP * days
 
     def _upsert_leaderboard_stats_conn(
         self,
@@ -591,7 +652,27 @@ class Database:
             if urow is not None and urow["display_name"]:
                 fallback_display_name = str(urow["display_name"])
         dname, p_elo, xp, p_solved, has_elo, has_xp = self._extract_leaderboard_metrics(state, fallback_display_name)
+        # XP is client-reported too: cap it by the server-known account age.
+        crow = conn.execute("SELECT created_at FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        xp = min(xp, self._max_plausible_xp(crow["created_at"] if crow is not None else None))
         now_epoch = int(time.time())
+        # Weekly baseline (Friends Rivalry): the first sync of an ISO week
+        # records the totals *before* this sync, so progress synced during the
+        # week counts. A brand-new projection uses the incoming totals, so an
+        # offline history uploaded for the first time is not counted as "this week".
+        prev = conn.execute(
+            "SELECT puzzles_solved, xp FROM user_leaderboard_stats WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        base_solved = int(prev["puzzles_solved"]) if prev is not None else p_solved
+        base_xp = int(prev["xp"]) if prev is not None else xp
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO weekly_stat_baselines (user_id, week_key, puzzles_solved, xp, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user_id, iso_week_key(), base_solved, base_xp, now_epoch),
+        )
         conn.execute(
             """
             INSERT INTO user_leaderboard_stats (
@@ -1601,6 +1682,60 @@ class Database:
             finally:
                 conn.close()
 
+    def delete_user_account(self, user_id: str) -> None:
+        """Permanently deletes a user and all personal data (store-policy
+        account deletion). Finished multiplayer games are kept for the
+        opponent's history but anonymised."""
+        uid = user_id.strip()
+        with self._sync_lock:
+            conn = self.connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                owned = [
+                    str(r["club_id"])
+                    for r in conn.execute("SELECT club_id FROM clubs WHERE owner_user_id = ?", (uid,)).fetchall()
+                ]
+                for club_id in owned:
+                    conn.execute("DELETE FROM club_messages WHERE club_id = ?", (club_id,))
+                    conn.execute("DELETE FROM club_members WHERE club_id = ?", (club_id,))
+                    conn.execute("DELETE FROM clubs WHERE club_id = ?", (club_id,))
+                for table in (
+                    "auth_sessions",
+                    "sync_states",
+                    "user_leaderboard_stats",
+                    "ai_coach_usage",
+                    "mp_ratings",
+                    "daily_puzzle_attempts",
+                    "shared_games",
+                    "club_members",
+                    "club_messages",
+                    "oauth_identities",
+                    "password_reset_tokens",
+                    "weekly_stat_baselines",
+                ):
+                    conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (uid,))
+                conn.execute(
+                    "DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?",
+                    (uid, uid),
+                )
+                for table, column in FRIEND_PLAY_TABLES:
+                    conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (uid,))
+                conn.execute(
+                    "UPDATE mp_games SET white_user_id = NULL, white_name = 'Deleted player' WHERE white_user_id = ?",
+                    (uid,),
+                )
+                conn.execute(
+                    "UPDATE mp_games SET black_user_id = NULL, black_name = 'Deleted player' WHERE black_user_id = ?",
+                    (uid,),
+                )
+                conn.execute("DELETE FROM users WHERE user_id = ?", (uid,))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
     def _merge_into_target_conn(
         self,
         conn: sqlite3.Connection,
@@ -2129,11 +2264,13 @@ class Database:
                 FROM users u
                 LEFT JOIN mp_ratings r ON r.user_id = u.user_id
                 WHERE u.user_id != ?
-                  AND (LOWER(COALESCE(u.display_name, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(u.user_id) LIKE LOWER(?) ESCAPE '\\')
+                  AND (LOWER(COALESCE(u.display_name, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(u.user_id) = LOWER(?))
                 ORDER BY CASE WHEN u.account_type = 'registered' THEN 0 ELSE 1 END, online_elo DESC
                 LIMIT ?
                 """,
-                (viewer_user_id, like, like, max(1, min(limit, 30))),
+                # user_id only matches exactly (sharing an id to add a friend
+                # still works) so partial queries like "gst" cannot enumerate ids.
+                (viewer_user_id, like, q, max(1, min(limit, 30))),
             ).fetchall()
             out: list[dict[str, object]] = []
             for r in rows:
@@ -2201,6 +2338,18 @@ class Database:
 
                 if existing_direct and existing_direct["status"] == "pending":
                     return {"status": "pending", "user_id": to_id}
+
+                pending_out = conn.execute(
+                    "SELECT COUNT(*) AS c FROM friendships WHERE requester_id = ? AND status = 'pending'",
+                    (from_id,),
+                ).fetchone()
+                if pending_out is not None and int(pending_out["c"]) >= self.MAX_PENDING_FRIEND_REQUESTS:
+                    raise ApiError(
+                        429,
+                        "TOO_MANY_FRIEND_REQUESTS",
+                        "Too many pending friend requests; wait for some to be answered.",
+                        retry_after_ms=60_000,
+                    )
 
                 conn.execute(
                     """
@@ -2309,6 +2458,12 @@ class Database:
                 else:
                     incoming.append(prof)
 
+            if friends:
+                h2h = self._h2h_tallies_conn(conn, user_id)
+                for prof in friends:
+                    w, d, l = h2h.get(str(prof["user_id"]), (0, 0, 0))
+                    prof["h2h"] = {"wins": w, "draws": d, "losses": l, "games": w + d + l}
+
             presence_rank = {"online": 0, "queueing": 1, "playing": 2, "offline": 3}
             friends.sort(key=lambda item: (presence_rank.get(str(item["presence"]), 3), -int(item["online_elo"])))
             return {
@@ -2318,6 +2473,256 @@ class Database:
             }
         finally:
             conn.close()
+
+    # --- Friends Rivalry (head-to-head + weekly friendly challenge) ---
+
+    _H2H_RESULTS = ("1-0", "0-1", "1/2-1/2")
+
+    @staticmethod
+    def _outcome_for(user_id: str, white_id: object, result: str) -> str:
+        if result == "1/2-1/2":
+            return "draw"
+        user_is_white = str(white_id or "") == user_id
+        white_won = result == "1-0"
+        return "win" if user_is_white == white_won else "loss"
+
+    def _h2h_tallies_conn(self, conn: sqlite3.Connection, user_id: str) -> dict[str, tuple[int, int, int]]:
+        """(wins, draws, losses) of ``user_id`` against every opponent."""
+        rows = conn.execute(
+            """
+            SELECT white_user_id, black_user_id, result FROM mp_games
+            WHERE status = 'finished' AND result IN ('1-0', '0-1', '1/2-1/2')
+              AND (white_user_id = ? OR black_user_id = ?)
+            """,
+            (user_id, user_id),
+        ).fetchall()
+        out: dict[str, list[int]] = {}
+        for r in rows:
+            w_id, b_id = r["white_user_id"], r["black_user_id"]
+            opp = b_id if str(w_id or "") == user_id else w_id
+            if not opp or str(opp) == user_id:
+                continue
+            tally = out.setdefault(str(opp), [0, 0, 0])
+            outcome = self._outcome_for(user_id, w_id, str(r["result"]))
+            tally[0 if outcome == "win" else (1 if outcome == "draw" else 2)] += 1
+        return {k: (v[0], v[1], v[2]) for k, v in out.items()}
+
+    def are_friends(self, a: str, b: str) -> bool:
+        conn = self.connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT 1 FROM friendships
+                WHERE status = 'accepted'
+                  AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
+                LIMIT 1
+                """,
+                (a, b, b, a),
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    def get_rivalry(self, user_id: str, friend_id: str, *, now: datetime | None = None) -> dict[str, object]:
+        """Head-to-head record and this week's friendly challenge between two friends."""
+        if user_id == friend_id:
+            raise ApiError(400, "VALIDATION_ERROR", "Pick a friend, not yourself.")
+        conn = self.connect()
+        try:
+            people = {
+                str(r["user_id"]): r
+                for r in conn.execute(
+                    """
+                    SELECT u.user_id, u.display_name, COALESCE(r.rating, 1200) AS online_elo
+                    FROM users u LEFT JOIN mp_ratings r ON r.user_id = u.user_id
+                    WHERE u.user_id IN (?, ?)
+                    """,
+                    (user_id, friend_id),
+                ).fetchall()
+            }
+            if friend_id not in people:
+                raise ApiError(404, "USER_NOT_FOUND", "Player account not found.")
+            friendship = conn.execute(
+                """
+                SELECT 1 FROM friendships
+                WHERE status = 'accepted'
+                  AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
+                LIMIT 1
+                """,
+                (user_id, friend_id, friend_id, user_id),
+            ).fetchone()
+            if friendship is None:
+                raise ApiError(403, "NOT_FRIENDS", "Rivalries are only available between friends.")
+
+            def _person(uid: str) -> dict[str, object]:
+                row = people.get(uid)
+                return {
+                    "user_id": uid,
+                    "display_name": self._display_name_for_row(uid, row["display_name"] if row else None),
+                    "online_elo": int(row["online_elo"]) if row else 1200,
+                }
+
+            games = conn.execute(
+                """
+                SELECT game_id, white_user_id, black_user_id, result, termination, moves_uci_json,
+                       time_control_ms, increment_ms, variant, updated_at
+                FROM mp_games
+                WHERE status = 'finished' AND result IN ('1-0', '0-1', '1/2-1/2')
+                  AND ((white_user_id = ? AND black_user_id = ?) OR (white_user_id = ? AND black_user_id = ?))
+                ORDER BY updated_at DESC, rowid DESC
+                """,
+                (user_id, friend_id, friend_id, user_id),
+            ).fetchall()
+
+            wins = draws = losses = 0
+            outcomes: list[str] = []
+            last_games: list[dict[str, object]] = []
+            for idx, g in enumerate(games):
+                outcome = self._outcome_for(user_id, g["white_user_id"], str(g["result"]))
+                outcomes.append(outcome)
+                if outcome == "win":
+                    wins += 1
+                elif outcome == "draw":
+                    draws += 1
+                else:
+                    losses += 1
+                if idx < 10:
+                    try:
+                        plies = len(json.loads(g["moves_uci_json"] or "[]"))
+                    except Exception:
+                        plies = 0
+                    last_games.append(
+                        {
+                            "game_id": str(g["game_id"]),
+                            "played_at": str(g["updated_at"]),
+                            "my_side": "white" if str(g["white_user_id"] or "") == user_id else "black",
+                            "result": str(g["result"]),
+                            "outcome": outcome,
+                            "termination": g["termination"],
+                            "plies": plies,
+                            "time_control_ms": int(g["time_control_ms"]),
+                            "increment_ms": int(g["increment_ms"]),
+                            "variant": str(g["variant"] or "standard"),
+                        }
+                    )
+
+            streak_holder: str | None = None
+            streak_count = 0
+            if outcomes and outcomes[0] != "draw":
+                first = outcomes[0]
+                for o in outcomes:
+                    if o != first:
+                        break
+                    streak_count += 1
+                streak_holder = "me" if first == "win" else "friend"
+
+            my_score = wins + 0.5 * draws
+            their_score = losses + 0.5 * draws
+            leader = "tied" if my_score == their_score else ("me" if my_score > their_score else "friend")
+
+            weekly = self._weekly_challenge_conn(conn, user_id, friend_id, now=now)
+            return {
+                "me": _person(user_id),
+                "friend": _person(friend_id),
+                "head_to_head": {
+                    "games": len(games),
+                    "wins": wins,
+                    "draws": draws,
+                    "losses": losses,
+                    "my_score": my_score,
+                    "friend_score": their_score,
+                },
+                "streak": {"holder": streak_holder, "count": streak_count},
+                "leader": leader,
+                "last_games": last_games,
+                "weekly": weekly,
+            }
+        finally:
+            conn.close()
+
+    def _weekly_challenge_conn(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        friend_id: str,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, object]:
+        week_key, start, end = iso_week_bounds(now)
+        start_iso = start.strftime("%Y-%m-%dT%H:%M:%SZ")
+        end_iso = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+        start_day = start.strftime("%Y-%m-%d")
+        end_day = end.strftime("%Y-%m-%d")
+
+        def _progress(uid: str) -> tuple[int, int]:
+            cur = conn.execute(
+                "SELECT puzzles_solved, xp FROM user_leaderboard_stats WHERE user_id = ?",
+                (uid,),
+            ).fetchone()
+            base = conn.execute(
+                "SELECT puzzles_solved, xp FROM weekly_stat_baselines WHERE user_id = ? AND week_key = ?",
+                (uid, week_key),
+            ).fetchone()
+            if cur is None or base is None:
+                return 0, 0
+            return (
+                max(0, int(cur["puzzles_solved"]) - int(base["puzzles_solved"])),
+                max(0, int(cur["xp"]) - int(base["xp"])),
+            )
+
+        def _daily(uid: str) -> int:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS c FROM daily_puzzle_attempts
+                WHERE user_id = ? AND solved = 1 AND day_utc >= ? AND day_utc < ?
+                """,
+                (uid, start_day, end_day),
+            ).fetchone()
+            return int(row["c"]) if row else 0
+
+        week_games = conn.execute(
+            """
+            SELECT white_user_id, result FROM mp_games
+            WHERE status = 'finished' AND result IN ('1-0', '0-1', '1/2-1/2')
+              AND updated_at >= ? AND updated_at < ?
+              AND ((white_user_id = ? AND black_user_id = ?) OR (white_user_id = ? AND black_user_id = ?))
+            """,
+            (start_iso, end_iso, user_id, friend_id, friend_id, user_id),
+        ).fetchall()
+        my_wins = sum(1 for g in week_games if self._outcome_for(user_id, g["white_user_id"], str(g["result"])) == "win")
+        their_wins = sum(1 for g in week_games if self._outcome_for(friend_id, g["white_user_id"], str(g["result"])) == "win")
+
+        my_puzzles, my_xp = _progress(user_id)
+        their_puzzles, their_xp = _progress(friend_id)
+        metrics_raw = [
+            ("puzzles_solved", my_puzzles, their_puzzles),
+            ("daily_puzzles", _daily(user_id), _daily(friend_id)),
+            ("h2h_wins", my_wins, their_wins),
+            ("xp_gained", my_xp, their_xp),
+        ]
+        metrics: list[dict[str, object]] = []
+        my_points = their_points = 0
+        for key, mine, theirs in metrics_raw:
+            if mine > theirs:
+                lead = "me"
+                my_points += 1
+            elif theirs > mine:
+                lead = "friend"
+                their_points += 1
+            else:
+                lead = "tied"
+            metrics.append({"key": key, "me": mine, "friend": theirs, "leader": lead})
+        overall = "tied" if my_points == their_points else ("me" if my_points > their_points else "friend")
+        return {
+            "week_key": week_key,
+            "starts_at": start_iso,
+            "ends_at": end_iso,
+            "metrics": metrics,
+            "my_points": my_points,
+            "friend_points": their_points,
+            "leader": overall,
+            "h2h_games_this_week": len(week_games),
+        }
 
     # --- Leaderboards ---
 
@@ -2474,6 +2879,16 @@ class Database:
             conn = self.connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                owned = conn.execute(
+                    "SELECT COUNT(*) AS c FROM clubs WHERE owner_user_id = ?",
+                    (owner_user_id,),
+                ).fetchone()
+                if owned is not None and int(owned["c"]) >= self.MAX_OWNED_CLUBS:
+                    raise ApiError(
+                        409,
+                        "TOO_MANY_CLUBS",
+                        f"You can own at most {self.MAX_OWNED_CLUBS} clubs.",
+                    )
                 conn.execute(
                     """
                     INSERT INTO clubs (club_id, name, slug, description, owner_user_id, badge_color, is_public, created_at)

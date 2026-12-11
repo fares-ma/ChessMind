@@ -6,6 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/coach/coach_phrases.dart';
+import '../../core/coach/graded_hints.dart';
+import '../../core/coach/move_facts.dart';
+import '../../core/coach/refutation.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
@@ -15,6 +19,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../../data/endgames_data.dart';
+import '../courses/lesson_playout_logic.dart';
 import '../train/playout_and_position_lab_screen.dart';
 
 class EndgamesScreen extends ConsumerWidget {
@@ -67,7 +72,8 @@ class EndgamesScreen extends ConsumerWidget {
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           child: Text(
-                            s.endgameCategoryLabel(cat),
+                            '${s.endgameCategoryLabel(cat)}  '
+                            '(${drills.where((d) => stats.completedEndgameIds.contains(d.id)).length}/${drills.length})',
                             style: Theme.of(context)
                                 .textTheme
                                 .titleMedium
@@ -77,110 +83,34 @@ class EndgamesScreen extends ConsumerWidget {
                         Wrap(
                           spacing: 10,
                           runSpacing: 10,
-                          children: drills.map((drill) {
-                            final done = stats.completedEndgameIds.contains(
-                              drill.id,
-                            );
-                            return SizedBox(
-                              width: cardWidth,
-                              child: Card(
-                                margin: EdgeInsets.zero,
-                                child: ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 6,
+                          children: [
+                            for (final drill
+                                in drills.where((d) => !d.isLotusPlayout))
+                              SizedBox(
+                                width: cardWidth,
+                                child: _EndgameDrillCard(
+                                  drill: drill,
+                                  done: stats.completedEndgameIds
+                                      .contains(drill.id),
+                                  isAr: isAr,
+                                  s: s,
+                                  onTap: () => _openDrill(
+                                    context,
+                                    drill,
+                                    drillsList,
                                   ),
-                                  leading: CircleAvatar(
-                                    backgroundColor: done
-                                        ? AppColors.emerald.withValues(
-                                            alpha: 0.16,
-                                          )
-                                        : AppColors.amber.withValues(
-                                            alpha: 0.14,
-                                          ),
-                                    child: Icon(
-                                      done
-                                          ? Icons.check_circle_rounded
-                                          : Icons.flag_circle_outlined,
-                                      color: done
-                                          ? AppColors.emerald
-                                          : AppColors.amber,
-                                    ),
-                                  ),
-                                  title: Text(
-                                    drill.title(isAr),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  subtitle: Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Wrap(
-                                      spacing: 8,
-                                      runSpacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 7,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color:
-                                                drill.goal == EndgameGoal.win
-                                                    ? AppColors.emerald
-                                                          .withValues(
-                                                            alpha: 0.14,
-                                                          )
-                                                    : AppColors.sky.withValues(
-                                                        alpha: 0.14,
-                                                      ),
-                                            borderRadius: BorderRadius.circular(
-                                              6,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            drill.goal == EndgameGoal.win
-                                                ? s.goalWin
-                                                : s.goalDraw,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color:
-                                                  drill.goal == EndgameGoal.win
-                                                      ? AppColors.emerald
-                                                      : AppColors.sky,
-                                            ),
-                                          ),
-                                        ),
-                                        Text(
-                                          '★' * drill.difficulty,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: AppColors.amber,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  trailing: const LotusChevron(),
-                                  onTap: () {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => EndgamePlayScreen(
-                                          drill: drill,
-                                          allDrills: drillsList,
-                                        ),
-                                      ),
-                                    );
-                                  },
                                 ),
                               ),
-                            );
-                          }).toList(),
+                          ],
+                        ),
+                        ..._buildLotusGroups(
+                          context,
+                          drills: drills,
+                          allDrills: drillsList,
+                          completed: stats.completedEndgameIds,
+                          isAr: isAr,
+                          s: s,
+                          cardWidth: cardWidth,
                         ),
                         const SizedBox(height: 12),
                       ],
@@ -201,16 +131,14 @@ class EndgamesScreen extends ConsumerWidget {
         ),
         actions: [
           Padding(
-            padding: const EdgeInsetsDirectional.only(end: 14),
-            child: Chip(
-              avatar: const Icon(
-                Icons.verified_rounded,
-                size: 16,
-                color: AppColors.emerald,
-              ),
-              label: Text(
+            padding: const EdgeInsetsDirectional.only(end: 18),
+            child: Center(
+              child: Text(
                 '${stats.completedEndgameIds.length}/${drillsList.length}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).hintColor,
+                ),
               ),
             ),
           ),
@@ -218,6 +146,169 @@ class EndgamesScreen extends ConsumerWidget {
       ),
       body: body,
     );
+  }
+  static void _openDrill(
+    BuildContext context,
+    EndgameDrill drill,
+    List<EndgameDrill> all,
+  ) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EndgamePlayScreen(drill: drill, allDrills: all),
+      ),
+    );
+  }
+
+  /// Lotus endgame-course playouts of one category, grouped by their lesson
+  /// (each group collapsible, with its own progress).
+  List<Widget> _buildLotusGroups(
+    BuildContext context, {
+    required List<EndgameDrill> drills,
+    required List<EndgameDrill> allDrills,
+    required Set<String> completed,
+    required bool isAr,
+    required AppStrings s,
+    required double cardWidth,
+  }) {
+    final groups = <String, List<EndgameDrill>>{};
+    for (final d in drills.where((d) => d.isLotusPlayout)) {
+      groups.putIfAbsent(d.groupId ?? d.id, () => <EndgameDrill>[]).add(d);
+    }
+    if (groups.isEmpty) return const [];
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 6),
+        child: Text(
+          isAr
+              ? 'تمارين دورة النهايات (${groups.length} ${groups.length >= 3 && groups.length <= 10 ? 'دروس' : 'درسًا'})'
+              : 'Endgame course playouts (${groups.length} lessons)',
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: Theme.of(context).hintColor,
+              ),
+        ),
+      ),
+      Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (final entry in groups.entries)
+            SizedBox(
+              width: cardWidth,
+              child: Card(
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: ExpansionTile(
+                  key: PageStorageKey<String>('eg_group_${entry.key}'),
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  leading: Text(
+                    '${entry.value.where((d) => completed.contains(d.id)).length}/${entry.value.length}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).hintColor,
+                    ),
+                  ),
+                  title: Text(
+                    entry.value.first.group(isAr),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    entry.value.first.section(isAr),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  children: [
+                    for (final drill in entry.value)
+                      _EndgameDrillCard(
+                        drill: drill,
+                        done: completed.contains(drill.id),
+                        isAr: isAr,
+                        s: s,
+                        flat: true,
+                        onTap: () => _openDrill(context, drill, allDrills),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    ];
+  }
+}
+
+/// One endgame drill row (goal badge, difficulty stars, done state).
+class _EndgameDrillCard extends StatelessWidget {
+  const _EndgameDrillCard({
+    required this.drill,
+    required this.done,
+    required this.isAr,
+    required this.s,
+    required this.onTap,
+    this.flat = false,
+  });
+
+  final EndgameDrill drill;
+  final bool done;
+  final bool isAr;
+  final AppStrings s;
+  final VoidCallback onTap;
+  final bool flat;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.brightness == Brightness.dark
+        ? AppColors.darkTextMuted
+        : AppColors.lightTextMuted;
+    final tile = ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      leading: Icon(
+        done ? Icons.check_circle_rounded : Icons.circle_outlined,
+        color: done ? theme.colorScheme.primary : muted,
+      ),
+      title: Text(
+        drill.title(isAr),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      // One quiet line: goal · difficulty (no coloured badges).
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(
+          '${endgameGoalBadge(drill, isAr, s)}  ·  ${'★' * drill.difficulty}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12.5, color: muted),
+        ),
+      ),
+      trailing: const LotusChevron(),
+      onTap: onTap,
+    );
+    if (flat) return tile;
+    return Card(margin: EdgeInsets.zero, child: tile);
+  }
+}
+
+/// Short goal badge: classic win/draw, or the Lotus playout goal.
+String endgameGoalBadge(EndgameDrill drill, bool isAr, AppStrings s) {
+  switch (drill.goalKind) {
+    case 'mate':
+      return isAr ? 'كش مات' : 'Checkmate';
+    case 'promote':
+      return isAr ? 'رقِّ البيدق' : 'Promote';
+    case 'advantage':
+      return isAr ? 'حافظ على التفوق' : 'Keep the edge';
+    case 'hold':
+      return isAr ? 'صمود / تعادل' : 'Hold / draw';
+    default:
+      return drill.goal == EndgameGoal.win ? s.goalWin : s.goalDraw;
   }
 }
 
@@ -248,6 +339,21 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   static const int _drawSurviveTargetMoves = 25;
   Move? _lastMove;
   Move? _hintMove;
+
+  /// Graded hint stage for the current move: 0 none, 1 idea, 2 piece, 3 move.
+  int _hintStage = 0;
+
+  /// Engine mate distance (learner's side) behind [_hintMove], if any.
+  int? _hintMate;
+
+  /// Highest hint stage used in this attempt (stage 3 = not mastered).
+  int _attemptMaxHint = 0;
+
+  /// The learner's mistaken move (for the "show why" sentence).
+  Move? _mistakeMove;
+
+  /// Fact-based sentence for the refutation shown by "Show why".
+  CoachLine? _showWhyLine;
   bool _thinking = false;
   bool _showTip = false;
   String? _resultBanner;
@@ -255,6 +361,22 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   int _sessionToken = 0;
   ApiSyzygyProbeResponse? _syzygyStatus;
   String _syzygyFenKey = '';
+
+  /// Goal of a Lotus endgame-course playout (null for the classic drills).
+  PlayoutGoal? _playout;
+
+  /// Repetition keys (placement, turn, castling, ep) of every position reached
+  /// in this attempt — dartchess' isGameOver does not track history.
+  final List<String> _positionKeys = [];
+
+  static String _repKey(Position pos) => pos.fen.split(' ').take(4).join(' ');
+
+  bool _isRuleDraw(Position pos) {
+    if (pos.isGameOver) return false;
+    if (pos.halfmoves >= 100) return true;
+    final key = _repKey(pos);
+    return _positionKeys.where((k) => k == key).length >= 3;
+  }
 
   @override
   void initState() {
@@ -270,6 +392,9 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     } catch (_) {
       _position = Chess.initial;
     }
+    _positionKeys
+      ..clear()
+      ..add(_repKey(_position));
     _posBeforeMistake = null;
     _recommendedBeforeMistake = null;
     _showWhyMovesUci = const [];
@@ -279,11 +404,21 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     _playerMovesCount = 0;
     _lastMove = null;
     _hintMove = null;
+    _hintStage = 0;
+    _hintMate = null;
+    _attemptMaxHint = 0;
+    _mistakeMove = null;
+    _showWhyLine = null;
     _thinking = false;
     _resultBanner = null;
     _succeeded = false;
     _syzygyStatus = null;
     _syzygyFenKey = '';
+    _playout = drill.isLotusPlayout &&
+            _position.turn == drill.playerSide &&
+            !_position.isGameOver
+        ? PlayoutGoal.forPosition(_position)
+        : null;
     if (!fromInit && mounted) {
       setState(() {});
     }
@@ -342,6 +477,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     return sideToMove == playerSide ? raw : -raw;
   }
 
+  /// Plain-language tablebase verdict for the player (no "Syzygy"/"DTZ"
+  /// jargon on screen).
   String? _formatSyzygyLabel(bool isAr) {
     final st = _syzygyStatus;
     if (st == null || _position.board.pieces.length > 7) return null;
@@ -351,13 +488,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       _position.turn,
     );
     if (score == null) return null;
-    final statusWord = switch (score) {
-      1 => isAr ? 'فوز نظري' : 'Theoretical Win',
-      0 => isAr ? 'تعادل نظري' : 'Theoretical Draw',
-      _ => isAr ? 'خسارة نظري' : 'Theoretical Loss',
-    };
-    final dtzPart = st.dtz != null ? ' • DTZ ${st.dtz!.abs()}' : '';
-    return 'Syzygy: $statusWord$dtzPart';
+    return endgameVerdictLine(score).of(ref.read(settingsProvider));
   }
 
   Position get _displayedPosition {
@@ -388,10 +519,27 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       final pv = eval.pv.isNotEmpty
           ? eval.pv.take(4).toList(growable: false)
           : (eval.bestMoveUci != null ? [eval.bestMoveUci!] : const <String>[]);
+      final before = _posBeforeMistake;
+      final mistake = _mistakeMove;
+      final fb = before != null && mistake != null
+          ? analyzeWrongMove(
+              before,
+              mistake,
+              engineReplyUci: pv.isNotEmpty ? pv.first : null,
+            )
+          : null;
       setState(() {
         _showWhyMovesUci = pv;
         _showWhyCursor = pv.isNotEmpty ? 1 : 0;
         _inShowWhy = pv.isNotEmpty;
+        // Only a reply that is the first move shown gets a sentence.
+        _showWhyLine = fb != null &&
+                fb.verdict == WrongMoveVerdict.refuted &&
+                pv.isNotEmpty &&
+                fb.refutation!.reply.move.uci ==
+                    legalNormalMove(_position, Move.parse(pv.first))?.uci
+            ? fb.line
+            : null;
       });
     } finally {
       if (mounted && token == _sessionToken) {
@@ -409,8 +557,15 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       return;
     }
     setState(() {
+      // Drop the mistaken move's position from the repetition history.
+      if (_positionKeys.length > 1) _positionKeys.removeLast();
       _position = _posBeforeMistake!;
+      // The recommended move is kept for the graded hint (not shown yet).
       _hintMove = _recommendedBeforeMistake;
+      _hintStage = 0;
+      _hintMate = null;
+      _mistakeMove = null;
+      _showWhyLine = null;
       _posBeforeMistake = null;
       _recommendedBeforeMistake = null;
       _inShowWhy = false;
@@ -419,7 +574,11 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       _mistakeWarning = false;
       _playerMovesCount = math.max(0, _playerMovesCount - 1);
       _lastMove = null;
+      // The tablebase verdict shown was for the mistaken position.
+      _syzygyStatus = null;
+      _syzygyFenKey = '';
     });
+    _refreshSyzygyIfEligible(_position);
   }
 
   Future<void> _onUserMove(Move move) async {
@@ -433,8 +592,11 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
 
     setState(() {
       _position = nextPos;
+      _positionKeys.add(_repKey(nextPos));
       _lastMove = norm;
       _hintMove = null;
+      _hintStage = 0;
+      _hintMate = null;
       _mistakeWarning = false;
       _playerMovesCount = nextMoves;
     });
@@ -446,16 +608,23 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       hapticsEnabled: settings.hapticsEnabled,
     );
 
-    if (_checkCompletion(nextPos)) return;
+    if (_checkCompletion(
+      nextPos,
+      afterLearnerMove: true,
+      learnerMoves: nextMoves,
+      learnerPromoted: norm is NormalMove && norm.promotion != null,
+    )) {
+      return;
+    }
 
     // Lotus Endgame Pro: Draw survival goal ("This is a draw. Try to survive 25 moves!")
-    if (_drill.goal == EndgameGoal.draw && nextMoves >= _drawSurviveTargetMoves) {
-      final isAr = settings.isArabic;
+    if (_playout == null &&
+        _drill.goal == EndgameGoal.draw &&
+        nextMoves >= _drawSurviveTargetMoves) {
       _succeeded = true;
-      _resultBanner = isAr
-          ? 'رائع! صمدت $_drawSurviveTargetMoves نقلة وانتزعت التعادل!'
-          : 'Well done! Survived $_drawSurviveTargetMoves moves to hold the draw!';
-      ref.read(userStatsProvider.notifier).markEndgameMastered(_drill.id);
+      _resultBanner = CoachPhrases.drawSurvived(_drawSurviveTargetMoves)
+          .of(settings);
+      _markMasteredIfEarned();
       ref.read(soundServiceProvider).play(
         ChessSoundType.correct,
         soundEnabled: settings.soundEnabled,
@@ -496,6 +665,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
             setState(() {
               _thinking = false;
               _posBeforeMistake = prevPos;
+              _mistakeMove = norm;
               _recommendedBeforeMistake = syzBefore.bestMoveUci != null
                   ? Move.parse(syzBefore.bestMoveUci!)
                   : null;
@@ -525,6 +695,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           setState(() {
             _thinking = false;
             _posBeforeMistake = prevPos;
+            _mistakeMove = norm;
             _recommendedBeforeMistake = evBefore.bestMoveUci != null
                 ? Move.parse(evBefore.bestMoveUci!)
                 : null;
@@ -558,10 +729,11 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           final nextPos = _position.playUnchecked(norm);
           setState(() {
             _position = nextPos;
+            _positionKeys.add(_repKey(nextPos));
             _lastMove = norm;
           });
-          _checkCompletion(nextPos);
-          if (!nextPos.isGameOver) {
+          final ended = _checkCompletion(nextPos);
+          if (!ended) {
             _refreshSyzygyIfEligible(nextPos);
           }
         }
@@ -573,21 +745,73 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     }
   }
 
-  bool _checkCompletion(Position pos) {
-    if (!pos.isGameOver) return false;
-    final s = AppStrings.of(ref.read(settingsProvider).isArabic);
-    final outcome = pos.outcome;
+  bool _checkCompletion(
+    Position pos, {
+    bool afterLearnerMove = false,
+    int? learnerMoves,
+    bool learnerPromoted = false,
+  }) {
+    final playout = _playout;
+    if (playout != null) {
+      final verdict = playout.judge(
+        pos,
+        afterLearnerMove: afterLearnerMove,
+        learnerMoves: learnerMoves ?? _playerMovesCount,
+        ruleDraw: _isRuleDraw(pos),
+        learnerPromoted: learnerPromoted,
+      );
+      if (!verdict.isOver) return false;
+      final success = verdict.status == PlayoutStatus.success;
+      _succeeded = success;
+      _resultBanner = playoutVerdictLine(verdict.reason)
+          .of(ref.read(settingsProvider));
+      if (success) {
+        _markMasteredIfEarned();
+        final settings = ref.read(settingsProvider);
+        ref.read(soundServiceProvider).play(
+          ChessSoundType.correct,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
+      }
+      setState(() {});
+      return true;
+    }
+    final ruleDraw = _isRuleDraw(pos);
+    if (!pos.isGameOver && !ruleDraw) return false;
+    final settings = ref.read(settingsProvider);
+    // A repetition / 50-move draw has no winner.
+    final Side? winner = ruleDraw ? null : pos.outcome?.winner;
     bool success = false;
+    const failed = CoachLine(
+      fusha: 'لم يكتمل الهدف — أعد المحاولة',
+      egy: 'الهدف مكملش — جرّب تاني',
+      en: 'Goal missed — try again',
+    );
     if (_drill.goal == EndgameGoal.win) {
-      success = outcome?.winner == _drill.playerSide;
-      _resultBanner = success ? s.drillSuccessWin : s.drillFailed;
+      success = winner == _drill.playerSide;
+      _resultBanner = (success
+              ? const CoachLine(
+                  fusha: 'ممتاز! حققت الفوز وأتقنت النهاية!',
+                  egy: 'جامد! كسبت وقفلت النهاية صح!',
+                  en: 'Excellent! Endgame Won!',
+                )
+              : failed)
+          .of(settings);
     } else {
-      success = outcome?.winner == null || outcome?.winner == _drill.playerSide;
-      _resultBanner = success ? s.drillSuccessDraw : s.drillFailed;
+      success = winner == null || winner == _drill.playerSide;
+      _resultBanner = (success
+              ? const CoachLine(
+                  fusha: 'رائع! انتزعت التعادل بنجاح!',
+                  egy: 'برافو! خطفت التعادل!',
+                  en: 'Great defense! Draw held!',
+                )
+              : failed)
+          .of(settings);
     }
     _succeeded = success;
     if (success) {
-      ref.read(userStatsProvider.notifier).markEndgameMastered(_drill.id);
+      _markMasteredIfEarned();
       final settings = ref.read(settingsProvider);
       ref.read(soundServiceProvider).play(
         ChessSoundType.correct,
@@ -599,27 +823,97 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     return true;
   }
 
+  /// Marks the drill mastered unless the move was shown in this attempt
+  /// (graded hints: idea and piece are free, the shown move is not).
+  void _markMasteredIfEarned() {
+    if (HintScoring.endgameCountsAsMastered(_attemptMaxHint)) {
+      ref.read(userStatsProvider.notifier).markEndgameMastered(_drill.id);
+      return;
+    }
+    // Replace the success line (it would claim mastery).
+    _resultBanner =
+        CoachPhrases.endgameSolvedWithMoveShown.of(ref.read(settingsProvider));
+  }
+
+  /// Graded hint: 1 = idea, 2 = piece, 3 = move (engine / tablebase move).
   Future<void> _requestHint() async {
-    if (_thinking || _resultBanner != null) return;
+    if (_thinking ||
+        _resultBanner != null ||
+        _inShowWhy ||
+        _mistakeWarning ||
+        _hintStage >= kMaxHintStage ||
+        _position.turn != _drill.playerSide) {
+      return;
+    }
     final settings = ref.read(settingsProvider);
+    if (_hintMove == null) {
+      final token = _sessionToken;
+      final fen = _position.fen;
+      setState(() => _thinking = true);
+      try {
+        final engine = ref.read(chessEngineProvider);
+        final eval = await engine
+            .evaluate(fen, depth: 10, moveTimeMs: 400)
+            .timeout(const Duration(seconds: 12));
+        if (!mounted || token != _sessionToken || _position.fen != fen) return;
+        final m = eval.bestMoveUci == null ? null : Move.parse(eval.bestMoveUci!);
+        if (m is NormalMove && _position.isLegal(_position.normalizeMove(m))) {
+          final mi = eval.mateIn;
+          int? mate;
+          if (mi != null && mi != 0) {
+            final forMover = _position.turn == Side.white ? mi : -mi;
+            if (forMover > 0) mate = forMover;
+          }
+          _hintMove = m;
+          _hintMate = mate;
+        }
+      } catch (_) {
+        // No engine: no hint below.
+      } finally {
+        if (mounted && token == _sessionToken) {
+          setState(() => _thinking = false);
+        }
+      }
+      if (!mounted || token != _sessionToken) return;
+      if (_hintMove == null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(CoachPhrases.noHint.of(settings))),
+        );
+        return;
+      }
+    }
     ref.read(soundServiceProvider).play(
           ChessSoundType.hint,
           soundEnabled: settings.soundEnabled,
           hapticsEnabled: settings.hapticsEnabled,
         );
-    final token = _sessionToken;
-    final fen = _position.fen;
-    final engine = ref.read(chessEngineProvider);
-    final eval = await engine.evaluate(
-      fen,
-      depth: 10,
-      moveTimeMs: 400,
+    setState(() {
+      _hintStage++;
+      if (_hintStage > _attemptMaxHint) _attemptMaxHint = _hintStage;
+    });
+  }
+
+  /// Text of the current hint stage (null when none is shown).
+  String? _hintText(AppSettings settings) {
+    final m = _hintMove;
+    if (_hintStage <= 0 || m == null || _resultBanner != null) return null;
+    final idea = exerciseHintIdea(
+      pos: _position,
+      expected: m,
+      engineMateIn: _hintMate,
+      fallback: CoachPhrases.ideaPlan(
+        _drill.tipText(true),
+        _drill.tipText(false),
+      ),
     );
-    if (!mounted || token != _sessionToken || _position.fen != fen) return;
-    if (eval.bestMoveUci != null) {
-      final m = Move.parse(eval.bestMoveUci!);
-      if (m != null) setState(() => _hintMove = m);
-    }
+    final expected = m is NormalMove ? _position.normalizeMove(m) : null;
+    final line = hintStageLine(
+      stage: _hintStage,
+      idea: idea,
+      pos: _position,
+      expected: expected is NormalMove ? expected : null,
+    );
+    return line.of(settings);
   }
 
   @override
@@ -629,10 +923,22 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     final isAr = settings.isArabic;
 
     final shapes = <Shape>{};
-    if (_hintMove is NormalMove) {
-      final hm = _hintMove as NormalMove;
-      shapes.add(Arrow(color: AppColors.emerald, orig: hm.from, dest: hm.to));
+    final hm = _hintMove;
+    if (hm is NormalMove && _hintStage >= 2 && !_inShowWhy && !_mistakeWarning) {
+      shapes.add(
+        _hintStage >= 3
+            ? Arrow(color: AppColors.emerald, orig: hm.from, dest: hm.to)
+            : Circle(color: AppColors.amber, orig: hm.from),
+      );
     }
+    if (_inShowWhy && _showWhyCursor > 0) {
+      // Arrow on the last refutation move played on the board.
+      final m = Move.parse(_showWhyMovesUci[_showWhyCursor - 1]);
+      if (m is NormalMove) {
+        shapes.add(Arrow(color: AppColors.coral, orig: m.from, dest: m.to));
+      }
+    }
+    final hintText = _hintText(settings);
 
     return Scaffold(
       appBar: AppBar(
@@ -641,16 +947,38 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
         ),
         actions: [
-          IconButton(
-            tooltip: isAr ? 'استكمال الموقف + السبب' : 'Playout & Show Why',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PlayoutScreen(initialFen: _position.fen),
-                ),
-              );
+          // Secondary actions live in one quiet "⋯" menu.
+          PopupMenuButton<String>(
+            key: const ValueKey('endgame_more_menu'),
+            tooltip: isAr ? 'المزيد' : 'More',
+            icon: const Icon(Icons.more_horiz_rounded),
+            onSelected: (v) {
+              if (v == 'tip') {
+                setState(() => _showTip = !_showTip);
+              } else if (v == 'playout') {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PlayoutScreen(initialFen: _position.fen),
+                  ),
+                );
+              }
             },
-            icon: const Icon(Icons.psychology_alt_outlined),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'tip',
+                child: Text(
+                  _showTip
+                      ? (isAr ? 'إخفاء النصيحة' : 'Hide tip')
+                      : s.coachingTip,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'playout',
+                child: Text(
+                  isAr ? 'العب الموقف حتى النهاية' : 'Play the position out',
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -685,8 +1013,15 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _buildObjectiveCard(s, isAr),
+                          if (hintText != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              hintText,
+                              style: const TextStyle(fontSize: 13.5, height: 1.4),
+                            ),
+                          ],
                           const SizedBox(height: 14),
-                          _buildControlsRow(s),
+                          _buildActions(s, settings),
                         ],
                       ),
                     ),
@@ -695,78 +1030,63 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
               );
             }
 
-            final syzygyText = _formatSyzygyLabel(isAr);
-            final baseGoalHeader = _drill.goal == EndgameGoal.draw
-                ? (isAr
-                    ? 'الوضع تعادل. حاول الصمود لـ $_drawSurviveTargetMoves نقلة! ($_playerMovesCount/$_drawSurviveTargetMoves)'
-                    : 'This is a draw. Try to survive $_drawSurviveTargetMoves moves! ($_playerMovesCount/$_drawSurviveTargetMoves)')
-                : '${isAr ? 'العب من أجل الفوز!' : 'Play to win!'} • ${_drill.goalText(isAr)}';
-            final goalHeader = syzygyText != null
-                ? '$baseGoalHeader • $syzygyText'
-                : baseGoalHeader;
+            final hintOrTip = hintText ??
+                (_showTip ? '${s.coachingTip}: ${_drill.tipText(isAr)}' : null);
+            final barText = _resultBanner != null
+                ? null
+                : (_inShowWhy
+                    ? (_showWhyLine ?? CoachPhrases.showWhyTitle).of(settings)
+                    : (_mistakeWarning
+                        ? kEndgameMistakeLine.of(settings)
+                        : (hintOrTip ?? _goalLine(isAr))));
 
+            // Lotus lesson layout: board right under the app bar, one cue
+            // bar beneath it, actions pinned at the bottom (no duplicated
+            // title, no empty band above the board).
             return Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 980),
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                      child: Text(
-                        _drill.title(isAr),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontSize: 17.5,
-                          fontWeight: FontWeight.w700,
+                child: LayoutBuilder(
+                  builder: (context, bc) {
+                    const reserved = 176.0;
+                    final rawSize =
+                        math.min(bc.maxWidth, bc.maxHeight - reserved);
+                    final boardSize = rawSize <= 140
+                        ? math.max(100.0, rawSize)
+                        : rawSize.clamp(140.0, 560.0).toDouble();
+                    return Column(
+                      children: [
+                        _buildBoard(
+                          settings: settings,
+                          shapes: shapes,
+                          boardSize: boardSize,
+                          edgeToEdge: true,
                         ),
-                      ),
-                    ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, boardConstraints) {
-                          final rawSize = math.min(
-                            boardConstraints.maxWidth,
-                            boardConstraints.maxHeight,
-                          );
-                          final boardSize = rawSize <= 140
-                              ? math.max(100.0, rawSize)
-                              : rawSize.clamp(140.0, 560.0);
-                          return Align(
-                            alignment: Alignment.bottomCenter,
-                            child: _buildBoard(
-                              settings: settings,
-                              shapes: shapes,
-                              boardSize: boardSize,
-                              edgeToEdge: true,
+                        if (_resultBanner != null)
+                          LotusFeedbackBanner(
+                            isSuccess: _succeeded,
+                            text: _resultBanner!,
+                          )
+                        else
+                          Flexible(
+                            child: SingleChildScrollView(
+                              child: LotusExplanationBar(
+                                key: _inShowWhy
+                                    ? const ValueKey('endgame_show_why_line')
+                                    : null,
+                                text: barText!,
+                              ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    if (_resultBanner != null)
-                      LotusFeedbackBanner(
-                        isSuccess: _succeeded,
-                        text: _resultBanner!,
-                      )
-                    else
-                      LotusExplanationBar(
-                        text: _showTip
-                            ? '${s.coachingTip}: ${_drill.tipText(isAr)}'
-                            : goalHeader,
-                      ),
-                    if (_inShowWhy || (_mistakeWarning && _resultBanner == null))
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                        child: _buildObjectiveCard(s, isAr),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                      child: _buildControlsRow(s),
-                    ),
-                  ],
+                          ),
+                        const Spacer(),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                          child: _buildActions(s, settings),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             );
@@ -776,164 +1096,59 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     );
   }
 
-  Widget _buildObjectiveCard(AppStrings s, bool isAr) {
+  /// Goal line shown in the cue bar (plus the plain tablebase verdict).
+  String _goalLine(bool isAr) {
     final syzygyText = _formatSyzygyLabel(isAr);
-    final baseGoalHeader = _drill.goal == EndgameGoal.draw
+    var base = _drill.goal == EndgameGoal.draw
         ? (isAr
-            ? 'الوضع تعادل. حاول الصمود لـ $_drawSurviveTargetMoves نقلة! ($_playerMovesCount/$_drawSurviveTargetMoves)'
-            : 'This is a draw. Try to survive $_drawSurviveTargetMoves moves! ($_playerMovesCount/$_drawSurviveTargetMoves)')
-        : '${isAr ? 'العب من أجل الفوز!' : 'Play to win!'} • ${_drill.goalText(isAr)}';
-    final goalHeader =
-        syzygyText != null ? '$baseGoalHeader\n$syzygyText' : baseGoalHeader;
+            ? 'اصمد $_drawSurviveTargetMoves نقلة ($_playerMovesCount/$_drawSurviveTargetMoves)'
+            : 'Hold for $_drawSurviveTargetMoves moves ($_playerMovesCount/$_drawSurviveTargetMoves)')
+        : _drill.goalText(isAr);
+    if (_playout != null) {
+      base =
+          '${_drill.goalText(isAr)} ($_playerMovesCount/${_playout!.moveLimit})';
+    }
+    return syzygyText != null ? '$base\n$syzygyText' : base;
+  }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+  /// Side-panel card for the wide (split) layout: goal / tip / mistake line.
+  Widget _buildObjectiveCard(AppStrings s, bool isAr) {
+    final settings = ref.read(settingsProvider);
+    final theme = Theme.of(context);
+    final muted = theme.brightness == Brightness.dark
+        ? AppColors.darkTextMuted
+        : AppColors.lightTextMuted;
+    final String? stateLine = _resultBanner ??
+        (_inShowWhy
+            ? (_showWhyLine ?? CoachPhrases.showWhyTitle).of(settings)
+            : _mistakeWarning
+                ? kEndgameMistakeLine.of(settings)
+                : null);
+    return LotusElevatedCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _goalLine(isAr),
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+          ),
+          if (_showTip) ...[
+            const SizedBox(height: 6),
             Text(
-              goalHeader,
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 13.5,
-              ),
+              '${s.coachingTip}: ${_drill.tipText(isAr)}',
+              style: TextStyle(color: muted, fontSize: 13, height: 1.4),
             ),
-            if (_showTip) ...[
-              const SizedBox(height: 6),
-              Text(
-                '${s.coachingTip}: ${_drill.tipText(isAr)}',
-                style: const TextStyle(
-                  color: AppColors.amber,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-            if (_mistakeWarning && !_inShowWhy && _resultBanner == null) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.orange.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: AppColors.orange.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      isAr
-                          ? 'نقلتك الأخيرة كانت خطأ. يمكنك رؤية السبب أو الرجوع ولعب النقلة الموصى بها.'
-                          : 'Your last move was a mistake. See why or go back and play the recommended move.',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.orange,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        FilledButton.tonalIcon(
-                          onPressed: _startShowWhy,
-                          icon: const Icon(Icons.visibility_outlined, size: 16),
-                          label: Text(isAr ? 'أظهر السبب' : 'Show why'),
-                        ),
-                        FilledButton.icon(
-                          onPressed: _goBackAndContinueAfterMistake,
-                          icon: const Icon(Icons.undo_rounded, size: 16),
-                          label: Text(
-                            isAr ? 'ارجع وأكمل اللعب.' : 'Go back and continue playing.',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (_inShowWhy) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.coral.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: AppColors.coral.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      isAr
-                          ? 'أظهر السبب ($_showWhyCursor/${_showWhyMovesUci.length}) — شاهد كيف يعاقب المحرك الخطأ'
-                          : 'Show why ($_showWhyCursor/${_showWhyMovesUci.length}) — click through to understand the mistake',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.coral,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (_showWhyCursor < _showWhyMovesUci.length)
-                          FilledButton.tonalIcon(
-                            onPressed: () =>
-                                setState(() => _showWhyCursor++),
-                            icon: const Icon(Icons.skip_next_rounded, size: 16),
-                            label: Text(
-                              isAr ? 'أظهر النقلة التالية' : 'Show next move',
-                            ),
-                          ),
-                        FilledButton.icon(
-                          onPressed: _goBackAndContinueAfterMistake,
-                          icon: const Icon(Icons.undo_rounded, size: 16),
-                          label: Text(
-                            isAr ? 'ارجع وأكمل اللعب.' : 'Go back and continue playing.',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (_resultBanner != null) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: (_succeeded ? AppColors.emerald : AppColors.coral)
-                      .withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  _resultBanner!,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: _succeeded ? AppColors.emerald : AppColors.coral,
-                  ),
-                ),
-              ),
-            ],
           ],
-        ),
+          if (stateLine != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              stateLine,
+              key: _inShowWhy ? const ValueKey('endgame_show_why_line') : null,
+              style: const TextStyle(fontSize: 13.5, height: 1.4),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -971,24 +1186,56 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     );
   }
 
-  Widget _buildControlsRow(AppStrings s) {
-    return Row(
-      children: [
-        Expanded(
-          child: OutlinedButton.icon(
-            onPressed: () => setState(() => _showTip = !_showTip),
-            icon: const Icon(Icons.school_outlined, size: 18),
+  /// Bottom actions. Normal: hint + one primary (retry / next drill).
+  /// After a wrong move: a single primary "go back and try again" with the
+  /// "why" / "next move" step as a small text link.
+  Widget _buildActions(AppStrings s, AppSettings settings) {
+    final wrongState =
+        (_mistakeWarning || _inShowWhy) && _resultBanner == null;
+    if (wrongState) {
+      final String? linkLabel;
+      final VoidCallback? linkAction;
+      if (_inShowWhy) {
+        final more = _showWhyCursor < _showWhyMovesUci.length;
+        linkLabel = more ? CoachPhrases.showNextMove.of(settings) : null;
+        linkAction = more ? () => setState(() => _showWhyCursor++) : null;
+      } else {
+        linkLabel = CoachPhrases.showWhy.of(settings);
+        linkAction = _thinking ? null : _startShowWhy;
+      }
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (linkLabel != null)
+            Center(
+              child: TextButton(
+                key: const ValueKey('endgame_why_link'),
+                onPressed: linkAction,
+                child: Text(linkLabel),
+              ),
+            ),
+          FilledButton.icon(
+            key: const ValueKey('endgame_go_back_button'),
+            onPressed: _goBackAndContinueAfterMistake,
+            icon: const Icon(Icons.undo_rounded, size: 18),
             label: Text(
-              s.coachingTip,
+              CoachPhrases.goBackAndRetry.of(settings),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
-        ),
-        const SizedBox(width: 8),
+        ],
+      );
+    }
+    return Row(
+      children: [
         Expanded(
           child: OutlinedButton.icon(
-            onPressed: _requestHint,
+            key: const ValueKey('endgame_hint_button'),
+            onPressed: _hintStage >= kMaxHintStage || _resultBanner != null
+                ? null
+                : _requestHint,
             icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
             label: Text(
               s.hint,
@@ -997,7 +1244,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
             ),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 10),
         Expanded(
           child: FilledButton.icon(
             onPressed: () {
@@ -1026,4 +1273,93 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       ],
     );
   }
+}
+
+/// Result line for a finished Lotus playout drill (coach registers).
+CoachLine playoutVerdictLine(PlayoutReason reason) => switch (reason) {
+      PlayoutReason.checkmate => const CoachLine(
+          fusha: 'كش مات! أحسنت التنفيذ.',
+          egy: 'كش مات! تنفيذ جامد.',
+          en: 'Checkmate! Well converted.',
+        ),
+      PlayoutReason.promoted => const CoachLine(
+          fusha: 'رقّيت البيدق — المهمة أُنجزت!',
+          egy: 'رقّيت العسكري — المهمة خلصت!',
+          en: 'Pawn promoted — goal reached!',
+        ),
+      PlayoutReason.keptAdvantage => const CoachLine(
+          fusha: 'حافظت على تفوقك حتى النهاية!',
+          egy: 'حافظت على تفوقك للآخر!',
+          en: 'You kept your advantage all the way!',
+        ),
+      PlayoutReason.heldPosition => const CoachLine(
+          fusha: 'صمدت دون خسارة مادة!',
+          egy: 'صمدت من غير ما تخسر قطع!',
+          en: 'You held the position!',
+        ),
+      PlayoutReason.drawHeld => const CoachLine(
+          fusha: 'تعادل — صمدت بنجاح!',
+          egy: 'تعادل — صمدت برافو!',
+          en: 'Draw — you held it!',
+        ),
+      PlayoutReason.gotMated => const CoachLine(
+          fusha: 'تلقيت كش مات. حاول مجددًا.',
+          egy: 'خدت كش مات. جرّب تاني.',
+          en: 'You got mated. Try again.',
+        ),
+      PlayoutReason.drawn => const CoachLine(
+          fusha: 'انتهت بالتعادل — كان الفوز ممكنًا. حاول مجددًا.',
+          egy: 'خلصت تعادل — وكان المكسب ممكن. جرّب تاني.',
+          en: 'It ended in a draw — the win was there. Try again.',
+        ),
+      PlayoutReason.lostMaterial => const CoachLine(
+          fusha: 'خسرت مادة مهمة. حاول مجددًا.',
+          egy: 'خسرت قطع مهمة. جرّب تاني.',
+          en: 'You lost key material. Try again.',
+        ),
+      PlayoutReason.pawnsLost => const CoachLine(
+          fusha: 'خسرت بيادقك. حاول مجددًا.',
+          egy: 'العساكر بتوعك راحوا. جرّب تاني.',
+          en: 'Your pawns are gone. Try again.',
+        ),
+      PlayoutReason.tooSlow => const CoachLine(
+          fusha: 'استغرقت نقلات كثيرة. حاول مجددًا.',
+          egy: 'خدت نقلات كتير. جرّب تاني.',
+          en: 'Too many moves. Try again.',
+        ),
+      PlayoutReason.none => const CoachLine(fusha: '', en: ''),
+    };
+
+/// Plain-language tablebase verdict (`score` from the player's side:
+/// 1 win, 0 draw, -1 loss). Replaces the old "Syzygy: … • DTZ n" label.
+CoachLine endgameVerdictLine(int score) => switch (score) {
+      1 => const CoachLine(
+          fusha: 'هذا الوضع فوز مضمون إذا لعبت بدقة.',
+          egy: 'الوضع ده مكسب مضمون لو لعبت صح.',
+          en: 'This position is a sure win with accurate play.',
+        ),
+      0 => const CoachLine(
+          fusha: 'هذا الوضع تعادل بأفضل لعب من الطرفين.',
+          egy: 'الوضع ده تعادل لو الطرفين لعبوا صح.',
+          en: 'With best play this position is a draw.',
+        ),
+      _ => const CoachLine(
+          fusha: 'هذا الوضع خاسر بأفضل لعب — قاوِم قدر ما تستطيع.',
+          egy: 'الوضع ده خسران بأحسن لعب — قاوم على قد ما تقدر.',
+          en: 'With best play this position is lost — resist as long as you can.',
+        ),
+    };
+
+/// Short one-sentence mistake line for the endgame drill (the long
+/// "see why or go back…" phrase duplicated the buttons below it).
+const kEndgameMistakeLine = CoachLine(
+  fusha: 'نقلتك الأخيرة كانت خطأ.',
+  egy: 'نقلتك اللي فاتت كانت غلط.',
+  en: 'That move was a mistake.',
+);
+
+/// Bilingual (Fusha / English) result line — kept for existing callers.
+String playoutVerdictText(PlayoutReason reason, bool isAr) {
+  final l = playoutVerdictLine(reason);
+  return isAr ? l.fusha : l.en;
 }

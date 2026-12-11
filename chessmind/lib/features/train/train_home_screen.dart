@@ -10,6 +10,7 @@ import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../../core/widgets/lotus_intro_card.dart';
 import '../../data/courses_data.dart';
 import '../../data/endgames_data.dart';
 import '../../data/lotus_courses_loader.dart';
@@ -24,9 +25,7 @@ import '../endgames/endgames_screen.dart';
 import '../openings/dynamic_opening_course_service.dart';
 import '../openings/openings_controller.dart';
 import '../profile/ranks_and_badges.dart';
-import '../puzzles/puzzles_controller.dart';
 import '../puzzles/puzzles_screen.dart';
-import '../review/game_review_service.dart';
 
 /// Tab 1: Lotus-Inspired Board-First Learn Home.
 /// - Clean top header with Streak pill, Tools icon, and circular Profile avatar.
@@ -68,9 +67,14 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
               const SizedBox(height: 14),
               LotusGroupedList(
                 children: [
+                  DailyTenPlanToolRow(
+                    onOpen: () {
+                      Navigator.of(ctx).pop();
+                      showDailyTenPlanSheet(context);
+                    },
+                  ),
                   LotusListRow(
                     icon: Icons.public_rounded,
-                    iconColor: AppColors.emerald,
                     title: isAr ? 'اللعب المباشر (أونلاين)' : 'Live Online Multiplayer',
                     subtitle: isAr
                         ? 'غرف خاصة، تحدي الأصدقاء، وبحث سريع'
@@ -81,8 +85,7 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                     },
                   ),
                   LotusListRow(
-                    icon: Icons.auto_awesome_rounded,
-                    iconColor: Theme.of(ctx).colorScheme.primary,
+                    icon: Icons.event_note_outlined,
                     title: isAr
                         ? 'خطة المدرب اليومية والتقرير'
                         : 'Today’s Coach Plan & Report',
@@ -96,7 +99,6 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                   ),
                   LotusListRow(
                     icon: Icons.link_rounded,
-                    iconColor: AppColors.sectionPuzzles,
                     title: isAr
                         ? 'ربط Chess.com أو Lichess'
                         : 'Link Chess.com or Lichess',
@@ -174,8 +176,6 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
 
     final isAr = settings.isArabic;
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final isWide = MediaQuery.sizeOf(context).width >= 720;
     final accent = settings.accentTheme;
 
     return Scaffold(
@@ -190,19 +190,12 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
                 child: Row(
                   children: [
-                    if (!isWide) ...[
-                      ChessMindBrandLogo(
-                        size: 32,
-                        iconOption: settings.appIcon,
-                      ),
-                      const SizedBox(width: 10),
-                    ],
                     Expanded(
                       child: Text(
-                        isAr ? 'تعلّم' : 'Learn',
+                        'ChessMind',
                         style: theme.textTheme.headlineSmall?.copyWith(
-                          fontSize: 25,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
                           letterSpacing: -0.4,
                         ),
                       ),
@@ -211,11 +204,15 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                       icon: Icons.local_fire_department_rounded,
                       iconColor: theme.colorScheme.primary,
                       label: '${stats.effectiveForgivingStreak}',
+                      semanticLabel: isAr
+                          ? 'سلسلة ${stats.effectiveForgivingStreak} يوم — الملف الشخصي'
+                          : '${stats.effectiveForgivingStreak}-day streak — Profile',
                       onTap: () => context.push('/profile'),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 4),
                     _TopCircleIconButton(
                       icon: Icons.grid_view_outlined,
+                      tooltip: isAr ? 'أدوات التدريب' : 'Training tools',
                       onTap: () => _openToolsSheet(
                         context,
                         isAr,
@@ -226,33 +223,24 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                             settings.chessComUsername.isNotEmpty,
                       ),
                     ),
-                    const SizedBox(width: 8),
                     _TopCircleIconButton(
                       icon: Icons.person_outline_rounded,
+                      tooltip: isAr ? 'الحساب والإعدادات' : 'Account & Settings',
                       onTap: () => context.push('/account'),
                     ),
                   ],
                 ),
               ),
 
-              // 4-Pillar Section Switcher
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: LotusSegmentedTabs(
-                  labels: isAr
-                      ? const ['الأساسيات', 'الافتتاحيات', 'ألغاز', 'نهايات']
-                      : const ['Foundations', 'Openings', 'Puzzles', 'Endgames'],
-                  selectedIndex: _subTab,
-                  activeColors: [
-                    accent.sectionColor(LotusSection.foundations, isDark: isDark),
-                    accent.sectionColor(LotusSection.openings, isDark: isDark),
-                    accent.sectionColor(LotusSection.puzzles, isDark: isDark),
-                    accent.sectionColor(LotusSection.endgames, isDark: isDark),
-                  ],
-                  onChanged: (idx) => setState(() => _subTab = idx),
-                ),
+              // Section tabs (Lotus-style text + underline)
+              LotusUnderlineTabs(
+                labels: isAr
+                    ? const ['الأساسيات', 'الافتتاحيات', 'ألغاز', 'نهايات']
+                    : const ['Foundations', 'Openings', 'Puzzles', 'Endgames'],
+                selectedIndex: _subTab,
+                onChanged: (idx) => setState(() => _subTab = idx),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
 
               // Active Mode View
               Expanded(
@@ -278,19 +266,27 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                                 settings.chessComUsername.isNotEmpty,
                           ),
                         ),
-                      1 => Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          child: _OpeningsSnakeView(
-                            isAr: isAr,
-                            accent: accent,
+                      1 => LotusIntroGate(
+                          prefKey: LotusIntroKeys.openings,
+                          copy: LotusIntroTexts.openings(isAr),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            child: _OpeningsSnakeView(
+                              isAr: isAr,
+                              accent: accent,
+                            ),
                           ),
                         ),
                       2 => const PuzzlesScreen(embedded: true),
-                      _ => Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          child: _EndgamesSnakeView(
-                            isAr: isAr,
-                            accent: accent,
+                      _ => LotusIntroGate(
+                          prefKey: LotusIntroKeys.endgames,
+                          copy: LotusIntroTexts.endgames(isAr),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            child: _EndgamesSnakeView(
+                              isAr: isAr,
+                              accent: accent,
+                            ),
                           ),
                         ),
                     },
@@ -330,8 +326,9 @@ class _LotusRankProgressCard extends StatelessWidget {
     final nextRank = nextRankForXp(xp);
     final progress = progressToNextRank(xp);
 
-    final startColor = currentRank.color;
-    final endColor = nextRank?.color ?? currentRank.color;
+    // Monochrome progress: the rank art carries the colour, not the bar.
+    final startColor = theme.colorScheme.onSurface.withValues(alpha: 0.85);
+    final endColor = startColor;
 
     return LotusElevatedCard(
       onTap: onOpenProfile,
@@ -345,17 +342,6 @@ class _LotusRankProgressCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      isAr ? 'الرتبة الحالية' : 'Current Rank',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: muted,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
                     Text(
                       currentRank.title(isAr),
                       maxLines: 1,
@@ -373,17 +359,6 @@ class _LotusRankProgressCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(
-                      isAr ? 'الرتبة التالية' : 'Next Rank',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: muted,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
                     Text(
                       nextRank?.title(isAr) ?? (isAr ? 'الأعلى' : 'Max'),
                       maxLines: 1,
@@ -403,9 +378,7 @@ class _LotusRankProgressCard extends StatelessWidget {
           Row(
             children: [
               _MiniChevronButton(
-                icon: isAr
-                    ? Icons.chevron_right_rounded
-                    : Icons.chevron_left_rounded,
+                icon: Icons.chevron_left_rounded, // auto-mirrors in RTL
                 onTap: onPrevStage,
                 muted: muted,
               ),
@@ -487,9 +460,7 @@ class _LotusRankProgressCard extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               _MiniChevronButton(
-                icon: isAr
-                    ? Icons.chevron_left_rounded
-                    : Icons.chevron_right_rounded,
+                icon: Icons.chevron_right_rounded, // auto-mirrors in RTL
                 onTap: onNextStage,
                 muted: muted,
               ),
@@ -740,52 +711,13 @@ class _LotusSnakeLadderViewState extends ConsumerState<_LotusSnakeLadderView> {
         currentChapter.nodes.isNotEmpty ? currentChapter.nodes.first : null;
     activeNodeId ??= activeNode?.id;
 
-    final plan = ref.watch(playerGuidedPlanProvider);
-    final stats = ref.watch(userStatsProvider);
-    final nextStep = plan.nextRequiredStep;
-
     final sectionBg = widget.accent
         .sectionColor(LotusSection.foundations, isDark: isDark);
     final sectionBgDeep = widget.accent
         .sectionColorDeep(LotusSection.foundations, isDark: isDark);
 
-    final eloBracket = PlayerCalibrationService.eloBracketForChapter(startIdx);
     final hasPrev = startIdx > 0;
     final hasNext = startIdx + 1 < allChapters.length;
-
-    void runDailyStep(GuidedMissionStep step) {
-      switch (step.id) {
-        case 'fix_mistakes':
-          context.push('/flashcards');
-        case 'review_game':
-          if (plan.priorityGames.isNotEmpty) {
-            final game = plan.priorityGames.firstWhere(
-              (g) => g.id == step.targetGameId,
-              orElse: () => plan.priorityGames.first,
-            );
-            ref.read(reviewControllerProvider.notifier).analyzePgn(game.pgn);
-          }
-          context.go('/games');
-        case 'play_calibration':
-          context.go('/play');
-        case 'tactical_drills':
-          final themeId = step.puzzleTheme;
-          if (themeId != null && themeId.isNotEmpty) {
-            ref.read(puzzlesControllerProvider.notifier).selectTheme(themeId);
-          }
-          context.push('/puzzles');
-        case 'guided_lesson':
-          if (activeNode != null) {
-            _launchNode(context, ref, activeNode);
-          } else {
-            context.push('/coach-report');
-          }
-        case 'weak_opening':
-          context.push('/openings');
-        default:
-          context.push('/coach-report');
-      }
-    }
 
     return ListView(
       padding: const EdgeInsets.only(top: 2, bottom: 44),
@@ -801,174 +733,12 @@ class _LotusSnakeLadderViewState extends ConsumerState<_LotusSnakeLadderView> {
               : null,
           onOpenProfile: () => context.push('/profile'),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, 4, 0, 6),
-          child: LotusElevatedCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            radius: 16,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.bolt_rounded,
-                      size: 18,
-                      color: nextStep == null
-                          ? AppColors.emerald
-                          : sectionBg,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        isAr ? 'تمرينك اليومي' : "Today's Workout",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sectionBg.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        '${plan.completedStepsCount}/${plan.steps.length}',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: sectionBg,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    InkWell(
-                      onTap: () => context.push('/coach-report'),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          isAr ? 'تقرير' : 'Report',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: sectionBg,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        nextStep != null
-                            ? nextStep.title(isAr)
-                            : (isAr
-                                ? 'اكتملت خطة اليوم — أحسنت!'
-                                : "Today's plan complete — well done!"),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: isDark
-                              ? AppColors.darkText
-                              : AppColors.lightText,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    FilledButton(
-                      onPressed: nextStep != null
-                          ? () => runDailyStep(nextStep)
-                          : () => context.push('/coach-report'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: nextStep != null
-                            ? sectionBg
-                            : AppColors.emerald,
-                        foregroundColor: Colors.white,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                      ),
-                      child: Text(
-                        nextStep != null
-                            ? (isAr ? 'ابدأ التمرين' : 'Start Step')
-                            : (isAr ? 'عرض' : 'View'),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (stats.canRecoverYesterdayStreak) ...[
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
-                      onPressed: () => ref
-                          .read(userStatsProvider.notifier)
-                          .recoverYesterdayStreak(),
-                      icon: const Icon(
-                        Icons.local_fire_department_rounded,
-                        size: 16,
-                        color: AppColors.amber,
-                      ),
-                      label: Text(
-                        isAr
-                            ? 'استعادة سلسلة الأمس'
-                            : "Recover Yesterday's Streak",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.amber,
-                        side: BorderSide(
-                          color: AppColors.amber.withValues(alpha: 0.55),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
         const SizedBox(height: 6),
         _SectionBanner(
           eyebrow: isAr
-              ? 'الأساسيات، القسم ${startIdx + 1} • $eloBracket'
-              : 'FOUNDATIONS, SECTION ${startIdx + 1} • $eloBracket',
+              ? 'القسم ${startIdx + 1}'
+              : 'Section ${startIdx + 1}',
           title: currentChapter.title,
-          progressLabel:
-              '${currentChapter.completedCount}/${currentChapter.nodes.length}',
           color: sectionBg,
           colorDeep: sectionBgDeep,
           onTap: () => _openChapterPicker(
@@ -1044,7 +814,7 @@ class _LotusSnakeLadderViewState extends ConsumerState<_LotusSnakeLadderView> {
 
   void _launchNode(BuildContext context, WidgetRef ref, _LadderNode node) {
     if (node.lotusChapter != null && node.lotusLesson != null) {
-      Navigator.of(context).push(
+      Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute<void>(
           builder: (_) => LotusLessonPlayerPage(
             chapter: node.lotusChapter!,
@@ -1058,7 +828,7 @@ class _LotusSnakeLadderViewState extends ConsumerState<_LotusSnakeLadderView> {
       ref
           .read(coursesControllerProvider.notifier)
           .loadLesson(node.legacyChapter!, node.legacyLesson!);
-      Navigator.of(context).push(
+      Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute<void>(
           builder: (_) => const LessonPlayerPage(),
         ),
@@ -1264,7 +1034,6 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
       return card != null && (card.repetitions > 0 || card.correctReviews > 0);
     }
 
-    final completedCount = lines.where(isLineDone).length;
     String? activeId;
     for (final line in lines) {
       if (!isLineDone(line)) {
@@ -1279,10 +1048,9 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
       children: [
         _SectionBanner(
           eyebrow: isAr
-              ? 'الافتتاحيات، القسم ${_categoryIndex + 1} / ${_categories.length}'
-              : 'OPENINGS, SECTION ${_categoryIndex + 1} / ${_categories.length}',
+              ? 'القسم ${_categoryIndex + 1}'
+              : 'Section ${_categoryIndex + 1}',
           title: openingCategoryLabel(activeCat, isAr),
-          progressLabel: '$completedCount/${lines.length}',
           color: sectionColor,
           colorDeep: sectionColorDeep,
           onTap: () => _openCategoryPicker(context),
@@ -1573,8 +1341,6 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
     final sectionColorDeep = widget.accent
         .sectionColorDeep(LotusSection.endgames, isDark: isDark);
 
-    final completedCount =
-        drills.where((d) => stats.completedEndgameIds.contains(d.id)).length;
     String? activeId;
     for (final d in drills) {
       if (!stats.completedEndgameIds.contains(d.id)) {
@@ -1589,10 +1355,9 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
       children: [
         _SectionBanner(
           eyebrow: isAr
-              ? 'النهايات، القسم ${_categoryIndex + 1} / ${kEndgameCategories.length}'
-              : 'ENDGAMES, SECTION ${_categoryIndex + 1} / ${kEndgameCategories.length}',
+              ? 'القسم ${_categoryIndex + 1}'
+              : 'Section ${_categoryIndex + 1}',
           title: s.endgameCategoryLabel(activeCat),
-          progressLabel: '$completedCount/${drills.length}',
           color: sectionColor,
           colorDeep: sectionColorDeep,
           onTap: () => _openCategoryPicker(
@@ -1694,7 +1459,6 @@ class _SectionBanner extends StatelessWidget {
   const _SectionBanner({
     required this.eyebrow,
     required this.title,
-    required this.progressLabel,
     required this.color,
     required this.colorDeep,
     required this.onTap,
@@ -1702,7 +1466,6 @@ class _SectionBanner extends StatelessWidget {
 
   final String eyebrow;
   final String title;
-  final String progressLabel;
   final Color color;
   final Color colorDeep;
   final VoidCallback onTap;
@@ -1761,31 +1524,10 @@ class _SectionBanner extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.20),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    progressLabel,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 16,
-                    color: Colors.white,
-                  ),
-                ],
-              ),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 22,
+              color: Colors.white.withValues(alpha: 0.9),
             ),
           ],
         ),
@@ -1897,22 +1639,21 @@ class _SnakeChapterPath extends StatelessWidget {
       height: coreSize,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
+        // Lotus: only the current and finished steps carry the colour;
+        // upcoming steps are quiet white/grey discs.
         gradient: isActive
             ? accent.activeGradient(isDark: isDark)
-            : LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  sectionColor,
-                  sectionColorDeep,
-                ],
-              ),
+            : node.completed
+                ? LinearGradient(colors: [sectionColor, sectionColorDeep])
+                : null,
+        color: (isActive || node.completed)
+            ? null
+            : (isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurface),
         boxShadow: [
           BoxShadow(
-            color: (isActive ? accent.primary : sectionColor)
-                .withValues(alpha: isDark ? 0.28 : 0.24),
-            blurRadius: isActive ? 16 : 10,
-            offset: const Offset(0, 5),
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.07),
+            blurRadius: isActive ? 14 : 8,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -1924,9 +1665,11 @@ class _SnakeChapterPath extends StatelessWidget {
                 ? Icons.fitness_center_rounded
                 : Icons.star_rounded,
             size: isActive ? 36 : 33,
-            color: isActive && accent.isUnifiedNeutral
-                ? (isDark ? accent.onPrimary : Colors.white)
-                : Colors.white,
+            color: (isActive || node.completed)
+                ? (isActive && accent.isUnifiedNeutral
+                    ? (isDark ? accent.onPrimary : Colors.white)
+                    : Colors.white)
+                : muted.withValues(alpha: 0.55),
           ),
           if (node.completed && !isActive)
             Positioned(
@@ -2000,10 +1743,23 @@ class _SnakeChapterPath extends StatelessWidget {
         Positioned(
           left: circleLeft,
           top: circleTop,
-          child: LotusPressable(
-            onTap: node.onTap,
-            pressedScale: 0.92,
-            child: nodeWidget,
+          // Only the active node has a caption: name the others on hover /
+          // long-press and for screen readers.
+          child: Tooltip(
+            message: node.completed
+                ? '${node.title} ✓'
+                : node.title,
+            child: Semantics(
+              button: true,
+              label: node.completed
+                  ? '${node.title} — ${isAr ? 'مكتمل' : 'completed'}'
+                  : node.title,
+              child: LotusPressable(
+                onTap: node.onTap,
+                pressedScale: 0.92,
+                child: nodeWidget,
+              ),
+            ),
           ),
         ),
         if (isActive)
@@ -2016,7 +1772,10 @@ class _SnakeChapterPath extends StatelessWidget {
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
               child: LotusFloatingBubble(
-                label: isAr ? 'ابدأ' : 'START',
+                // Every lesson done: the highlighted node is a replay.
+                label: node.completed
+                    ? (isAr ? 'مراجعة' : 'REVIEW')
+                    : (isAr ? 'ابدأ' : 'START'),
                 accentColor: isDark ? accent.primary : accent.primaryDark,
                 sidePointer: true,
                 pointerOnRight: bubbleOnLeft,
@@ -2054,39 +1813,49 @@ class _TopPillButton extends StatelessWidget {
     required this.iconColor,
     required this.label,
     required this.onTap,
+    this.semanticLabel,
   });
 
   final IconData icon;
   final Color iconColor;
   final String label;
   final VoidCallback onTap;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return LotusPressable(
+    return Semantics(
+      label: semanticLabel,
+      excludeSemantics: semanticLabel != null,
+      button: true,
+      child: LotusPressable(
       onTap: onTap,
+      // 44 dp tall hit area around the 32 dp pill.
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            width: 0.75,
-          ),
-        ),
+        constraints: const BoxConstraints(minHeight: 44),
+        alignment: Alignment.center,
+        color: Colors.transparent,
+        child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 15, color: iconColor),
+            // Lotus Chess flame (assets/icons/badges/flame_new.webp).
+            Image.asset(
+              'assets/icons/badges/flame_new.webp',
+              width: 16,
+              height: 16,
+              errorBuilder: (_, _, _) => Icon(icon, size: 15, color: iconColor),
+            ),
             const SizedBox(width: 5),
             Text(
               label,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
           ],
         ),
+      ),
+      ),
       ),
     );
   }
@@ -2096,29 +1865,35 @@ class _TopCircleIconButton extends StatelessWidget {
   const _TopCircleIconButton({
     required this.icon,
     required this.onTap,
+    this.tooltip,
   });
 
   final IconData icon;
   final VoidCallback onTap;
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return LotusPressable(
+    final button = LotusPressable(
       onTap: onTap,
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            width: 0.75,
-          ),
+      // 44×44 hit area (WCAG 2.5.5) around a 38 dp visual circle.
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Center(
+        child: Icon(
+          icon,
+          size: 23,
+          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
         ),
-        child: Icon(icon, size: 18),
+        ),
       ),
+    );
+    if (tooltip == null) return button;
+    return Tooltip(
+      message: tooltip!,
+      child: Semantics(label: tooltip, child: button),
     );
   }
 }

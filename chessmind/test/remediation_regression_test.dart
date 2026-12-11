@@ -309,6 +309,28 @@ void main() {
           }));
     });
 
+    test('401 INVALID_CREDENTIALS (wrong current password) keeps the session', () async {
+      var unauthorizedCalls = 0;
+      await http.runWithClient(() async {
+        final client = ChessMindApiClient(
+          baseUrl: 'https://chess.digitbox.tech',
+          apiKey: 'valid_tok',
+        );
+        client.onUnauthorized = () => unauthorizedCalls++;
+        final res = await client.pullSync();
+        expect(res.success, isFalse);
+        expect(res.error?.code, 'INVALID_CREDENTIALS');
+        expect(client.hasApiKey, isTrue);
+        expect(unauthorizedCalls, 0);
+      }, () => MockClient((req) async {
+            return http.Response(
+              '{"error":{"code":"INVALID_CREDENTIALS","message":"Current password is incorrect."}}',
+              401,
+              headers: {'content-type': 'application/json'},
+            );
+          }));
+    });
+
     test('AppSettings.isRegisteredAccount supports Apple Sign-In without email', () {
       const appleSignedIn = AppSettings(
         accountType: 'registered',

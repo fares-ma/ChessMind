@@ -164,9 +164,10 @@ void main() {
       expect(report.theoryDeviationExpectedSan, 'd3');
       // Early moves matching repertoire get Your Theory (`book`)
       expect(report.moves.first.classification, MoveClassification.book);
-      // Ply 7 had >= 240cp gap over second-best -> Only Move (`brilliant`)
+      // Ply 7 had >= 240cp gap over second-best -> Only Move, but 4.c3 offers
+      // no material, so it is "best" — "brilliant" now requires a sacrifice.
       expect(report.moves[6].isOnlyMove, isTrue);
-      expect(report.moves[6].classification, MoveClassification.brilliant);
+      expect(report.moves[6].classification, MoveClassification.best);
       // Highlights & Post-game badges populated
       expect(report.highlights, isNotEmpty);
       expect(report.badges, contains(PostGameBadgeKind.giantSlayer));

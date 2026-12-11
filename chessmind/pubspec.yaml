@@ -81,6 +81,14 @@ flutter:
     - assets/audio/voice/en/
     - assets/branding/
     - assets/branding/badges/
+    - assets/pieces/wood3d/
+    - assets/pieces/bubblegum/
+    - assets/icons/achievements/
+    - assets/icons/badges/
+    - assets/branding/player_card/
+    - assets/audio/review_voice/en/
+    - assets/audio/review_voice/ar/
+    - assets/icons/tab_bar/
 
   fonts:
     - family: Cairo

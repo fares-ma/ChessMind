@@ -314,4 +314,55 @@ void main() {
       await voice.stop();
     });
   });
+
+  group('Brilliant requires a material sacrifice', () {
+    Position pos(String fen) => Chess.fromSetup(Setup.parseFen(fen));
+
+    test('queen left en prise to a pawn is a sacrifice', () {
+      final p = pos('4k3/8/8/3p4/8/8/8/3QK3 w - - 0 1');
+      expect(
+        GameReviewService.isMaterialSacrifice(p, Move.parse('d1c4')!),
+        isTrue,
+      );
+    });
+
+    test('an even recapture is not a sacrifice', () {
+      final p = pos('3rk3/8/8/3r4/8/8/3R4/4K3 w - - 0 1');
+      expect(
+        GameReviewService.isMaterialSacrifice(p, Move.parse('d2d5')!),
+        isFalse,
+      );
+    });
+
+    test('pawn moves and safe moves are never sacrifices', () {
+      expect(
+        GameReviewService.isMaterialSacrifice(
+          Chess.initial,
+          Move.parse('c2c3')!,
+        ),
+        isFalse,
+      );
+      expect(
+        GameReviewService.isMaterialSacrifice(
+          Chess.initial,
+          Move.parse('g1f3')!,
+        ),
+        isFalse,
+      );
+    });
+
+    test('classify gives brilliant only with isSacrifice', () {
+      MoveClassification run(bool sac) => GameReviewService.classify(
+            ply: 20,
+            centipawnLoss: 0,
+            isBestMove: true,
+            gaveMate: false,
+            winDrop: 0,
+            secondBestGapCp: 400,
+            isSacrifice: sac,
+          );
+      expect(run(false), MoveClassification.best);
+      expect(run(true), MoveClassification.brilliant);
+    });
+  });
 }

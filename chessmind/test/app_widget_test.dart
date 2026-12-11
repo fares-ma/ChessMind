@@ -17,6 +17,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'settings_locale': 'ar',
       'settings_onboarding_done': true,
+      'intro_seen_play_v1': true, // skip the one-time Play intro card
     });
     final prefs = await SharedPreferences.getInstance();
 

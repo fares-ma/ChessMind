@@ -639,7 +639,11 @@ pub fn analyze_move_json(
         ("book", "B")
     } else if (is_best_exact || cpl <= 15) && is_sacrifice && m_after >= 150 && m_before >= -50 {
         ("brilliant", "!!")
-    } else if is_best_exact && (is_fork || is_pin || is_skewer || is_back_rank || (m_after - m_before >= 180)) && wp_loss <= 0.015 {
+    } else if is_best_exact
+        && !is_checkmate // a mating move is "best" (huge eval jump is inherent, not "great")
+        && (is_fork || is_pin || is_skewer || is_back_rank || (m_after - m_before >= 180))
+        && wp_loss <= 0.015
+    {
         ("great", "!")
     } else if is_best_exact || (wp_loss <= 0.018 && cpl <= 20) {
         ("best", "★")

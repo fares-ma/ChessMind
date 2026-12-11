@@ -320,6 +320,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Embedded puzzles open on the Lotus-style home; start a session.
+      expect(find.byKey(const ValueKey('puzzles_start')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('puzzles_start')));
+      await tester.pumpAndSettle();
+
       expect(find.text('All Levels'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.add_rounded));
       await tester.pumpAndSettle();
