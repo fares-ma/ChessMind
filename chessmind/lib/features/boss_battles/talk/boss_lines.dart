@@ -64,23 +64,22 @@ class BossLine {
 /// names shown on the map.
 String bossPieceNoun(BossPieceKind k, CoachRegister r) {
   final (fusha, egy, en) = switch (k) {
-    BossPieceKind.pawn => ('الجندي', 'العسكري', 'pawn'),
+    BossPieceKind.pawn => ('البيدق', 'العسكري', 'pawn'),
     BossPieceKind.knight => ('الحصان', 'الحصان', 'knight'),
     BossPieceKind.bishop => ('الفيل', 'الفيل', 'bishop'),
     BossPieceKind.rook => ('الرخ', 'الطابية', 'rook'),
     BossPieceKind.queen => ('الوزير', 'الوزير', 'queen'),
     BossPieceKind.king => ('الملك', 'الملك', 'king'),
     BossPieceKind.cow => ('البقرة', 'البقرة', 'cow'),
-    BossPieceKind.hexKing => ('الدّاهية', 'الدّاهية', 'Gambit'),
+    BossPieceKind.hexKing => ('الداهية', 'الداهية', 'Gambit'),
     BossPieceKind.hexKnight => ('حصان السحر', 'حصان السحر', 'Hex Knight'),
     BossPieceKind.hexBishop => ('فيل السحر', 'فيل السحر', 'Hex Bishop'),
     BossPieceKind.hexRook => ('رخ السحر', 'رخ السحر', 'Hex Rook'),
     BossPieceKind.hexQueen => ('وزير السحر', 'وزير السحر', 'Hex Queen'),
-    BossPieceKind.alienPawn =>
-      ('الجندي الفضائي', 'العسكري الفضائي', 'Alien Pawn'),
-    BossPieceKind.alienBeast => ('الوحش الفضائي', 'الوحش الفضائي', 'Alien Beast'),
+    BossPieceKind.alienPawn => ('بيدق الجحفل', 'عسكري الجحفل', 'Locust Pawn'),
+    BossPieceKind.alienBeast => ('طليعة الجحفل', 'طليعة الجحفل', 'Vanguard'),
     BossPieceKind.arcaneBoss => ('الخيميائي', 'الخيميائي', 'Alchemist'),
-    BossPieceKind.alienUfo => ('الرّاعي', 'الرّاعي', 'Shepherd'),
+    BossPieceKind.alienUfo => ('الراعي', 'الراعي', 'Shepherd'),
     BossPieceKind.wallSegment => ('الجدار', 'الجدار', 'Wall'),
     BossPieceKind.spearKnight => ('فارس الرمح', 'فارس الرمح', 'Spear Knight'),
     BossPieceKind.royalLancer => ('الرمّاح الملكي', 'الرمّاح الملكي', 'Royal Lancer'),
@@ -151,7 +150,7 @@ String resolveBossLine(BossLine line, BossCharacter character, CoachRegister r) 
           ),
         BossTactic.promotion => _t(
             r,
-            'جندي بلغ الصف الأخير وترقّى!',
+            'بيدق بلغ الصف الأخير وترقّى!',
             'عسكري وصل للآخر واترقّى!',
             'A pawn reached the last rank and promoted!',
           ),
@@ -168,7 +167,7 @@ String resolveBossLine(BossLine line, BossCharacter character, CoachRegister r) 
       return _t(r, 'ها! أخذتُ ${p(0)} الخاص بك.', 'هاها! كلت ${p(0)} بتاعك.',
           'Ha! I took your ${p(0)}.');
     case BossLineKind.botCheck:
-      return _t(r, 'كِش!', 'كش يا حلو!', 'Check!');
+      return _t(r, 'كِش!', 'كش عليك!', 'Check!');
     case BossLineKind.shieldHit:
       return _t(r, 'ضربةٌ في الدرع!', 'خبطة في الدرع!', 'A hit on your shield!');
     case BossLineKind.wallHit:

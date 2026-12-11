@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../../core/motion/app_motion.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
@@ -25,13 +26,11 @@ import '../endgames/endgames_screen.dart';
 import '../openings/dynamic_opening_course_service.dart';
 import '../openings/openings_controller.dart';
 import '../profile/ranks_and_badges.dart';
-import '../puzzles/puzzles_screen.dart';
 
 /// Tab 1: Lotus-Inspired Board-First Learn Home.
 /// - Clean top header with Streak pill, Tools icon, and circular Profile avatar.
-/// - 4 colorful mode pills: Foundations | Openings | Puzzles | Endgames.
-/// - Foundations, Openings, and Endgames render full-color winding stepping-stone paths;
-///   Puzzles opens directly into the interactive puzzle board.
+/// - 3 animated sliding pill tabs: Foundations | Openings | Endgames
+///   (Puzzles now has its own primary tab in the 4-tab dock).
 class TrainHomeScreen extends ConsumerStatefulWidget {
   const TrainHomeScreen({super.key});
 
@@ -232,21 +231,31 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                 ),
               ),
 
-              // Section tabs (Lotus-style text + underline)
-              LotusUnderlineTabs(
-                labels: isAr
-                    ? const ['الأساسيات', 'الافتتاحيات', 'ألغاز', 'نهايات']
-                    : const ['Foundations', 'Openings', 'Puzzles', 'Endgames'],
-                selectedIndex: _subTab,
-                onChanged: (idx) => setState(() => _subTab = idx),
+              // Section tabs (animated sliding capsule with tactile press)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: AnimatedSlidingPillTabs(
+                  labels: isAr
+                      ? const ['الأساسيات', 'الافتتاحيات', 'نهايات']
+                      : const ['Foundations', 'Openings', 'Endgames'],
+                  icons: const [
+                    Icons.route_rounded,
+                    Icons.menu_book_rounded,
+                    Icons.flag_rounded,
+                  ],
+                  selectedIndex: _subTab.clamp(0, 2),
+                  onChanged: (idx) => setState(() => _subTab = idx),
+                ),
               ),
               const SizedBox(height: 14),
 
               // Active Mode View
               Expanded(
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  switchInCurve: Curves.easeOutCubic,
+                  duration: AppMotion.reduce(context)
+                      ? Duration.zero
+                      : AppMotion.normal,
+                  switchInCurve: AppMotion.curve,
                   switchOutCurve: Curves.easeInCubic,
                   child: KeyedSubtree(
                     key: ValueKey(_subTab),
@@ -277,7 +286,6 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                             ),
                           ),
                         ),
-                      2 => const PuzzlesScreen(embedded: true),
                       _ => LotusIntroGate(
                           prefKey: LotusIntroKeys.endgames,
                           copy: LotusIntroTexts.endgames(isAr),

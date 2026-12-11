@@ -190,7 +190,10 @@ class VoiceCoachService {
     if (script.isEmpty) return false;
     final token = await _begin(cuePolicy, onFinished);
     if (token == null) return false;
-    final pack = await ReviewVoicePack.load(script.lang);
+    var pack = await ReviewVoicePack.load(script.lang);
+    if (pack == null && script.lang == 'ar_eg') {
+      pack = await ReviewVoicePack.load('ar');
+    }
     if (token != _speakToken) return false;
     if (pack != null && script.voicedLines.isNotEmpty) {
       final ok = await _clips.play(
@@ -217,7 +220,10 @@ class VoiceCoachService {
   /// Warms the clip cache of an upcoming narration (no sound).
   Future<void> prefetchNarration(NarrationScript script) async {
     if (script.voicedLines.isEmpty) return;
-    final pack = await ReviewVoicePack.load(script.lang);
+    var pack = await ReviewVoicePack.load(script.lang);
+    if (pack == null && script.lang == 'ar_eg') {
+      pack = await ReviewVoicePack.load('ar');
+    }
     if (pack == null) return;
     await _clips.prefetch(pack, script.lines);
   }

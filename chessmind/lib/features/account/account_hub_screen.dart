@@ -106,13 +106,15 @@ class AccountHubScreen extends ConsumerWidget {
                         color: isCloudActive ? AppColors.emerald : muted,
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5),
                     Text(
                       isCloudActive
                           ? (isAr ? 'سحابي' : 'Cloud')
-                          : (isAr ? 'أوفلاين 100%' : '100% Offline'),
+                          : (MediaQuery.sizeOf(context).width < 390
+                              ? (isAr ? 'أوفلاين' : 'Offline')
+                              : (isAr ? 'أوفلاين 100%' : '100% Offline')),
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: FontWeight.w700,
                         color: isCloudActive
                             ? AppColors.emerald

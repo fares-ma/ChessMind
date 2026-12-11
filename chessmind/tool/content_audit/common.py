@@ -6,7 +6,7 @@ so the (slow) engine checks are reproducible and resumable.
 
 Usage from the other scripts:  from common import *
 Environment:
-  CONTENT_AUDIT_ENGINE  path to a UCI engine (default: Stockfish in the scratchpad)
+  CONTENT_AUDIT_ENGINE  path to a UCI engine (optional; falls back to stockfish on PATH)
   CONTENT_AUDIT_OUT     directory for big outputs / engine cache
 """
 from __future__ import annotations
@@ -15,6 +15,8 @@ import gzip
 import json
 import os
 import re
+import shutil
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -24,14 +26,11 @@ import chess.engine
 
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "assets" / "data"
-_SCRATCH = Path(
-    "C:/Users/Aleman/AppData/Local/Temp/claude/s/617843735934/scratchpad"
-)
-OUT = Path(os.environ.get("CONTENT_AUDIT_OUT", str(_SCRATCH / "audit")))
+_DEFAULT_TMP = Path(tempfile.gettempdir()) / "chessmind_content_audit"
+OUT = Path(os.environ.get("CONTENT_AUDIT_OUT", str(_DEFAULT_TMP)))
 OUT.mkdir(parents=True, exist_ok=True)
-ENGINE_PATH = os.environ.get(
-    "CONTENT_AUDIT_ENGINE",
-    str(_SCRATCH / "stockfish/x/stockfish/stockfish-windows-x86-64-universal.exe"),
+ENGINE_PATH = os.environ.get("CONTENT_AUDIT_ENGINE") or (
+    shutil.which("stockfish") or str(REPO.parent / "server" / "data" / "stockfish" / "stockfish.exe")
 )
 
 COURSE_FILES = ["courses_14ch", "courses_extra_lotus"]

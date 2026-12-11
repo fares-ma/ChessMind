@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/coach/coach_phrases.dart';
 import '../../core/coach/graded_hints.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/motion/app_motion.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
@@ -37,9 +38,10 @@ void openWeaknessRadar(BuildContext context) {
 }
 
 class PuzzlesScreen extends ConsumerStatefulWidget {
-  const PuzzlesScreen({super.key, this.embedded = false});
+  const PuzzlesScreen({super.key, this.embedded = false, this.inShell = false});
 
   final bool embedded;
+  final bool inShell;
 
   @override
   ConsumerState<PuzzlesScreen> createState() => _PuzzlesScreenState();
@@ -282,6 +284,72 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
         );
       },
     );
+
+    if (widget.inShell) {
+      final inSpecialSession = pState.isRushMode || pState.isWeaknessSession;
+      if (!_started && !inSpecialSession) {
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(
+              s.navPuzzles,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
+            ),
+            actions: [
+              IconButton(
+                tooltip: isAr ? 'نقاط ضعفي' : 'My weak spots',
+                onPressed: () => openWeaknessRadar(context),
+                icon: const Icon(Icons.radar_rounded),
+              ),
+            ],
+          ),
+          body: SafeArea(
+            child: _PuzzlesHome(
+              isAr: isAr,
+              rating: stats.puzzleElo,
+              solved: stats.puzzlesSolvedIds.length,
+              onStart: _startSession,
+            ),
+          ),
+        );
+      }
+      return Scaffold(
+        appBar: AppBar(
+          leadingWidth: inSpecialSession ? null : 150,
+          leading: inSpecialSession
+              ? null
+              : Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const ValueKey('puzzles_back_home'),
+                    onPressed: () => setState(() => _started = false),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                    label: Text(
+                      isAr ? 'أنواع الألغاز' : 'Puzzle types',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+          title: inSpecialSession
+              ? Text(
+                  s.navPuzzles,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20),
+                )
+              : null,
+          actions: [
+            IconButton(
+              tooltip: isAr ? 'فلاتر' : 'Filters',
+              onPressed: () =>
+                  setState(() => _showAdvancedFilters = !_showAdvancedFilters),
+              icon: Icon(
+                _showAdvancedFilters ? Icons.close_rounded : Icons.tune_rounded,
+              ),
+            ),
+          ],
+        ),
+        body: SafeArea(child: body),
+      );
+    }
 
     if (widget.embedded) {
       final inSpecialSession = pState.isRushMode || pState.isWeaknessSession;
@@ -1877,24 +1945,30 @@ class _PuzzlesHome extends StatelessWidget {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               children: [
-                for (final t in themes)
-                  LotusElevatedCard(
-                    key: ValueKey('puzzle_type_${t.id}'),
-                    onTap: () => onStart(t.id),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    radius: 16,
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        t.title(isAr),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
+                for (var i = 0; i < themes.length; i++)
+                  StaggeredEntrance(
+                    index: i,
+                    child: TactilePress(
+                      pressedScale: 0.96,
+                      child: LotusElevatedCard(
+                        key: ValueKey('puzzle_type_${themes[i].id}'),
+                        onTap: () => onStart(themes[i].id),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        radius: 16,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(
+                            themes[i].title(isAr),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -1907,13 +1981,15 @@ class _PuzzlesHome extends StatelessWidget {
           start: 18,
           end: 18,
           bottom: 14,
-          child: FilledButton(
-            key: const ValueKey('puzzles_start'),
-            onPressed: () => onStart(null),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
+          child: TactilePress(
+            child: FilledButton(
+              key: const ValueKey('puzzles_start'),
+              onPressed: () => onStart(null),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+              child: Text(isAr ? 'ابدأ حل الألغاز' : 'Start solving'),
             ),
-            child: Text(isAr ? 'ابدأ حل الألغاز' : 'Start solving'),
           ),
         ),
       ],

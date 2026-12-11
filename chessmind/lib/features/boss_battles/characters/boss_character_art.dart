@@ -2,13 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_theme.dart';
 import 'boss_character.dart';
 
-/// A boss character drawn in Flutter: a comic chess piece with a face.
+/// Classic carved Staunton medallion portrait for a Boss rival.
 ///
-/// The expression only changes on real game events. Changing it plays one
-/// short motion (bounce, shake, pop or slump); there is no looping
-/// animation, so the widget is idle between events.
+/// Matches ChessMind's classic chess-piece aesthetics (ink outlines, warm ivory
+/// and walnut tones, royal crest regalia, zero neon or cartoon faces).
+/// Expression changes play a brief physical reaction (lift, recoil, or tilt).
 class BossCharacterAvatar extends StatefulWidget {
   const BossCharacterAvatar({
     super.key,
@@ -33,7 +34,7 @@ class _BossCharacterAvatarState extends State<BossCharacterAvatar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 460),
+    duration: const Duration(milliseconds: 420),
     value: 1,
   );
 
@@ -85,14 +86,14 @@ class _BossCharacterAvatarState extends State<BossCharacterAvatar>
             var angle = 0.0;
             switch (widget.expression) {
               case BossExpression.happy:
-                dy = -math.sin(t * math.pi) * s * 0.07;
+                dy = -math.sin(t * math.pi) * s * 0.06;
               case BossExpression.angry:
-                dx = math.sin(t * math.pi * 6) * (1 - t) * s * 0.05;
+                dx = math.sin(t * math.pi * 5) * (1 - t) * s * 0.045;
               case BossExpression.shocked:
-                scale = 1 + math.sin(t * math.pi) * 0.09;
+                scale = 1 + math.sin(t * math.pi) * 0.07;
               case BossExpression.defeated:
-                angle = -0.2 * Curves.easeOut.transform(t);
-                dy = s * 0.04 * t;
+                angle = -0.18 * Curves.easeOut.transform(t);
+                dy = s * 0.03 * t;
               case BossExpression.neutral:
                 break;
             }
@@ -111,7 +112,7 @@ class _BossCharacterAvatarState extends State<BossCharacterAvatar>
   }
 }
 
-/// Paints one character on a 100x100 design grid scaled to the canvas.
+/// Paints a classic handcrafted Staunton emblem on a 100×100 coordinate grid.
 class BossCharacterPainter extends CustomPainter {
   const BossCharacterPainter({
     required this.piece,
@@ -125,397 +126,235 @@ class BossCharacterPainter extends CustomPainter {
   final Color accent;
   final bool isDark;
 
-  static const _cream = Color(0xFFFBF6EE);
-  static const _ink = Color(0xFF1C1917);
-
-  Color get _body => isDark ? const Color(0xFF4A423C) : const Color(0xFF2E2A27);
-  Color get _bodyLight =>
-      isDark ? const Color(0xFF5C534C) : const Color(0xFF45403B);
+  static const _ivory = Color(0xFFFAF4E8);
+  static const _ivoryShade = Color(0xFFE3D5BE);
+  static const _ebony = Color(0xFF282320);
+  static const _ebonyShade = Color(0xFF3E3631);
+  static const _ink = Color(0xFF1A1715);
+  static const _brass = Color(0xFF8C6D32);
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 100, size.height / 100);
-    final body = Paint()..color = _body;
+
+    final ringColor = switch (expression) {
+      BossExpression.angry => AppColors.coral.withValues(alpha: 0.78),
+      BossExpression.defeated =>
+        (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted)
+            .withValues(alpha: 0.55),
+      BossExpression.happy => _brass,
+      _ => isDark ? const Color(0xFF4A423B) : const Color(0xFFD0C5B4),
+    };
+
+    // Classic carved medallion frame (no neon glow).
+    final medallionBg = Paint()
+      ..color = isDark ? const Color(0xFF1E1B18) : const Color(0xFFF3ECE0);
+    canvas.drawCircle(const Offset(50, 50), 47, medallionBg);
+    canvas.drawCircle(
+      const Offset(50, 50),
+      46,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..color = ringColor,
+    );
+    canvas.drawCircle(
+      const Offset(50, 50),
+      41.5,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.9
+        ..color = ringColor.withValues(alpha: 0.55),
+    );
+
+    final fill = Paint()..color = isDark ? _ivory : _ebony;
+    final shade = Paint()..color = isDark ? _ivoryShade : _ebonyShade;
     final outline = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..color = isDark ? const Color(0xFF7A6F66) : _body;
+      ..strokeWidth = 2.2
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = isDark ? _ink : _ink;
+    final trim = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round
+      ..color = _brass;
 
-    // Pedestal and collar shared by every piece.
-    final base = RRect.fromLTRBR(16, 84, 84, 96, const Radius.circular(5));
-    final collar = RRect.fromLTRBR(26, 76, 74, 86, const Radius.circular(4));
-    canvas.drawRRect(base, body);
-    canvas.drawRRect(collar, Paint()..color = _bodyLight);
-    if (isDark) {
-      canvas.drawRRect(base, outline);
+    if (expression == BossExpression.defeated) {
+      canvas.save();
+      canvas.translate(50, 82);
+      canvas.rotate(-0.14);
+      canvas.translate(-50, -82);
+      _drawPiece(canvas, fill, shade, outline, trim);
+      canvas.restore();
+    } else {
+      _drawPiece(canvas, fill, shade, outline, trim);
     }
 
-    final face = switch (piece) {
-      BossCharacterPiece.king => _paintKing(canvas, body, outline),
-      BossCharacterPiece.knight => _paintKnight(canvas, body, outline),
-      BossCharacterPiece.bishop => _paintBishop(canvas, body, outline),
-      BossCharacterPiece.rook => _paintRook(canvas, body, outline),
-      BossCharacterPiece.queen => _paintQueen(canvas, body, outline),
-    };
-    _paintFace(canvas, face);
     canvas.restore();
   }
 
-  // ---- Bodies. Each returns the face anchor (eye line y, mouth y, centre).
+  void _drawPiece(
+    Canvas c,
+    Paint fill,
+    Paint shade,
+    Paint outline,
+    Paint trim,
+  ) {
+    // Classic Staunton pedestal & collar.
+    final base = RRect.fromLTRBR(23, 78, 77, 86, const Radius.circular(3.5));
+    final collar = RRect.fromLTRBR(28, 72, 72, 78.5, const Radius.circular(3));
+    c.drawRRect(base, shade);
+    c.drawRRect(base, outline);
+    c.drawRRect(collar, fill);
+    c.drawRRect(collar, outline);
 
-  _Face _paintKing(Canvas c, Paint body, Paint outline) {
-    final torso = RRect.fromLTRBR(26, 32, 74, 80, const Radius.circular(18));
-    c.drawRRect(torso, body);
-    if (isDark) c.drawRRect(torso, outline);
-    // Crown in the accent colour, slightly tilted: a lazy king.
-    c.save();
-    c.translate(50, 28);
-    c.rotate(-0.12);
-    final crown = Path()
-      ..moveTo(-18, 6)
-      ..lineTo(-18, -6)
-      ..lineTo(-11, 0)
-      ..lineTo(-5, -10)
-      ..lineTo(0, -2)
-      ..lineTo(5, -10)
-      ..lineTo(11, 0)
-      ..lineTo(18, -6)
-      ..lineTo(18, 6)
-      ..close();
-    c.drawPath(crown, Paint()..color = accent);
-    c.drawRect(const Rect.fromLTRB(-1.6, -19, 1.6, -9), Paint()..color = accent);
-    c.drawRect(const Rect.fromLTRB(-5, -16, 5, -13), Paint()..color = accent);
-    c.restore();
-    return const _Face(cx: 50, eyeY: 50, mouthY: 66, eyeGap: 9);
-  }
-
-  _Face _paintKnight(Canvas c, Paint body, Paint outline) {
-    // Ears.
-    final ears = Path()
-      ..moveTo(32, 30)
-      ..lineTo(36, 8)
-      ..lineTo(46, 24)
-      ..close()
-      ..moveTo(54, 24)
-      ..lineTo(64, 8)
-      ..lineTo(68, 30)
-      ..close();
-    c.drawPath(ears, body);
-    final head = RRect.fromLTRBR(28, 20, 72, 80, const Radius.circular(20));
-    c.drawRRect(head, body);
-    if (isDark) c.drawRRect(head, outline);
-    // Mane tuft in the accent colour.
-    final mane = Path()
-      ..moveTo(42, 22)
-      ..lineTo(45, 12)
-      ..lineTo(48, 20)
-      ..lineTo(51, 10)
-      ..lineTo(54, 20)
-      ..lineTo(57, 13)
-      ..lineTo(58, 24)
-      ..close();
-    c.drawPath(mane, Paint()..color = accent);
-    // Muzzle with nostrils.
-    final muzzle = RRect.fromLTRBR(34, 56, 66, 80, const Radius.circular(12));
-    c.drawRRect(muzzle, Paint()..color = _bodyLight);
-    final nostril = Paint()..color = _ink;
-    c.drawOval(const Rect.fromLTWH(41, 60, 4, 3), nostril);
-    c.drawOval(const Rect.fromLTWH(55, 60, 4, 3), nostril);
-    // A plaster on the forehead: a reckless knight.
-    c.save();
-    c.translate(63, 30);
-    c.rotate(0.6);
-    c.drawRRect(
-      RRect.fromLTRBR(-7, -2.5, 7, 2.5, const Radius.circular(1.5)),
-      Paint()..color = _cream,
-    );
-    c.restore();
-    return const _Face(cx: 50, eyeY: 42, mouthY: 71, eyeGap: 9);
-  }
-
-  _Face _paintBishop(Canvas c, Paint body, Paint outline) {
-    final mitre = Path()
-      ..moveTo(50, 14)
-      ..cubicTo(72, 26, 76, 56, 70, 80)
-      ..lineTo(30, 80)
-      ..cubicTo(24, 56, 28, 26, 50, 14)
-      ..close();
-    c.drawPath(mitre, body);
-    if (isDark) c.drawPath(mitre, outline);
-    c.drawCircle(const Offset(50, 11), 5, Paint()..color = accent);
-    // The mitre slit.
-    c.drawLine(
-      const Offset(57, 22),
-      const Offset(65, 34),
-      Paint()
-        ..color = _cream
-        ..strokeWidth = 2.4
-        ..strokeCap = StrokeCap.round,
-    );
-    return const _Face(
-      cx: 50,
-      eyeY: 46,
-      mouthY: 68,
-      eyeGap: 8.5,
-      mustache: true,
-    );
-  }
-
-  _Face _paintRook(Canvas c, Paint body, Paint outline) {
-    final tower = Path()
-      ..moveTo(28, 80)
-      ..lineTo(30, 30)
-      ..lineTo(70, 30)
-      ..lineTo(72, 80)
-      ..close();
-    c.drawPath(tower, body);
-    final top = Path()
-      ..addRect(const Rect.fromLTRB(24, 24, 76, 32))
-      ..addRect(const Rect.fromLTRB(24, 12, 35, 24))
-      ..addRect(const Rect.fromLTRB(44.5, 12, 55.5, 24))
-      ..addRect(const Rect.fromLTRB(65, 12, 76, 24));
-    c.drawPath(top, body);
-    if (isDark) {
-      c.drawPath(tower, outline);
-      c.drawPath(top, outline);
-    }
-    // Brick joints below the face.
-    final joint = Paint()
-      ..color = _bodyLight
-      ..strokeWidth = 1.4;
-    c.drawLine(const Offset(31, 74), const Offset(69, 74), joint);
-    c.drawLine(const Offset(42, 74), const Offset(42, 80), joint);
-    c.drawLine(const Offset(58, 74), const Offset(58, 80), joint);
-    c.drawRect(const Rect.fromLTRB(24, 28, 76, 31), Paint()..color = accent);
-    return const _Face(
-      cx: 50,
-      eyeY: 48,
-      mouthY: 64,
-      eyeGap: 9,
-      unibrow: true,
-    );
-  }
-
-  _Face _paintQueen(Canvas c, Paint body, Paint outline) {
-    final torso = Path()
-      ..moveTo(30, 80)
-      ..cubicTo(26, 56, 28, 36, 34, 28)
-      ..lineTo(66, 28)
-      ..cubicTo(72, 36, 74, 56, 70, 80)
-      ..close();
-    c.drawPath(torso, body);
-    if (isDark) c.drawPath(torso, outline);
-    // Coronet: five spikes tipped with accent balls.
-    final spikes = Path();
-    const xs = [32.0, 41.0, 50.0, 59.0, 68.0];
-    for (final x in xs) {
-      spikes
-        ..moveTo(x - 4, 30)
-        ..lineTo(x, 16)
-        ..lineTo(x + 4, 30)
-        ..close();
-    }
-    c.drawPath(spikes, body);
-    final ball = Paint()..color = accent;
-    for (final x in xs) {
-      c.drawCircle(Offset(x, 14), 3.2, ball);
-    }
-    return const _Face(cx: 50, eyeY: 48, mouthY: 65, eyeGap: 9, lashes: true);
-  }
-
-  // ---- Face.
-
-  void _paintFace(Canvas c, _Face f) {
-    final stroke = Paint()
-      ..color = _cream
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeCap = StrokeCap.round;
-    final white = Paint()..color = Colors.white;
-    final pupil = Paint()..color = _ink;
-    final cheek = Paint()..color = accent.withValues(alpha: 0.42);
-    final lx = f.cx - f.eyeGap;
-    final rx = f.cx + f.eyeGap;
-    final ey = f.eyeY;
-    final sleepy = piece == BossCharacterPiece.king;
-
-    // Cheeks.
-    if (expression == BossExpression.happy ||
-        expression == BossExpression.angry) {
-      c.drawCircle(Offset(lx - 6, ey + 10), 4, cheek);
-      c.drawCircle(Offset(rx + 6, ey + 10), 4, cheek);
-    }
-
-    // Eyes and brows.
-    switch (expression) {
-      case BossExpression.neutral:
-        for (final x in [lx, rx]) {
-          c.drawOval(
-              Rect.fromCenter(center: Offset(x, ey), width: 10, height: 12),
-              white);
-          c.drawCircle(Offset(x, ey + 1), 2.8, pupil);
-          if (sleepy) {
-            // Heavy lids: a lazy king.
-            c.drawRect(
-              Rect.fromLTRB(x - 6, ey - 7, x + 6, ey),
-              Paint()..color = _body,
-            );
-            c.drawLine(Offset(x - 5, ey), Offset(x + 5, ey), stroke);
-          }
-        }
-        _brows(c, f, stroke, tilt: 0, lift: 0);
-      case BossExpression.happy:
-        for (final x in [lx, rx]) {
-          c.drawArc(
-            Rect.fromCenter(center: Offset(x, ey + 2), width: 10, height: 9),
-            math.pi,
-            math.pi,
-            false,
-            stroke,
-          );
-        }
-        _brows(c, f, stroke, tilt: 0, lift: 3);
-      case BossExpression.angry:
-        for (final x in [lx, rx]) {
-          c.drawOval(
-              Rect.fromCenter(center: Offset(x, ey + 1), width: 10, height: 9),
-              white);
-          c.drawCircle(Offset(x, ey + 2), 2.6, pupil);
-        }
-        _brows(c, f, stroke..strokeWidth = 3.2, tilt: 4, lift: -1);
-        // Anger mark in the accent colour.
-        final mark = Paint()
-          ..color = accent
-          ..strokeWidth = 2.2
-          ..strokeCap = StrokeCap.round;
-        const mx = 76.0;
-        const my = 34.0;
-        c.drawLine(const Offset(mx - 5, my - 2), const Offset(mx - 1, my - 2), mark);
-        c.drawLine(const Offset(mx + 1, my - 2), const Offset(mx + 5, my - 2), mark);
-        c.drawLine(const Offset(mx - 2, my - 6), const Offset(mx - 2, my - 3), mark);
-        c.drawLine(const Offset(mx - 2, my - 1), const Offset(mx - 2, my + 3), mark);
-      case BossExpression.shocked:
-        for (final x in [lx, rx]) {
-          c.drawCircle(Offset(x, ey), 6.6, white);
-          c.drawCircle(Offset(x, ey), 1.9, pupil);
-        }
-        _brows(c, f, stroke, tilt: -2, lift: 6);
-      case BossExpression.defeated:
-        for (final x in [lx, rx]) {
-          c.drawLine(Offset(x - 4, ey - 4), Offset(x + 4, ey + 4), stroke);
-          c.drawLine(Offset(x + 4, ey - 4), Offset(x - 4, ey + 4), stroke);
-        }
-        // A drop of sweat.
-        final drop = Path()
-          ..moveTo(rx + 12, ey - 8)
-          ..quadraticBezierTo(rx + 16, ey - 1, rx + 12, ey + 1)
-          ..quadraticBezierTo(rx + 8, ey - 1, rx + 12, ey - 8)
+    switch (piece) {
+      case BossCharacterPiece.king:
+        // Crossed royal sword behind King silhouette.
+        c.drawLine(
+          const Offset(26, 70),
+          const Offset(74, 18),
+          Paint()
+            ..color = _ink
+            ..strokeWidth = 3.2
+            ..strokeCap = StrokeCap.round,
+        );
+        c.drawLine(const Offset(22, 63), const Offset(32, 72), trim);
+        // King torso & double-tiered royal crown.
+        final torso = Path()
+          ..moveTo(31, 72)
+          ..cubicTo(28, 52, 29, 38, 36, 34)
+          ..lineTo(64, 34)
+          ..cubicTo(71, 38, 72, 52, 69, 72)
           ..close();
-        c.drawPath(drop, Paint()..color = _cream);
-    }
-
-    if (f.lashes && expression != BossExpression.defeated) {
-      final lash = Paint()
-        ..color = _cream
-        ..strokeWidth = 1.6
-        ..strokeCap = StrokeCap.round;
-      c.drawLine(Offset(lx - 6, ey - 5), Offset(lx - 9, ey - 8), lash);
-      c.drawLine(Offset(rx + 6, ey - 5), Offset(rx + 9, ey - 8), lash);
-      c.drawCircle(Offset(rx + 8, f.mouthY - 1), 1.3, Paint()..color = _cream);
-    }
-
-    if (f.mustache) {
-      final m = Path()
-        ..moveTo(f.cx, f.mouthY - 7)
-        ..cubicTo(f.cx - 6, f.mouthY - 11, f.cx - 14, f.mouthY - 6,
-            f.cx - 15, f.mouthY - 10)
-        ..cubicTo(f.cx - 14, f.mouthY - 2, f.cx - 4, f.mouthY - 3, f.cx,
-            f.mouthY - 5)
-        ..cubicTo(f.cx + 4, f.mouthY - 3, f.cx + 14, f.mouthY - 2,
-            f.cx + 15, f.mouthY - 10)
-        ..cubicTo(f.cx + 14, f.mouthY - 6, f.cx + 6, f.mouthY - 11, f.cx,
-            f.mouthY - 7)
-        ..close();
-      c.drawPath(m, Paint()..color = _cream);
-    }
-
-    // Mouth.
-    final my = f.mouthY;
-    final mouthStroke = Paint()
-      ..color = _cream
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeCap = StrokeCap.round;
-    switch (expression) {
-      case BossExpression.neutral:
-        if (sleepy) {
-          c.drawOval(
-            Rect.fromCenter(center: Offset(f.cx, my), width: 5, height: 4),
-            mouthStroke,
-          );
-          _zz(c);
-        } else {
-          c.drawLine(Offset(f.cx - 5, my), Offset(f.cx + 5, my), mouthStroke);
-        }
-      case BossExpression.happy:
-        final smile = Path()
-          ..moveTo(f.cx - 8, my - 2)
-          ..quadraticBezierTo(f.cx, my + 9, f.cx + 8, my - 2)
+        c.drawPath(torso, fill);
+        c.drawPath(torso, outline);
+        final crown = Path()
+          ..moveTo(35, 34)
+          ..lineTo(34, 21)
+          ..lineTo(42, 27)
+          ..lineTo(50, 18)
+          ..lineTo(58, 27)
+          ..lineTo(66, 21)
+          ..lineTo(65, 34)
           ..close();
-        c.drawPath(smile, Paint()..color = accent);
-        c.drawPath(smile, mouthStroke..strokeWidth = 2);
-      case BossExpression.angry:
-        final frown = Path()
-          ..moveTo(f.cx - 7, my + 3)
-          ..quadraticBezierTo(f.cx, my - 4, f.cx + 7, my + 3);
-        c.drawPath(frown, mouthStroke);
-      case BossExpression.shocked:
-        final o =
-            Rect.fromCenter(center: Offset(f.cx, my + 1), width: 8, height: 10);
-        c.drawOval(o, Paint()..color = _ink);
-        c.drawOval(o, mouthStroke..strokeWidth = 2);
-      case BossExpression.defeated:
-        final wave = Path()..moveTo(f.cx - 8, my + 1);
-        for (var i = 0; i < 4; i++) {
-          final x0 = f.cx - 8 + i * 4.0;
-          wave.quadraticBezierTo(x0 + 2, i.isEven ? my - 2 : my + 4, x0 + 4, my + 1);
+        c.drawPath(crown, shade);
+        c.drawPath(crown, outline);
+        c.drawLine(const Offset(50, 18), const Offset(50, 10), outline);
+        c.drawLine(const Offset(46, 13.5), const Offset(54, 13.5), outline);
+        // Crest emblem.
+        final crest = Path()
+          ..moveTo(50, 44)
+          ..lineTo(57, 47.5)
+          ..lineTo(57, 55.5)
+          ..quadraticBezierTo(57, 61, 50, 64)
+          ..quadraticBezierTo(43, 61, 43, 55.5)
+          ..lineTo(43, 47.5)
+          ..close();
+        c.drawPath(crest, Paint()..color = _brass);
+        c.drawPath(crest, outline);
+
+      case BossCharacterPiece.knight:
+        // Classic Staunton Knight with helm crest.
+        final body = Path()
+          ..moveTo(31, 72)
+          ..cubicTo(31, 54, 42, 48, 42, 39)
+          ..lineTo(31, 42)
+          ..cubicTo(24, 42, 24, 34, 31, 28)
+          ..lineTo(39, 17)
+          ..lineTo(43, 12)
+          ..lineTo(47, 17)
+          ..cubicTo(61, 18, 70, 29, 68, 72)
+          ..close();
+        c.drawPath(body, fill);
+        c.drawPath(body, outline);
+        c.drawLine(const Offset(35, 65), const Offset(65, 65), trim);
+        c.drawCircle(
+          const Offset(39, 29),
+          1.8,
+          Paint()..color = isDark ? _ink : _ivory,
+        );
+
+      case BossCharacterPiece.bishop:
+        // Classic Staunton Bishop with mitre finial & brass compass band.
+        c.drawCircle(const Offset(50, 16), 4.2, Paint()..color = _brass);
+        c.drawCircle(const Offset(50, 16), 4.2, outline);
+        final mitre = Path()
+          ..moveTo(50, 20.5)
+          ..cubicTo(68, 28, 70, 52, 64, 72)
+          ..lineTo(36, 72)
+          ..cubicTo(30, 52, 32, 28, 50, 20.5)
+          ..close();
+        c.drawPath(mitre, fill);
+        c.drawPath(mitre, outline);
+        c.drawLine(const Offset(42, 45), const Offset(58, 45), trim);
+        c.drawLine(const Offset(50, 37), const Offset(50, 53), trim);
+
+      case BossCharacterPiece.rook:
+        // Classic Staunton Rook with crenelated parapet & shepherd/guard motif.
+        final tower = Path()
+          ..moveTo(33, 72)
+          ..lineTo(35, 34)
+          ..lineTo(65, 34)
+          ..lineTo(67, 72)
+          ..close();
+        c.drawPath(tower, fill);
+        c.drawPath(tower, outline);
+        final crown = Path()
+          ..moveTo(31, 34)
+          ..lineTo(31, 20)
+          ..lineTo(38, 20)
+          ..lineTo(38, 25)
+          ..lineTo(46, 25)
+          ..lineTo(46, 20)
+          ..lineTo(54, 20)
+          ..lineTo(54, 25)
+          ..lineTo(62, 25)
+          ..lineTo(62, 20)
+          ..lineTo(69, 20)
+          ..lineTo(69, 34)
+          ..close();
+        c.drawPath(crown, shade);
+        c.drawPath(crown, outline);
+        c.drawLine(const Offset(36, 48), const Offset(64, 48), trim);
+        c.drawLine(const Offset(36, 56), const Offset(64, 56), trim);
+
+      case BossCharacterPiece.queen:
+        // Classic Staunton Queen / Bastion Monarch with five-point coronet.
+        final torso = Path()
+          ..moveTo(32, 72)
+          ..cubicTo(29, 52, 31, 36, 36, 31)
+          ..lineTo(64, 31)
+          ..cubicTo(69, 36, 71, 52, 68, 72)
+          ..close();
+        c.drawPath(torso, fill);
+        c.drawPath(torso, outline);
+        final spikes = Path()
+          ..moveTo(32, 31)
+          ..lineTo(29, 19)
+          ..lineTo(40, 27)
+          ..lineTo(43, 15)
+          ..lineTo(50, 26)
+          ..lineTo(57, 15)
+          ..lineTo(60, 27)
+          ..lineTo(71, 19)
+          ..lineTo(68, 31)
+          ..close();
+        c.drawPath(spikes, shade);
+        c.drawPath(spikes, outline);
+        for (final pt in const [
+          Offset(29, 17),
+          Offset(43, 14),
+          Offset(50, 13),
+          Offset(57, 14),
+          Offset(71, 17),
+        ]) {
+          c.drawCircle(pt, 2.3, Paint()..color = _brass);
         }
-        c.drawPath(wave, mouthStroke);
-    }
-  }
-
-  void _brows(Canvas c, _Face f, Paint stroke,
-      {required double tilt, required double lift}) {
-    final y = f.eyeY - 10 - lift;
-    final lx = f.cx - f.eyeGap;
-    final rx = f.cx + f.eyeGap;
-    if (f.unibrow && tilt <= 0) {
-      final p = Paint()
-        ..color = _cream
-        ..strokeWidth = 3.6
-        ..strokeCap = StrokeCap.round;
-      c.drawLine(Offset(lx - 6, y + tilt), Offset(rx + 6, y + tilt), p);
-      return;
-    }
-    // tilt > 0: inner ends down (angry); tilt < 0: inner ends up (worried).
-    c.drawLine(Offset(lx - 5, y - tilt), Offset(lx + 4, y + tilt), stroke);
-    c.drawLine(Offset(rx - 4, y + tilt), Offset(rx + 5, y - tilt), stroke);
-  }
-
-  void _zz(Canvas c) {
-    final p = Paint()
-      ..color = accent
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeJoin = StrokeJoin.round;
-    for (final (x, y, s) in const [(78.0, 30.0, 7.0), (87.0, 20.0, 5.0)]) {
-      final z = Path()
-        ..moveTo(x, y)
-        ..lineTo(x + s, y)
-        ..lineTo(x, y + s)
-        ..lineTo(x + s, y + s);
-      c.drawPath(z, p);
+        c.drawLine(const Offset(35, 58), const Offset(65, 58), trim);
     }
   }
 
@@ -525,24 +364,4 @@ class BossCharacterPainter extends CustomPainter {
       old.expression != expression ||
       old.accent != accent ||
       old.isDark != isDark;
-}
-
-class _Face {
-  const _Face({
-    required this.cx,
-    required this.eyeY,
-    required this.mouthY,
-    required this.eyeGap,
-    this.mustache = false,
-    this.unibrow = false,
-    this.lashes = false,
-  });
-
-  final double cx;
-  final double eyeY;
-  final double mouthY;
-  final double eyeGap;
-  final bool mustache;
-  final bool unibrow;
-  final bool lashes;
 }

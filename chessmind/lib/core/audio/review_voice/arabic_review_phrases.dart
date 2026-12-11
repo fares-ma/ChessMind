@@ -2,7 +2,7 @@
 ///
 /// Every entry is rendered to one offline clip in
 /// `assets/audio/review_voice/ar/` by
-/// `assets/audio/review_voice/_build/build_review_voice.py`, which parses this
+/// `tool/audio/build_arabic_voices.py` / `tool/audio/build_review_voice.py`, which parses this
 /// file (keep the literal `'key': 'text',` entry layout). The English
 /// pack is the imported Lotus Chess 4.0.6 phrase pack; Lotus ships no Arabic
 /// pack, so ChessMind renders its own with the same slot design:
@@ -99,4 +99,98 @@ const Map<String, String> kArabicReviewPhrases = {
   // --- Better move ---
   'b:better': 'كَانَ الْأَفْضَلُ',
   'b:engine_prefers': 'الْمُحَرِّكُ يُفَضِّلُ',
+};
+
+/// Egyptian Arabic (natural coach colloquial) phrase vocabulary of the voiced
+/// game review (`assets/audio/review_voice/ar_eg/`).
+const Map<String, String> kArabicEgyptianReviewPhrases = {
+  // --- Verdicts (one per classification) ---
+  'v:brilliant': 'نقلة عبقريّة!',
+  'v:best': 'أحسن نقلة!',
+  'v:book': 'نقلة معروفة من الكتاب.',
+  'v:theory': 'نقلة من تحضيرك.',
+  'v:good': 'نقلة كويّسة.',
+  'v:inaccuracy': 'نقلة مش دقيقة أوي.',
+  'v:mistake': 'غَلطة!',
+  'v:blunder': 'غَلطة كبيرة!',
+  // --- Piece names (sentence subject) ---
+  'pc:K': 'الملك',
+  'pc:Q': 'الوزير',
+  'pc:R': 'الرُّخّ',
+  'pc:B': 'الفيل',
+  'pc:N': 'الحُصان',
+  'pc:P': 'البيدق',
+  // --- Move connectors ---
+  'm:to': 'على',
+  'm:takes': 'ياكل في',
+  'm:check': 'كِشّ.',
+  'm:mate': 'كِشّ مات!',
+  'm:castle_short': 'تبييت قُصيَّر.',
+  'm:castle_long': 'تبييت طويل.',
+  'm:promo_Q': 'ويترقّى لوزير.',
+  'm:promo_R': 'ويترقّى لرُخّ.',
+  'm:promo_B': 'ويترقّى لفيل.',
+  'm:promo_N': 'ويترقّى لحُصان.',
+  // --- Squares (Latin board letters, Egyptian Arabic numbers) ---
+  'sq:a1': 'إيه واحد', 'sq:a2': 'إيه اتنين', 'sq:a3': 'إيه تلاتة', 'sq:a4': 'إيه أربعة',
+  'sq:a5': 'إيه خمسة', 'sq:a6': 'إيه ستة', 'sq:a7': 'إيه سبعة', 'sq:a8': 'إيه تمانية',
+  'sq:b1': 'بي واحد', 'sq:b2': 'بي اتنين', 'sq:b3': 'بي تلاتة', 'sq:b4': 'بي أربعة',
+  'sq:b5': 'بي خمسة', 'sq:b6': 'بي ستة', 'sq:b7': 'بي سبعة', 'sq:b8': 'بي تمانية',
+  'sq:c1': 'سي واحد', 'sq:c2': 'سي اتنين', 'sq:c3': 'سي تلاتة', 'sq:c4': 'سي أربعة',
+  'sq:c5': 'سي خمسة', 'sq:c6': 'سي ستة', 'sq:c7': 'سي سبعة', 'sq:c8': 'سي تمانية',
+  'sq:d1': 'دي واحد', 'sq:d2': 'دي اتنين', 'sq:d3': 'دي تلاتة', 'sq:d4': 'دي أربعة',
+  'sq:d5': 'دي خمسة', 'sq:d6': 'دي ستة', 'sq:d7': 'دي سبعة', 'sq:d8': 'دي تمانية',
+  'sq:e1': 'إي واحد', 'sq:e2': 'إي اتنين', 'sq:e3': 'إي تلاتة', 'sq:e4': 'إي أربعة',
+  'sq:e5': 'إي خمسة', 'sq:e6': 'إي ستة', 'sq:e7': 'إي سبعة', 'sq:e8': 'إي تمانية',
+  'sq:f1': 'إف واحد', 'sq:f2': 'إف اتنين', 'sq:f3': 'إف تلاتة', 'sq:f4': 'إف أربعة',
+  'sq:f5': 'إف خمسة', 'sq:f6': 'إف ستة', 'sq:f7': 'إف سبعة', 'sq:f8': 'إف تمانية',
+  'sq:g1': 'جي واحد', 'sq:g2': 'جي اتنين', 'sq:g3': 'جي تلاتة', 'sq:g4': 'جي أربعة',
+  'sq:g5': 'جي خمسة', 'sq:g6': 'جي ستة', 'sq:g7': 'جي سبعة', 'sq:g8': 'جي تمانية',
+  'sq:h1': 'إتش واحد', 'sq:h2': 'إتش اتنين', 'sq:h3': 'إتش تلاتة', 'sq:h4': 'إتش أربعة',
+  'sq:h5': 'إتش خمسة', 'sq:h6': 'إتش ستة', 'sq:h7': 'إتش سبعة', 'sq:h8': 'إتش تمانية',
+  // --- What the move does ---
+  'd:misses_mate': 'النقلة دي ضيّعت كِشّ مات إجباري، بس لسه مكسبك موجود.',
+  'd:allows_mate1': 'خلّي بالك، النقلة دي بتسمح بكِشّ مات في نقلة واحدة.',
+  'd:leads_to_mate': 'شكلها طبيعي، بس بتودّي لكِشّ مات',
+  'd:forces_mate': 'النقلة دي بتفرض كِشّ مات',
+  'd:castle_safe': 'التبييت بيأمّن الملك تمام.',
+  'd:castle_connected': 'الملك في أمان، والرُّخّين ربطوا مع بعض.',
+  'd:left_hanging': 'كده القطعة بقت معلّقة من غير حماية.',
+  'd:takes_back': 'ردّيت الأكل بثبات.',
+  'd:wins_queen': 'وبتكسب الوزير!',
+  'd:attacks_Q': 'بتهدّد الوزير في',
+  'd:attacks_R': 'بتهدّد الرُّخّ في',
+  'd:attacks_B': 'بتهدّد الفيل في',
+  'd:attacks_N': 'بتهدّد الحُصان في',
+  'd:also_attacks_Q': 'وكمان بتهدّد الوزير في',
+  'd:also_attacks_R': 'وكمان بتهدّد الرُّخّ في',
+  'd:also_attacks_B': 'وكمان بتهدّد الفيل في',
+  'd:also_attacks_N': 'وكمان بتهدّد الحُصان في',
+  'd:develops': 'نقلة تطوير حلوة للقطعة.',
+  'd:center_space': 'بتاخد مساحة مهمّة في النص.',
+  'd:center_piece': 'القطعة اتمركزت كويّس في وسط الرقعة.',
+  'd:queen_early': 'الوزير خرج بدري أوي في الافتتاح.',
+  'd:open_file': 'القطعة مسكت عمود مفتوح.',
+  'd:half_open_file': 'القطعة مسكت عمود شبه مفتوح.',
+  'd:to_safety': 'بعّدت القطعة عن الخطر.',
+  'd:moves_back': 'رجوع هادي لورا.',
+  'd:exchanges': 'تبديل قِطَع منطقي.',
+  'd:only_move': 'دي النقلة القانونية الوحيدة.',
+  // --- Mate distance ---
+  'n:mate_in_2': 'في نقلتين.',
+  'n:mate_in_3': 'في تلات نقلات.',
+  'n:mate_in_4': 'في أربع نقلات.',
+  'n:mate_in_5': 'في خمس نقلات.',
+  'n:mate_in_6': 'في ست نقلات.',
+  'n:mate_in_7': 'في سبع نقلات.',
+  'n:mate_in_8': 'في تمان نقلات.',
+  'n:mate_in_9': 'في تسع نقلات.',
+  'n:mate_in_10': 'في عشر نقلات.',
+  // --- Evaluation swing ---
+  'e:gives_away_win': 'النقلة دي ضيّعت المكسب من إيدك.',
+  'e:now_won': 'دلوقتي الموقف مكسوب ليك.',
+  'e:not_lost': 'الموقف مبقاش خسران خلاص.',
+  // --- Better move ---
+  'b:better': 'كان الأحسن',
+  'b:engine_prefers': 'المحرّك بيفضّل',
 };

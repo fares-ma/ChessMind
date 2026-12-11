@@ -1,0 +1,41 @@
+name: Build Rust Android Native Libraries
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feat/lotus-qa-content-wave]
+    paths:
+      - 'chessmind/native/chessmind_rs/**'
+
+jobs:
+  build-android-rust:
+    name: Test & Build libchessmind_rs.so (arm64-v8a & armeabi-v7a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: android-actions/setup-android@v3
+      - name: Install NDK 28
+        run: sdkmanager --install "ndk;28.2.13676358"
+      - name: Run cargo test
+        working-directory: chessmind/native/chessmind_rs
+        run: cargo test --release --verbose
+      - name: Cross-compile Android .so with 16KB alignment
+        working-directory: chessmind/native/chessmind_rs
+        run: |
+          NDK_TOOLCHAIN="${ANDROID_HOME}/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_TOOLCHAIN}/aarch64-linux-android24-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="${NDK_TOOLCHAIN}/armv7a-linux-androideabi24-clang"
+          cargo build --release --target aarch64-linux-android
+          cargo build --release --target armv7-linux-androideabi
+          readelf -l target/aarch64-linux-android/release/libchessmind_rs.so | grep -A1 LOAD
+          mkdir -p out/arm64-v8a out/armeabi-v7a
+          cp target/aarch64-linux-android/release/libchessmind_rs.so out/arm64-v8a/
+          cp target/armv7-linux-androideabi/release/libchessmind_rs.so out/armeabi-v7a/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chessmind-rs-android-jnilibs
+          path: chessmind/native/chessmind_rs/out/

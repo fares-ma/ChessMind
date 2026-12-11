@@ -1,9 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <g fill="#ffffff" stroke="#111827" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M22.5 8.5l4 4-4 4-4-4z"/>
-    <path d="M18.5 18.5c-2.2 1.2-3 3.3-2 5.2l-3.8 11.8h19.6l-3.8-11.8c1-1.9.2-4-2-5.2h-8z"/>
-    <path d="M10.5 39h24v-3.5h-24V39z"/>
-    <path d="M16.5 23.5l6 2.5 6-2.5M15 28.5l7.5 3 7.5-3" fill="none" stroke-width="1.25"/>
+  <!-- Classic Staunton Pawn with horned iron helm/visor (الجحفل / Locust Pawn) -->
+  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Horned crest on helm -->
+    <path d="M16.5 14 C14.5 11 15 8.5 17 7.5 C16.5 10 17.5 11.5 19.2 12.5" fill="#E3D5BE"/>
+    <path d="M28.5 14 C30.5 11 30 8.5 28 7.5 C28.5 10 27.5 11.5 25.8 12.5" fill="#E3D5BE"/>
+    <!-- Classic Staunton Pawn head & armored collar -->
+    <circle cx="22.5" cy="14" r="5"/>
+    <path d="M17.5 18.8 C15 20.5 15 23.8 17.5 25 C15 27 13.5 31 12.8 35 H32.2 C31.5 31 30 27 27.5 25 C30 23.8 30 20.5 27.5 18.8 Z"/>
+    <rect x="10.5" y="35" width="24" height="4" rx="1.2" fill="#E3D5BE"/>
+    <!-- Visor slit -->
+    <path d="M18.8 14.5 H26.2" fill="none" stroke="#8C6D32" stroke-width="1.5"/>
+    <path d="M17.5 24.8 H27.5" fill="none" stroke-width="1.2"/>
   </g>
-  <polygon points="22.5,11 24.1,12.5 22.5,14 20.9,12.5" fill="#1e293b"/>
 </svg>

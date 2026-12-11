@@ -162,6 +162,7 @@ void main() {
         'assets/audio/voice/en/',
         'assets/audio/review_voice/en/',
         'assets/audio/review_voice/ar/',
+        'assets/audio/review_voice/ar_eg/',
       ]) {
         expect(pubspec, contains('- $dir'), reason: '$dir not bundled');
       }

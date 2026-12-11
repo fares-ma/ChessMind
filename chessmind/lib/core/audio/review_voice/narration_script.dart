@@ -24,11 +24,13 @@ class NarrationLine {
 class NarrationScript {
   const NarrationScript({required this.lang, required this.lines});
 
-  /// `en` / `ar`.
+  /// `en` / `ar` / `ar_eg`.
   final String lang;
   final List<NarrationLine> lines;
 
-  bool get isArabic => lang == 'ar';
+  bool get isArabic => lang == 'ar' || lang == 'ar_eg';
+
+  bool get isEgyptian => lang == 'ar_eg';
 
   bool get isEmpty => lines.isEmpty;
 
@@ -62,9 +64,10 @@ class NarrationScript {
 /// the line keeps its caption text but is skipped by the clip player, so a
 /// sentence is either spoken completely or not at all (never half a sentence).
 class NarrationLineBuilder {
-  NarrationLineBuilder(this._has);
+  NarrationLineBuilder(this._has, {this.arabicEgyptian = false});
 
   final bool Function(String key) _has;
+  final bool arabicEgyptian;
   final StringBuffer _text = StringBuffer();
   final List<String> _keys = [];
   bool _voiced = true;
@@ -159,9 +162,13 @@ class NarrationLineBuilder {
     return this;
   }
 
-  /// A literal clip of the Arabic pack ([kArabicReviewPhrases]).
-  NarrationLineBuilder ar(String key) {
-    final text = kArabicReviewPhrases[key];
+  /// A literal clip of the Arabic pack ([kArabicReviewPhrases] /
+  /// [kArabicEgyptianReviewPhrases]).
+  NarrationLineBuilder ar(String key, {bool? egyptian}) {
+    final useEgyptian = egyptian ?? arabicEgyptian;
+    final text = useEgyptian
+        ? (kArabicEgyptianReviewPhrases[key] ?? kArabicReviewPhrases[key])
+        : kArabicReviewPhrases[key];
     if (text == null) {
       _voiced = false;
       return this;

@@ -218,8 +218,25 @@ class AppColors {
     if (contrast(bg, fg) >= minRatio) return bg;
     final towards = fg.computeLuminance() > 0.5 ? Colors.black : Colors.white;
     var c = bg;
-    for (var i = 1; i <= 20 && contrast(c, fg) < minRatio; i++) {
+    for (var i = 1; i <= 25 && contrast(c, fg) < minRatio; i++) {
       c = Color.lerp(bg, towards, i * 0.04)!;
+    }
+    return c;
+  }
+
+  /// Ensures an accent foreground [fg] is readable on [surface] (WCAG AA 4.5:1).
+  static Color ensureForegroundContrast(
+    Color fg,
+    Color surface, {
+    double minRatio = 4.5,
+  }) {
+    if (contrast(fg, surface) >= minRatio) return fg;
+    final towards = surface.computeLuminance() > 0.5
+        ? const Color(0xFF0A1219)
+        : Colors.white;
+    var c = fg;
+    for (var i = 1; i <= 25 && contrast(c, surface) < minRatio; i++) {
+      c = Color.lerp(fg, towards, i * 0.04)!;
     }
     return c;
   }
@@ -516,6 +533,9 @@ class AppTheme {
 
   static const _tabularFeatures = [FontFeature.tabularFigures()];
 
+  static List<FontVariation>? _interWeight(String fontFamily, double weight) =>
+      fontFamily == 'Inter' ? [FontVariation.weight(weight)] : null;
+
   static TextTheme _buildTextTheme(
     TextTheme base,
     Color textColor,
@@ -535,6 +555,7 @@ class AppTheme {
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w700,
+            fontVariations: _interWeight(fontFamily, 700),
             letterSpacing: -0.3,
             color: textColor,
           ),
@@ -542,6 +563,7 @@ class AppTheme {
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w700,
+            fontVariations: _interWeight(fontFamily, 700),
             letterSpacing: -0.2,
             color: textColor,
           ),
@@ -549,18 +571,21 @@ class AppTheme {
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w600,
+            fontVariations: _interWeight(fontFamily, 600),
             color: textColor,
           ),
           titleSmall: base.titleSmall?.copyWith(
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w600,
+            fontVariations: _interWeight(fontFamily, 600),
             color: textColor,
           ),
           bodyLarge: base.bodyLarge?.copyWith(
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w500,
+            fontVariations: _interWeight(fontFamily, 500),
             fontFeatures: _tabularFeatures,
             color: textColor,
           ),
@@ -568,6 +593,7 @@ class AppTheme {
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w400,
+            fontVariations: _interWeight(fontFamily, 400),
             fontFeatures: _tabularFeatures,
             color: textColor,
           ),
@@ -575,6 +601,7 @@ class AppTheme {
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w400,
+            fontVariations: _interWeight(fontFamily, 400),
             fontFeatures: _tabularFeatures,
             color: mutedColor,
           ),
@@ -582,6 +609,7 @@ class AppTheme {
             fontFamily: fontFamily,
             fontFamilyFallback: fontFamilyFallback,
             fontWeight: FontWeight.w600,
+            fontVariations: _interWeight(fontFamily, 600),
             fontFeatures: _tabularFeatures,
             color: textColor,
           ),
@@ -605,8 +633,16 @@ class AppTheme {
     final primaryFont = isArabic ? 'Cairo' : 'Inter';
     final fallbackFonts =
         isArabic ? const ['Inter', 'sans-serif'] : const ['Cairo', 'sans-serif'];
+    final railSelectedColor = AppColors.ensureForegroundContrast(
+      accent.primary,
+      AppColors.darkBg,
+    );
     final scheme = ColorScheme.dark(
-      primary: accent.primary,
+      primary: AppColors.ensureForegroundContrast(
+        accent.primary,
+        AppColors.darkSurface,
+        minRatio: 4.5,
+      ),
       onPrimary: accent.onPrimary,
       secondary: accent.secondary,
       onSecondary: const Color(0xFF061B0D),
@@ -690,7 +726,7 @@ class AppTheme {
         backgroundColor: AppColors.darkBg,
         indicatorColor: accent.primary.withValues(alpha: 0.14),
         selectedIconTheme: IconThemeData(
-          color: accent.primary,
+          color: railSelectedColor,
           size: 22,
         ),
         unselectedIconTheme: const IconThemeData(
@@ -702,7 +738,8 @@ class AppTheme {
           fontFamilyFallback: fallbackFonts,
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
-          color: accent.primary,
+          fontVariations: _interWeight(primaryFont, 700),
+          color: railSelectedColor,
         ),
         unselectedLabelTextStyle: TextStyle(
           fontFamily: primaryFont,
@@ -824,8 +861,13 @@ class AppTheme {
     final primaryFont = isArabic ? 'Cairo' : 'Inter';
     final fallbackFonts =
         isArabic ? const ['Inter', 'sans-serif'] : const ['Cairo', 'sans-serif'];
+    final lightPrimary = AppColors.ensureForegroundContrast(
+      accent.primaryDark,
+      AppColors.lightSurface,
+      minRatio: 4.5,
+    );
     final scheme = ColorScheme.light(
-      primary: accent.primaryDark,
+      primary: lightPrimary,
       onPrimary: Colors.white,
       secondary: accent.secondary,
       onSecondary: const Color(0xFF061B0D),
@@ -911,9 +953,9 @@ class AppTheme {
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: AppColors.lightBg,
-        indicatorColor: accent.primaryDark.withValues(alpha: 0.12),
+        indicatorColor: lightPrimary.withValues(alpha: 0.14),
         selectedIconTheme: IconThemeData(
-          color: accent.primaryDark,
+          color: lightPrimary,
           size: 22,
         ),
         unselectedIconTheme: const IconThemeData(
@@ -925,13 +967,15 @@ class AppTheme {
           fontFamilyFallback: fallbackFonts,
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
-          color: accent.primaryDark,
+          fontVariations: _interWeight(primaryFont, 700),
+          color: lightPrimary,
         ),
         unselectedLabelTextStyle: TextStyle(
           fontFamily: primaryFont,
           fontFamilyFallback: fallbackFonts,
           fontSize: 11,
           fontWeight: FontWeight.w500,
+          fontVariations: _interWeight(primaryFont, 500),
           color: AppColors.lightTextMuted,
         ),
       ),

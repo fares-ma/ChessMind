@@ -45,9 +45,7 @@ $cachePaths = @(
     (Join-Path $chessmindDir 'build\test_cache'),
     (Join-Path $chessmindDir 'build'),
     (Join-Path $chessmindDir '.dart_tool'),
-    (Join-Path $chessmindDir 'android\.gradle'),
-    (Join-Path $repoRoot 'e2e_tests\flutter_e2e\build'),
-    (Join-Path $repoRoot 'e2e_tests\flutter_e2e\.dart_tool')
+    (Join-Path $chessmindDir 'android\.gradle')
 )
 
 foreach ($path in $cachePaths) {
@@ -57,7 +55,7 @@ foreach ($path in $cachePaths) {
     }
 }
 
-foreach ($pubDir in @($chessmindDir, (Join-Path $repoRoot 'e2e_tests\flutter_e2e'))) {
+foreach ($pubDir in @($chessmindDir)) {
     if (Test-Path -LiteralPath (Join-Path $pubDir 'pubspec.yaml')) {
         Push-Location $pubDir
         try {

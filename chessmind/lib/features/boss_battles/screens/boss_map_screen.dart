@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/motion/app_motion.dart';
 import '../../../core/storage/app_storage.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/lotus_components.dart';
@@ -194,21 +195,32 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            for (final stage in BossCatalog.stages) ...[
-              _BossStageCard(
-                stage: stage,
-                progress: stats.bossProgress[stage.id.wire] ??
-                    BossStageProgress(unlocked: stage.order == 1),
-                isUnlocked: freePlay || stats.isBossStageUnlocked(stage.id.wire),
-                isArabic: isAr,
-                onTap: () => _openStageSheet(
-                  context,
-                  stage: stage,
-                  progress: stats.bossProgress[stage.id.wire] ??
-                      BossStageProgress(unlocked: stage.order == 1),
-                  isUnlocked:
-                      freePlay || stats.isBossStageUnlocked(stage.id.wire),
-                  isArabic: isAr,
+            for (var i = 0; i < BossCatalog.stages.length; i++) ...[
+              StaggeredEntrance(
+                index: i,
+                child: TactilePress(
+                  pressedScale: 0.975,
+                  child: _BossStageCard(
+                    stage: BossCatalog.stages[i],
+                    progress: stats.bossProgress[BossCatalog.stages[i].id.wire] ??
+                        BossStageProgress(
+                            unlocked: BossCatalog.stages[i].order == 1),
+                    isUnlocked: freePlay ||
+                        stats.isBossStageUnlocked(BossCatalog.stages[i].id.wire),
+                    isArabic: isAr,
+                    onTap: () => _openStageSheet(
+                      context,
+                      stage: BossCatalog.stages[i],
+                      progress:
+                          stats.bossProgress[BossCatalog.stages[i].id.wire] ??
+                              BossStageProgress(
+                                  unlocked: BossCatalog.stages[i].order == 1),
+                      isUnlocked: freePlay ||
+                          stats.isBossStageUnlocked(
+                              BossCatalog.stages[i].id.wire),
+                      isArabic: isAr,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -357,7 +369,7 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                     body: stage.archetype(isArabic),
                   ),
                   const SizedBox(height: 18),
-                  LotusSegmentedTabs(
+                  AnimatedSlidingPillTabs(
                     labels: isArabic
                         ? const ['سهل', 'متوسط', 'صعب']
                         : const ['Easy', 'Medium', 'Hard'],

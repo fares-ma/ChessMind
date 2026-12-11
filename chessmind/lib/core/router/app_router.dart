@@ -33,6 +33,7 @@ import '../../features/train/mistake_flashcards_screen.dart';
 import '../../features/train/placement_test_screen.dart';
 import '../../features/train/playout_and_position_lab_screen.dart';
 import '../../features/train/train_home_screen.dart';
+import '../motion/app_motion.dart';
 import '../storage/app_storage.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_widgets.dart';
@@ -88,53 +89,62 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/account',
-        builder: (_, _) => const AccountHubScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.sheetPage(state: state, child: const AccountHubScreen()),
       ),
       GoRoute(
         path: '/coach-report',
-        builder: (_, _) => const CoachReportScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.sheetPage(state: state, child: const CoachReportScreen()),
       ),
       GoRoute(
         path: '/account-auth',
-        builder: (_, state) => AccountAuthScreen(
-          initialMode: switch (state.uri.queryParameters['mode']) {
-            'register' => 1,
-            'recover' => 2,
-            _ => 0,
-          },
+        pageBuilder: (_, state) => AppMotion.sheetPage(
+          state: state,
+          child: AccountAuthScreen(
+            initialMode: switch (state.uri.queryParameters['mode']) {
+              'register' => 1,
+              'recover' => 2,
+              _ => 0,
+            },
+          ),
         ),
       ),
       GoRoute(
-        path: '/puzzles',
-        builder: (_, _) => const PuzzlesScreen(),
-      ),
-      GoRoute(
         path: '/puzzles/theme/:theme',
-        builder: (_, state) => PuzzleThemeLinkScreen(
-          themeId: state.pathParameters['theme'] ?? '',
+        pageBuilder: (_, state) => AppMotion.matchPage(
+          state: state,
+          child: PuzzleThemeLinkScreen(
+            themeId: state.pathParameters['theme'] ?? '',
+          ),
         ),
       ),
       GoRoute(
         path: '/post-game',
-        builder: (_, _) => const PostGameScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.matchPage(state: state, child: const PostGameScreen()),
       ),
       GoRoute(
         path: '/flash-positions',
-        builder: (_, _) => const FlashPositionsScreen(),
+        pageBuilder: (_, state) => AppMotion.drillPage(
+          state: state,
+          child: const FlashPositionsScreen(),
+        ),
       ),
       GoRoute(
         path: '/opening-tree',
-        builder: (_, _) => const OpeningTreeScreen(),
+        pageBuilder: (_, state) => AppMotion.drillPage(
+          state: state,
+          child: const OpeningTreeScreen(),
+        ),
       ),
-      // True Lotus 3-Tab Navigation Shell:
-      // 0: المسار (Learn / Snake Path) | 1: اللعب (Play) | 2: المباريات (Games)
-      // Profile / Account sits cleanly as a circular avatar button in the top bar.
+      // 4-Tab Morphing Navigation Shell:
+      // 0: تعلّم (Learn) | 1: ألغاز (Puzzles) | 2: العب (Play) | 3: مباريات (Games)
+      // Profile / Account sits cleanly in the top bar.
       StatefulShellRoute(
         builder: (context, state, navigationShell) {
           return _MainShell(navigationShell: navigationShell);
         },
-        // Same state preservation as `.indexedStack`, plus a short
-        // fade-through when switching tabs (instant under reduce motion).
         navigatorContainerBuilder: (context, navigationShell, children) =>
             FadeThroughBranchContainer(
               currentIndex: navigationShell.currentIndex,
@@ -146,6 +156,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/train',
                 builder: (_, _) => const TrainHomeScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/puzzles',
+                builder: (_, _) => const PuzzlesScreen(inShell: true),
               ),
             ],
           ),
@@ -169,69 +187,98 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/learn',
-        builder: (_, _) => const LearnHubScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.drillPage(state: state, child: const LearnHubScreen()),
       ),
       GoRoute(
         path: '/profile',
-        builder: (_, _) => const ProfileScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.sheetPage(state: state, child: const ProfileScreen()),
       ),
       GoRoute(
         path: '/settings',
-        builder: (_, _) => const SettingsScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.sheetPage(state: state, child: const SettingsScreen()),
       ),
       GoRoute(
         path: '/diagnostics',
-        builder: (_, _) => const AppDiagnosticsScreen(),
+        pageBuilder: (_, state) => AppMotion.sheetPage(
+          state: state,
+          child: const AppDiagnosticsScreen(),
+        ),
       ),
       GoRoute(
         path: '/courses',
-        builder: (_, _) => const CoursesScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.drillPage(state: state, child: const CoursesScreen()),
       ),
       GoRoute(
         path: '/openings',
-        builder: (_, _) => const OpeningsScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.drillPage(state: state, child: const OpeningsScreen()),
       ),
       GoRoute(
         path: '/endgames',
-        builder: (_, _) => const EndgamesScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.drillPage(state: state, child: const EndgamesScreen()),
       ),
       GoRoute(
         path: '/placement',
-        builder: (_, _) => const PlacementTestScreen(),
+        pageBuilder: (_, state) => AppMotion.drillPage(
+          state: state,
+          child: const PlacementTestScreen(),
+        ),
       ),
       GoRoute(
         path: '/roadmap',
-        builder: (_, _) => const LearningRoadmapScreen(),
+        pageBuilder: (_, state) => AppMotion.sheetPage(
+          state: state,
+          child: const LearningRoadmapScreen(),
+        ),
       ),
       GoRoute(
         path: '/flashcards',
-        builder: (_, _) => const MistakeFlashcardsScreen(),
+        pageBuilder: (_, state) => AppMotion.drillPage(
+          state: state,
+          child: const MistakeFlashcardsScreen(),
+        ),
       ),
       GoRoute(
         path: '/playout',
-        builder: (_, _) => const PlayoutScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.drillPage(state: state, child: const PlayoutScreen()),
       ),
       GoRoute(
         path: '/position-lab',
-        builder: (_, _) => const PositionAnalyzerScreen(),
+        pageBuilder: (_, state) => AppMotion.drillPage(
+          state: state,
+          child: const PositionAnalyzerScreen(),
+        ),
       ),
       GoRoute(
         path: '/board-vision',
-        builder: (_, _) => const BoardVisionScreen(),
+        pageBuilder: (_, state) => AppMotion.drillPage(
+          state: state,
+          child: const BoardVisionScreen(),
+        ),
       ),
       GoRoute(
         path: '/rank-test',
-        builder: (_, _) => const RankTestScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.drillPage(state: state, child: const RankTestScreen()),
       ),
       GoRoute(
         path: '/multiplayer',
-        builder: (_, _) => const MultiplayerScreen(),
+        pageBuilder: (_, state) => AppMotion.matchPage(
+          state: state,
+          child: const MultiplayerScreen(),
+        ),
       ),
       GoRoute(
         path: '/boss-battles',
         // Deep link: /boss-battles?stage=<stageId>[&difficulty=<tier>]
         // opens that stage's sheet on the map (used by friend challenges).
-        builder: (_, state) {
+        pageBuilder: (_, state) {
           final rawStage = state.uri.queryParameters['stage'];
           final rawDiff = state.uri.queryParameters['difficulty'];
           final stage = rawStage == null
@@ -244,10 +291,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               : BossDifficulty.values
                   .where((d) => d.wire == rawDiff.trim())
                   .firstOrNull;
-          return BossMapScreen(
-            key: ValueKey('boss-map-${stage?.wire}-${diff?.wire}'),
-            initialStage: stage,
-            initialDifficulty: diff,
+          return AppMotion.matchPage(
+            state: state,
+            child: BossMapScreen(
+              key: ValueKey('boss-map-${stage?.wire}-${diff?.wire}'),
+              initialStage: stage,
+              initialDifficulty: diff,
+            ),
           );
         },
       ),
@@ -267,19 +317,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           }
           return null;
         },
-        builder: (_, state) {
+        pageBuilder: (_, state) {
           final stageId = BossStageId.fromWire(
             state.pathParameters['stageId'] ?? 'hex_king',
           );
           final diff = BossDifficulty.fromWire(
             state.uri.queryParameters['difficulty'] ?? 'easy',
           );
-          return BossBattleScreen(stageId: stageId, difficulty: diff);
+          return AppMotion.matchPage(
+            state: state,
+            child: BossBattleScreen(stageId: stageId, difficulty: diff),
+          );
         },
       ),
       GoRoute(
         path: '/social',
-        builder: (_, _) => const SocialScreen(),
+        pageBuilder: (_, state) =>
+            AppMotion.sheetPage(state: state, child: const SocialScreen()),
       ),
       GoRoute(
         path: '/auth/lichess',
@@ -340,91 +394,36 @@ class _MainShell extends ConsumerWidget {
     final width = MediaQuery.sizeOf(context).width;
     final useSlimRail = width >= 720;
 
-    final tabLabels = isAr
-        ? const ['تعلّم', 'العب', 'مباريات']
-        : const ['Learn', 'Play', 'Games'];
-
-    // Lotus Chess 4.0.6 tab glyphs (assets/icons/tab_bar/*_solid.svg),
-    // tinted by the bar's selected / unselected icon theme.
-    const tabIcons = [
-      ('assets/icons/tab_bar/learn_solid.svg', Icons.route_rounded),
-      ('assets/icons/tab_bar/play_solid.svg', Icons.sports_esports_rounded),
-      ('assets/icons/tab_bar/games_solid.svg', Icons.insert_chart_rounded),
+    final navItems = [
+      FloatingNavTabItem(
+        label: isAr ? 'تعلّم' : 'Learn',
+        icon: Icons.school_outlined,
+        selectedIcon: Icons.school_rounded,
+      ),
+      FloatingNavTabItem(
+        label: isAr ? 'ألغاز' : 'Puzzles',
+        icon: Icons.extension_outlined,
+        selectedIcon: Icons.extension_rounded,
+      ),
+      FloatingNavTabItem(
+        label: isAr ? 'العب' : 'Play',
+        icon: Icons.sports_esports_outlined,
+        selectedIcon: Icons.sports_esports_rounded,
+      ),
+      FloatingNavTabItem(
+        label: isAr ? 'مباريات' : 'Games',
+        icon: Icons.analytics_outlined,
+        selectedIcon: Icons.analytics_rounded,
+      ),
     ];
 
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     Widget? bottomBar;
     if (!useSlimRail) {
-      // Lotus-style floating pill: three calm items, the selected one sits
-      // on a soft grey capsule. No glass blur, no colour fills.
-      final onSurface = theme.colorScheme.onSurface;
-      bottomBar = SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-              borderRadius: BorderRadius.circular(30),
-              border: Border.all(
-                color: onSurface.withValues(alpha: isDark ? 0.08 : 0.06),
-                width: 0.8,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
-                  blurRadius: 18,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(30),
-              child: NavigationBarTheme(
-                data: NavigationBarThemeData(
-                  height: 60,
-                  backgroundColor: Colors.transparent,
-                  surfaceTintColor: Colors.transparent,
-                  indicatorColor: onSurface.withValues(alpha: 0.07),
-                  indicatorShape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  labelBehavior:
-                      NavigationDestinationLabelBehavior.alwaysShow,
-                  labelTextStyle: WidgetStateProperty.resolveWith(
-                    (states) => TextStyle(
-                      fontSize: 11,
-                      fontWeight: states.contains(WidgetState.selected)
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                      color: states.contains(WidgetState.selected)
-                          ? onSurface
-                          : onSurface.withValues(alpha: 0.45),
-                    ),
-                  ),
-                ),
-                child: NavigationBar(
-                  elevation: 0,
-                  selectedIndex: navigationShell.currentIndex,
-                  onDestinationSelected: _onSelectBranch,
-                  destinations: List.generate(3, (i) {
-                    return NavigationDestination(
-                      icon: ShellTabIcon(
-                          asset: tabIcons[i].$1, fallback: tabIcons[i].$2),
-                      selectedIcon: ShellTabIcon(
-                        asset: tabIcons[i].$1,
-                        fallback: tabIcons[i].$2,
-                        selected: true,
-                      ),
-                      label: tabLabels[i],
-                    );
-                  }),
-                ),
-              ),
-            ),
-          ),
-        ),
+      bottomBar = FloatingGlassNavBar(
+        items: navItems,
+        selectedIndex: navigationShell.currentIndex,
+        onSelected: _onSelectBranch,
+        reduceMotion: settings.reduceVisualEffects,
       );
     }
 
@@ -476,18 +475,11 @@ class _MainShell extends ConsumerWidget {
                     ),
                   ),
                 ),
-                destinations: List.generate(3, (i) {
+                destinations: List.generate(navItems.length, (i) {
                   return NavigationRailDestination(
-                    icon: ShellTabIcon(
-                      asset: tabIcons[i].$1,
-                      fallback: tabIcons[i].$2,
-                    ),
-                    selectedIcon: ShellTabIcon(
-                      asset: tabIcons[i].$1,
-                      fallback: tabIcons[i].$2,
-                      selected: true,
-                    ),
-                    label: Text(tabLabels[i]),
+                    icon: Icon(navItems[i].icon),
+                    selectedIcon: Icon(navItems[i].selectedIcon),
+                    label: Text(navItems[i].label),
                   );
                 }),
               ),

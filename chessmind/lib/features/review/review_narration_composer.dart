@@ -33,18 +33,21 @@ class ReviewNarrationComposer {
     AnalyzedMove move, {
     AnalyzedMove? previous,
     required bool isArabic,
+    bool coachEgyptian = false,
     required bool Function(String key) has,
     VerdictConfidence? confidence,
   }) {
     final f = _Facts.of(move, previous);
     if (f == null) {
-      return NarrationScript(lang: isArabic ? 'ar' : 'en', lines: const []);
+      final lang = isArabic ? (coachEgyptian ? 'ar_eg' : 'ar') : 'en';
+      return NarrationScript(lang: lang, lines: const []);
     }
     final conf = confidence ?? move.confidence;
     final withheld = ReviewConfidence.isJudgement(move.classification) &&
         conf != VerdictConfidence.confident;
     return isArabic
-        ? _arabic(move, f, has, withheld: withheld)
+        ? _arabic(move, f, has,
+            withheld: withheld, coachEgyptian: coachEgyptian)
         : _english(move, f, has, withheld: withheld);
   }
 
@@ -279,9 +282,11 @@ class ReviewNarrationComposer {
     _Facts f,
     bool Function(String) has, {
     bool withheld = false,
+    bool coachEgyptian = false,
   }) {
     final lines = <NarrationLine>[];
-    NarrationLineBuilder b() => NarrationLineBuilder(has);
+    NarrationLineBuilder b() =>
+        NarrationLineBuilder(has, arabicEgyptian: coachEgyptian);
 
     void add(NarrationLine line) {
       if (line.voiced) lines.add(line);
@@ -378,7 +383,10 @@ class ReviewNarrationComposer {
       final lead = move.ply.isEven ? 'b:better' : 'b:engine_prefers';
       add(_arMove(b().ar(lead), best).build());
     }
-    return NarrationScript(lang: 'ar', lines: lines);
+    return NarrationScript(
+      lang: coachEgyptian ? 'ar_eg' : 'ar',
+      lines: lines,
+    );
   }
 
   /// `piece إلى|يأخذ في square [promotion] [كش|كش مات]` or castling.

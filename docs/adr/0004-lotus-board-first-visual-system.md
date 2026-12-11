@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (navigation tab count superseded by ADR-0011)
 ---
 
 # Lotus-Inspired Warm Board-First Visual System with Customizable Accent Themes

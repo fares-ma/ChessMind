@@ -47,7 +47,7 @@ class ReviewVoicePack {
     this.source = '',
   });
 
-  /// Pack language folder (`en` / `ar`).
+  /// Pack language folder (`en` / `ar` / `ar_eg`).
   final String lang;
 
   /// Sample rate of every clip (44100).

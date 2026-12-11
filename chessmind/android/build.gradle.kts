@@ -12,6 +12,18 @@ val newBuildDir: Directory =
 rootProject.layout.buildDirectory.value(newBuildDir)
 
 subprojects {
+    buildscript {
+        configurations.matching { it.name == "classpath" }.configureEach {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "com.android.tools.build" &&
+                    requested.name == "gradle" &&
+                    requested.version == "8.13.2"
+                ) {
+                    useVersion("8.13.1")
+                }
+            }
+        }
+    }
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }

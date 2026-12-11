@@ -354,9 +354,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   void initState() {
     super.initState();
     _voiceCoach = ref.read(voiceCoachProvider);
-    // Warm both review voice indexes so the first narration starts at once.
+    // Warm all review voice indexes so the first narration starts at once.
     ReviewVoicePack.load('en').ignore();
     ReviewVoicePack.load('ar').ignore();
+    ReviewVoicePack.load('ar_eg').ignore();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final review = ref.read(reviewControllerProvider);
@@ -497,13 +498,20 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     required bool isArabic,
   }) async {
     if (ply <= 0 || ply > report.moves.length) return null;
-    final pack = await ReviewVoicePack.load(isArabic ? 'ar' : 'en');
+    final egyptian = isArabic && ref.read(settingsProvider).coachEgyptian;
+    final pack = isArabic
+        ? (egyptian
+            ? (await ReviewVoicePack.load('ar_eg') ??
+                await ReviewVoicePack.load('ar'))
+            : await ReviewVoicePack.load('ar'))
+        : await ReviewVoicePack.load('en');
     if (pack == null) return null;
     final move = report.moves[ply - 1];
     return ReviewNarrationComposer.compose(
       move,
       previous: ply >= 2 ? report.moves[ply - 2] : null,
       isArabic: isArabic,
+      coachEgyptian: egyptian,
       has: pack.has,
       confidence: _confidenceOf(report, move),
     );

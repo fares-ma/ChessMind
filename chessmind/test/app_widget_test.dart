@@ -1,5 +1,6 @@
 import 'package:chessmind/core/engine/chess_engine_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
+import 'package:chessmind/core/widgets/shell_transitions.dart';
 import 'package:chessmind/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets(
-      'renders Lotus 3-tab shell (Learn/Snake Path, Play, Games) with top Profile icon in Arabic (RTL) and English (LTR) on Phone',
+      'renders 4-tab shell (Learn, Puzzles, Play, Games) with top Profile icon in Arabic (RTL) and English (LTR) on Phone',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -32,21 +33,25 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
 
-    // Lotus 3-tab bottom bar on Phone (official Lotus Arabic terminology)
-    final navBar = find.byType(NavigationBar);
+    // 4-tab custom floating glass bottom bar on Phone
+    final navBar = find.byType(FloatingGlassNavBar);
     expect(navBar, findsOneWidget);
     expect(find.descendant(of: navBar, matching: find.text('تعلّم')), findsOneWidget);
+    expect(find.descendant(of: navBar, matching: find.text('ألغاز')), findsOneWidget);
     expect(find.descendant(of: navBar, matching: find.text('العب')), findsOneWidget);
     expect(find.descendant(of: navBar, matching: find.text('مباريات')), findsOneWidget);
 
-    // Lotus mode pills & Snake Path "ابدأ" bubble
+    // 3 Learn sub-tabs & Snake Path "ابدأ" bubble
     expect(find.text('الأساسيات'), findsOneWidget);
     expect(find.text('الافتتاحيات'), findsOneWidget);
-    expect(find.text('ألغاز'), findsOneWidget);
     expect(find.text('نهايات'), findsOneWidget);
     expect(find.text('ابدأ'), findsOneWidget);
 
-    // Navigate through Play and Games
+    // Navigate through Puzzles, Play, and Games
+    await tester.tap(find.descendant(of: navBar, matching: find.text('ألغاز')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('puzzles_start')), findsOneWidget);
+
     await tester.tap(find.descendant(of: navBar, matching: find.text('العب')));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.add_circle_outline_rounded), findsOneWidget);
@@ -55,7 +60,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('استيراد PGN'), findsWidgets);
 
-    // Open Account via top Profile avatar icon -> Toggle to English
+    // Return to Learn tab -> Open Account via top Profile avatar icon -> Toggle to English
+    await tester.tap(find.descendant(of: navBar, matching: find.text('تعلّم')));
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.byIcon(Icons.person_outline_rounded).first);
     await tester.pumpAndSettle();
 
@@ -67,6 +74,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.descendant(of: navBar, matching: find.text('Learn')), findsOneWidget);
+    expect(find.descendant(of: navBar, matching: find.text('Puzzles')), findsOneWidget);
     expect(find.descendant(of: navBar, matching: find.text('Play')), findsOneWidget);
     expect(find.descendant(of: navBar, matching: find.text('Games')), findsOneWidget);
   });

@@ -69,7 +69,7 @@ class BossCatalog {
     BossStageMeta(
       id: BossStageId.hexKing,
       order: 1,
-      nameAr: 'الدّاهية',
+      nameAr: 'الداهية',
       nameEn: 'Gambit',
       subtitleAr: 'درع 2 HP يأكل القطع المحمية ويسحب الخصوم ويستدعي حرساً كل أكلتين',
       subtitleEn: '2-HP armored monarch capturing defended foes, pulling targets & summoning',
@@ -107,7 +107,7 @@ class BossCatalog {
     BossStageMeta(
       id: BossStageId.alienPawn,
       order: 2,
-      nameAr: 'الجراد',
+      nameAr: 'الجحفل',
       nameEn: 'Locust',
       subtitleAr: 'يبدأ بفردين ويتضاعف لـ 14 مع ترقية فورية لطليعة خارقة كل 3 أكلات',
       subtitleEn: 'Starts as twins, swarms to 14 & unlocks instant vanguard mutation every 3 kills',
@@ -130,7 +130,7 @@ class BossCatalog {
           icon: Icons.workspaces_rounded,
           titleAr: 'زحف السرب والطفرة الفورية',
           titleEn: 'Hive March & Instant Mutate',
-          bodyAr: 'زحف السرب يقدّم جميع جنود السرب دفعة واحدة كل 3 أدوار، وكل 3 أكلات تشحن طفرة لترقية أي جندي فوراً لطليعة خارقة.',
+          bodyAr: 'زحف السرب يقدّم جميع بيادق السرب دفعة واحدة كل 3 أدوار، وكل 3 أكلات تشحن طفرة لترقية أي بيدق فوراً لطليعة خارقة.',
           bodyEn: 'Hive March advances every Locust together every 3 turns; every 3 kills charges Instant Mutate to evolve any pawn on the spot.',
         ),
         BossBriefingPoint(
@@ -183,7 +183,7 @@ class BossCatalog {
     BossStageMeta(
       id: BossStageId.alienUfo,
       order: 4,
-      nameAr: 'الرّاعي',
+      nameAr: 'الراعي',
       nameEn: 'Shepherd',
       subtitleAr: 'شعاع مسخ يُخفي القطع خلال دورين مع تبديل الأبعاد وإنقاذ الملك',
       subtitleEn: '2-turn abduction beam, dimensional Warp Swap & emergency rescue',
@@ -221,7 +221,7 @@ class BossCatalog {
     BossStageMeta(
       id: BossStageId.theWall,
       order: 5,
-      nameAr: 'الكاسح',
+      nameAr: 'الجدار',
       nameEn: 'Juggernaut',
       subtitleAr: 'حصن مدرع بـ 6 HP يدفع ويسحق الخصوم مع تعزيزات متصاعدة',
       subtitleEn: '6-HP armored full-rank bastion crushing foes with escalating upgrades',
@@ -235,7 +235,7 @@ class BossCatalog {
       briefingPoints: [
         BossBriefingPoint(
           icon: Icons.view_week_rounded,
-          titleAr: 'الحصن الكاسح (6 HP)',
+          titleAr: 'الحصن المنيع (6 HP)',
           titleEn: 'Full-Rank Bastion (6 HP)',
           bodyAr: 'كيان مدرع بعرض الصف كله (6 HP): يتقدم أو يتراجع لدفع القطع وسحق الأعداء عند الحافة.',
           bodyEn: 'One 8-square 6-HP fortress: advances or retreats, pushing chains and crushing foes at the edge.',
@@ -293,11 +293,11 @@ class BossCatalog {
         BossPieceKind.hexBishop => isAr ? 'فيل السحر' : 'Hex Bishop',
         BossPieceKind.hexRook => isAr ? 'رخ السحر' : 'Hex Rook',
         BossPieceKind.hexQueen => isAr ? 'وزير السحر' : 'Hex Queen',
-        BossPieceKind.alienPawn => isAr ? 'جندي فضائي' : 'Alien Pawn',
-        BossPieceKind.alienBeast => isAr ? 'وحش فضائي' : 'Alien Beast',
-        BossPieceKind.arcaneBoss => isAr ? 'الساحر الزعيم' : 'Arcane Boss',
-        BossPieceKind.alienUfo => isAr ? 'الطبق الطائر' : 'UFO',
-        BossPieceKind.cow => isAr ? 'بقرة' : 'Cow',
+        BossPieceKind.alienPawn => isAr ? 'بيدق الجحفل' : 'Locust Pawn',
+        BossPieceKind.alienBeast => isAr ? 'طليعة الجحفل' : 'Vanguard Beast',
+        BossPieceKind.arcaneBoss => isAr ? 'الخيميائي' : 'Alchemist',
+        BossPieceKind.alienUfo => isAr ? 'الراعي' : 'Shepherd',
+        BossPieceKind.cow => isAr ? 'تمثال خشبي' : 'Carved Figurine',
         BossPieceKind.wallSegment => isAr ? 'جدار' : 'Wall',
         BossPieceKind.spearKnight => isAr ? 'فارس الرمح' : 'Spear Knight',
         BossPieceKind.royalLancer => isAr ? 'الرمّاح الملكي' : 'Royal Lancer',

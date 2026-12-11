@@ -60,9 +60,25 @@ _Avoid_: Course list, dashboard feed, module accordion
 A themed chapter within a Learning Path grouped beneath a full-width colored header banner.
 _Avoid_: Stage card, unit box
 
+**Coach Register**:
+One of three linguistic voices used across coaching feedback, boss dialogue, and narration: Simplified Fusha Arabic, Egyptian Colloquial Arabic, or English.
+_Avoid_: TTS preset, raw locale
+
 **Move Classification**:
-The seven-tier post-game move quality taxonomy (`Your Theory`, `Only Move`, `Best Move`, `Good Move`, `Inaccuracy`, `Mistake`, `Blunder`).
-_Avoid_: Centipawn bucket, brilliant tag
+The post-game move quality taxonomy (`Brilliant`, `Great`, `Your Theory`, `Only Move`, `Best Move`, `Good Move`, `Inaccuracy`, `Mistake`, `Blunder`), where `Brilliant` requires a verified sound sacrifice.
+_Avoid_: Centipawn bucket, unverified praise
+
+**Review Confidence**:
+An explicit certainty indicator attached to an engine or coach explanation signaling whether the underlying Stockfish evaluation is decisive, sharp, or uncertain.
+_Avoid_: Guess score, raw depth
+
+**Navigation Shell**:
+The primary four-destination application frame (`Learn`, `Puzzles`, `Play`, `Games`) rendered as a floating pill dock on phones and a side rail on wider viewports, with Profile anchored in the top bar.
+_Avoid_: Three-tab bar, hamburger drawer
+
+**Motion System**:
+The unified animation and tactile-feedback layer governing route transitions, morphing navigation pills, staggered card entrances, and physical piece movement while honoring reduced-motion preferences.
+_Avoid_: Ad-hoc timers, decorative glow
 
 ## Packaging, Engine & Deep Training
 
@@ -105,16 +121,28 @@ _Avoid_: Static quiz list
 ## Boss Battles
 
 **Boss Battle**:
-A single-player asymmetric match where the player controls one custom **Boss Piece** (alone or paired with the white king) against a full standard 16-piece black army until legal checkmate.
+A single-player asymmetric match where the player commands a custom **Boss Piece** alongside the white king against a full 16-piece black army led by one of five noble rivals (`الداهية` Gambit, `الجحفل` Locust, `الخيميائي` Alchemist, `الراعي` Shepherd, `الجدار` Juggernaut) until legal checkmate.
 _Avoid_: Boss Mode, Arcade Match, Custom Bot Game
 
 **Boss Piece**:
-The custom-movement, ability-bearing white piece controlled by the player in a Boss Battle stage.
-_Avoid_: Hero Piece, Super Piece, Fairy Piece
+The custom-movement, ability-bearing white piece crafted in classic Staunton regalia (such as ornate crowns, swords, shields, or lances) and controlled by the player in a Boss Battle stage.
+_Avoid_: Hero Piece, Super Piece, Fairy Piece, Neon Piece
 
 **Boss Board**:
-The dedicated custom-rule board interface that renders non-standard pieces, multi-square entities, status overlays, and area-of-effect previews while inheriting ChessMind board themes.
+The dedicated custom-rule board interface that renders Staunton-styled custom pieces, multi-square entities, HP badges, status indicators, and physical dash/recoil animations while inheriting ChessMind board themes.
 _Avoid_: Modified chessground, Custom board overlay
+
+**Boss Phase**:
+An escalating stage of resistance (`Phase 1` through `Phase 3`) triggered as the enemy army loses material, sharpening the opponent's tactical play and dialogue.
+_Avoid_: Enrage timer, random buff
+
+**Focus Energy**:
+The tactical resource meter earned through captures and checks during a Boss Battle and spent to activate special abilities under the **Turn Economy**.
+_Avoid_: Mana, arcade stamina
+
+**Post-Battle Rewind**:
+A Boss Battle recovery option allowing the player to jump directly back to their worst mistake in the match and replay the position from that turning point.
+_Avoid_: Unlimited undo, cheat reset
 
 **Boss Engine**:
 The dedicated asymmetric rules validator and Alpha-Beta opponent AI for Boss Battles, running natively in Rust (`chessmind_rs`) with a Dart fallback on Web.
@@ -133,5 +161,5 @@ A standardized temporary or persistent modifier attached to a piece on the Boss 
 _Avoid_: Buff, Debuff, Special flag
 
 **Boss Battle Summary**:
-The dedicated post-match overview card displaying turns survived, captures, abilities used, and earned stars, replacing standard Stockfish game review for asymmetric Boss Battles.
+The dedicated post-match overview card displaying best and worst moves, tactical skill mastery, turns survived, captures, abilities used, earned stars, and **Post-Battle Rewind** entry, replacing standard Stockfish game review for asymmetric Boss Battles.
 _Avoid_: Engine review, Centipawn report

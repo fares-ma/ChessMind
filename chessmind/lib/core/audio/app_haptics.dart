@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,7 +12,25 @@ enum AppHapticKind { selection, light, medium }
 /// UI code used to call [HapticFeedback] directly in many places, which
 /// ignored the "Haptics" setting entirely.
 void appHaptic(WidgetRef ref, [AppHapticKind kind = AppHapticKind.selection]) {
-  if (!ref.read(settingsProvider).hapticsEnabled) return;
+  _triggerIfEnabled(ref.read(settingsProvider).hapticsEnabled, kind);
+}
+
+/// Safe [BuildContext] variant for reusable widgets that may also run inside
+/// standalone widget tests without a `ProviderScope`.
+void appHapticFromContext(
+  BuildContext context, [
+  AppHapticKind kind = AppHapticKind.selection,
+]) {
+  var enabled = false;
+  try {
+    enabled =
+        ProviderScope.containerOf(context, listen: false).read(settingsProvider).hapticsEnabled;
+  } catch (_) {}
+  _triggerIfEnabled(enabled, kind);
+}
+
+void _triggerIfEnabled(bool enabled, AppHapticKind kind) {
+  if (!enabled) return;
   switch (kind) {
     case AppHapticKind.selection:
       HapticFeedback.selectionClick();

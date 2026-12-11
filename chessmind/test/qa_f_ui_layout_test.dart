@@ -1,12 +1,12 @@
 // QA-F: no overflow at 360 dp width and text scale 1.3 (ar RTL + en LTR),
 // tap targets >= 44 dp, celebrations detect + settle, player card renders.
 import 'package:chessmind/core/engine/chess_engine_service.dart';
+import 'package:chessmind/core/motion/app_motion.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
 import 'package:chessmind/core/theme/app_theme.dart';
 import 'package:chessmind/core/widgets/celebration_watcher.dart';
 import 'package:chessmind/core/widgets/chess_board_wrapper.dart';
 import 'package:chessmind/core/widgets/lotus_celebration.dart';
-import 'package:chessmind/core/widgets/lotus_components.dart';
 import 'package:chessmind/core/widgets/shell_transitions.dart';
 import 'package:chessmind/features/profile/player_card_view.dart';
 import 'package:chessmind/features/profile/profile_screen.dart';
@@ -177,7 +177,7 @@ void main() {
         expect(size.height, greaterThanOrEqualTo(44), reason: tip);
       }
       // Pillar tabs are >= 44 dp tall too.
-      final tabs = find.byType(LotusUnderlineTabs);
+      final tabs = find.byType(AnimatedSlidingPillTabs);
       expect(tester.getSize(tabs).height, greaterThanOrEqualTo(44));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 3));

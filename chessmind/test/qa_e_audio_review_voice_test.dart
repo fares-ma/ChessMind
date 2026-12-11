@@ -60,6 +60,7 @@ void main() {
 
   final en = _pack('en');
   final ar = _pack('ar');
+  final arEg = _pack('ar_eg');
 
   group('Lotus EN review voice pack (index format)', () {
     test('3013 clips: 909 prose + 2104 slots, Lotus provenance', () {
@@ -142,9 +143,11 @@ void main() {
       final ref = header(en, en['p:Best Move.']!);
       expect(ref, header(en, en.pause!));
       for (final key in ['v:blunder', 'sq:e4', 'pc:N', 'd:misses_mate']) {
-        expect(header(ar, ar[key]!), ref, reason: key);
+        expect(header(ar, ar[key]!), ref, reason: 'ar:$key');
+        expect(header(arEg, arEg[key]!), ref, reason: 'ar_eg:$key');
       }
       expect(header(ar, ar.pause!), ref);
+      expect(header(arEg, arEg.pause!), ref);
     });
   });
 
@@ -166,6 +169,18 @@ void main() {
       for (final p in 'KQRBNP'.split('')) {
         expect(ar.has('pc:$p'), isTrue);
       }
+    });
+
+    test('every Egyptian Arabic phrase is rendered, offline-generated provenance', () {
+      expect(arEg.source, 'chessmind_generated');
+      expect(arEg.lang, 'ar_eg');
+      for (final key in kArabicEgyptianReviewPhrases.keys) {
+        final c = arEg[key];
+        expect(c, isNotNull, reason: 'missing AR_EG clip $key');
+        expect(File(arEg.assetPath(c!)).existsSync(), isTrue, reason: key);
+        expect(c.samples, greaterThan(44100 * 0.2), reason: 'ar_eg $key too short');
+      }
+      expect(kArabicEgyptianReviewPhrases.keys.toSet(), kArabicReviewPhrases.keys.toSet());
     });
   });
 
@@ -229,6 +244,14 @@ void main() {
       expect(secs, greaterThan(1.5));
       expect(secs, lessThan(12));
       expect(ReviewVoiceSamples.sample(isArabic: true, has: ar.has).fullyVoiced, isTrue);
+      final egSample = ReviewVoiceSamples.sample(
+        isArabic: true,
+        coachEgyptian: true,
+        has: arEg.has,
+      );
+      expect(egSample.lang, 'ar_eg');
+      expect(egSample.isArabic, isTrue);
+      expect(egSample.fullyVoiced, isTrue);
     });
   });
 
@@ -344,11 +367,21 @@ void main() {
           final m = _mk(pos.fen, mv.uci, cls: cls, ply: i + 1, best: alt.uci);
           final s = ReviewNarrationComposer.compose(m, previous: previous, isArabic: false, has: en.has);
           final a = ReviewNarrationComposer.compose(m, previous: previous, isArabic: true, has: ar.has);
+          final ae = ReviewNarrationComposer.compose(
+            m,
+            previous: previous,
+            isArabic: true,
+            coachEgyptian: true,
+            has: arEg.has,
+          );
           expect(s.lines, isNotEmpty, reason: 'EN ${g['id']} ply ${i + 1}');
           expectAllKeysExist(s, en);
           expectAllKeysExist(a, ar);
+          expectAllKeysExist(ae, arEg);
+          expect(ae.lang, 'ar_eg');
           // Arabic always voices verdict + the move itself.
           expect(a.lines.length, greaterThanOrEqualTo(2), reason: 'AR ${sans[i]}');
+          expect(ae.lines.length, greaterThanOrEqualTo(2), reason: 'AR_EG ${sans[i]}');
           if (s.lines.any((l) => l.keys.any((k) => k.startsWith('s:move:') || k.startsWith('s:square:')))) {
             enWithMove++;
           }

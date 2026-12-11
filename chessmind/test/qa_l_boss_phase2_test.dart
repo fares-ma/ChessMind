@@ -121,8 +121,9 @@ void main() {
         namesAr.add(c.nameAr);
         namesEn.add(c.nameEn);
         tactics.add(c.tactic);
-        // Never reuse the old champion names.
-        expect(c.nameEn, isNot(BossCatalog.byId(stage).nameEn));
+        // Unified noble boss titles between BossCharacters and BossCatalog.
+        expect(c.nameEn, BossCatalog.byId(stage).nameEn);
+        expect(c.nameAr, BossCatalog.byId(stage).nameAr);
         for (final t in [
           c.greeting,
           c.tacticIntro,
@@ -690,7 +691,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final c = BossCharacters.forStage(BossStageId.hexKing);
-      expect(find.text('King Snooze'), findsWidgets);
+      expect(find.text('Gambit'), findsWidgets);
       expect(find.text(c.greeting.en), findsOneWidget);
       expect(find.byIcon(Icons.lightbulb_outline_rounded), findsOneWidget);
       expect(find.byIcon(Icons.history_rounded), findsOneWidget);

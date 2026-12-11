@@ -10,11 +10,11 @@ replace or license them.
 | `sfx/` (17 files: `move`, `capture`, `castle`, `check`, `illegal`, `premove`, `low_time`, `game_start`, `game_win`, `game_loss`, `game_draw`, `correct`, `wrong`, `hint`, `lesson_done`, `rank_up`, `streak`) | 16-bit PCM WAV, mono, 44.1 kHz | `lotus_chess_4.0.6`, file `assets/sounds/*.wav`, copied byte for byte |
 | `sfx/boss_*.wav` (10 files) | Boss Battles effects | ChessMind (synthesised) |
 | `voice/{ar,en}/` + `voice/manifest.json` | 60 coach cue clips for each language | ChessMind (`shared/etl/generate_voice_pack.py`, edge-tts: `ar-SA-HamedNeural` and `en-US-AndrewMultilingualNeural`) |
-| `review_voice/en/` | 3,013 phrase clips for the voiced game review | `lotus_chess_4.0.6`, file `assets/review_voice/en/clips.bin` plus `index.json`, split into one file per clip by `review_voice/_build/build_review_voice.py`. The index fields `source`, `source_version` and `source_sha256` record the origin. |
-| `review_voice/ar/` | 129 Arabic phrase clips for the voiced game review | ChessMind (`source: chessmind_generated`), rendered offline with Windows OneCore TTS (Microsoft Hoda) by the same script from `lib/core/audio/review_voice/arabic_review_phrases.dart` |
+| `review_voice/en/` | 3,013 phrase clips for the voiced game review | `lotus_chess_4.0.6`, file `assets/review_voice/en/clips.bin` plus `index.json`, split into one file per clip by `tool/audio/build_review_voice.py`. The index fields `source`, `source_version` and `source_sha256` record the origin. |
+| `review_voice/ar/` | 129 Arabic Fusha phrase clips for the voiced game review | ChessMind (`source: chessmind_generated`), rendered via `edge-tts` (`ar-SA-HamedNeural`) by `tool/audio/build_arabic_voices.py` from `kArabicReviewPhrases` |
+| `review_voice/ar_eg/` | 129 Egyptian Arabic phrase clips for the voiced game review | ChessMind (`source: chessmind_generated`), rendered via `edge-tts` (`ar-EG-ShakirNeural`) by `tool/audio/build_arabic_voices.py` from `kArabicEgyptianReviewPhrases` |
 
-`review_voice/_build/` holds the build tooling. It is not bundled because
-pubspec only lists `review_voice/en/` and `review_voice/ar/`.
+`chessmind/tool/audio/` holds the build tooling outside `assets/`.
 
 ## Lotus review voice format (reverse-engineered)
 

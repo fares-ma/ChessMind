@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/coach/coach_text.dart';
+import '../../../core/motion/app_motion.dart';
 import '../../../core/storage/app_storage.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/lotus_components.dart';
@@ -137,6 +138,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: 4,
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -145,12 +147,12 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                 ui.character.name(isAr),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
               decoration: BoxDecoration(
                 color: surfaceElevated,
                 borderRadius: BorderRadius.circular(10),
@@ -804,7 +806,10 @@ class _AbilityMiniBtn extends StatelessWidget {
         ? theme.colorScheme.onPrimary
         : theme.colorScheme.onSurface;
 
-    return Opacity(
+    return TactilePress(
+      enabled: enabled,
+      pressedScale: 0.94,
+      child: Opacity(
       opacity: enabled ? 1.0 : 0.45,
       child: Material(
         color: active ? primary : surface,
@@ -845,6 +850,7 @@ class _AbilityMiniBtn extends StatelessWidget {
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -874,7 +880,10 @@ class _FocusAbilityButton extends StatelessWidget {
     final surface = isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurface;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final primary = theme.colorScheme.primary;
-    return Tooltip(
+    return TactilePress(
+      enabled: enabled,
+      pressedScale: 0.92,
+      child: Tooltip(
       message: tooltip,
       child: Semantics(
         button: true,
@@ -920,6 +929,7 @@ class _FocusAbilityButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

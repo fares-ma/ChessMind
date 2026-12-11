@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:chessmind/core/engine/chess_engine_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
 import 'package:chessmind/core/theme/app_theme.dart';
+import 'package:chessmind/core/widgets/shell_transitions.dart';
 import 'package:chessmind/features/boss_battles/boss_catalog.dart';
 import 'package:chessmind/features/boss_battles/boss_controller.dart';
 import 'package:chessmind/features/boss_battles/engine/boss_engine_dart.dart';
@@ -632,8 +633,8 @@ void main() {
       expect(find.text('0/15'), findsOneWidget);
       // Phase 2: stage cards are titled by the boss character (the champion
       // name moved to the subtitle).
-      expect(find.text('1. King Snooze'), findsOneWidget);
-      expect(find.text('2. Sir Tumble'), findsOneWidget);
+      expect(find.text('1. Gambit'), findsOneWidget);
+      expect(find.text('2. Locust'), findsOneWidget);
     });
 
     testWidgets('BossBattleScreen enables Undo on Easy and hides it on Hard', (tester) async {
@@ -698,7 +699,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
 
-      final navBar = find.byType(NavigationBar);
+      final navBar = find.byType(FloatingGlassNavBar);
       await tester.tap(find.descendant(of: navBar, matching: find.text('العب')));
       await tester.pumpAndSettle();
 
@@ -783,11 +784,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('5. الملكة دراما'),
+        find.text('5. الجدار'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('5. الملكة دراما'), findsOneWidget);
+      expect(find.text('5. الجدار'), findsOneWidget);
       expect(find.text('قريباً في المرحلة 3'), findsNothing);
 
       // Phone layout in Arabic RTL
@@ -1022,7 +1023,7 @@ void main() {
       expect(prefs.getBool(kBossFreePlayKey), isTrue);
       expect(find.byIcon(Icons.lock_rounded), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('5. Queen Drama'),
+        find.text('5. Juggernaut'),
         300,
         scrollable: find.byType(Scrollable).first,
       );

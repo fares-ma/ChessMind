@@ -71,9 +71,13 @@ class BossBoardWidget extends StatefulWidget {
 }
 
 class _BossBoardWidgetState extends State<BossBoardWidget>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _fxController;
+  late final AnimationController _moveController;
   int? _draggingFrom;
+  int? _animFromSq;
+  int? _animToSq;
+  BossSlot? _animSlot;
 
   @override
   void initState() {
@@ -82,6 +86,10 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
       vsync: this,
       duration: const Duration(milliseconds: 520),
     );
+    _moveController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 210),
+    );
   }
 
   @override
@@ -89,6 +97,25 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
     super.didUpdateWidget(oldWidget);
     if (widget.state != oldWidget.state && _draggingFrom != null) {
       _draggingFrom = null;
+    }
+    final moveChanged = widget.lastMoveFrom != null &&
+        widget.lastMoveTo != null &&
+        (widget.lastMoveFrom != oldWidget.lastMoveFrom ||
+            widget.lastMoveTo != oldWidget.lastMoveTo ||
+            widget.state != oldWidget.state);
+    if (moveChanged && !widget.reduceVisualEffects) {
+      final destSlot = widget.state.board[widget.lastMoveTo!];
+      if (destSlot != null && destSlot.kind != BossPieceKind.wallSegment) {
+        _animFromSq = widget.lastMoveFrom;
+        _animToSq = widget.lastMoveTo;
+        _animSlot = destSlot;
+        _moveController.forward(from: 0);
+      } else {
+        _animSlot = null;
+      }
+    } else if (widget.reduceVisualEffects) {
+      _animSlot = null;
+      _moveController.value = 1;
     }
     if (widget.fxRevision != oldWidget.fxRevision &&
         widget.recentEvents.isNotEmpty &&
@@ -100,6 +127,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
   @override
   void dispose() {
     _fxController.dispose();
+    _moveController.dispose();
     super.dispose();
   }
 
@@ -282,6 +310,81 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                           ),
                         ),
                       ),
+                    ),
+                  ),
+                if (!widget.reduceVisualEffects &&
+                    _animSlot != null &&
+                    _animFromSq != null &&
+                    _animToSq != null)
+                  IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: _moveController,
+                      builder: (context, _) {
+                        if (!_moveController.isAnimating ||
+                            _moveController.value >= 1.0) {
+                          return const SizedBox.shrink();
+                        }
+                        final t = Curves.easeOutCubic
+                            .transform(_moveController.value);
+                        final fromF = _animFromSq! % 8;
+                        final fromR = 7 - (_animFromSq! ~/ 8);
+                        final toF = _animToSq! % 8;
+                        final toR = 7 - (_animToSq! ~/ 8);
+                        final dist = math.max(
+                          (toF - fromF).abs(),
+                          (toR - fromR).abs(),
+                        );
+                        final curX = (fromF + (toF - fromF) * t) * sqSize;
+                        final curY = (fromR + (toR - fromR) * t) * sqSize;
+                        final settleScale = dist >= 2 && t > 0.72
+                            ? 1.0 + math.sin((t - 0.72) / 0.28 * math.pi) * 0.08
+                            : 1.0;
+
+                        Widget pieceAt(double x, double y, double opacity, double sc) =>
+                            Positioned(
+                              left: x,
+                              top: y,
+                              width: sqSize,
+                              height: sqSize,
+                              child: Opacity(
+                                opacity: opacity,
+                                child: Transform.scale(
+                                  scale: sc,
+                                  child: Center(
+                                    child: _PieceGraphic(
+                                      slot: _animSlot!,
+                                      pieceSet: widget.pieceSet,
+                                      size: sqSize * 0.88,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+
+                        return Stack(
+                          children: [
+                            if (dist >= 3) ...[
+                              pieceAt(
+                                (fromF + (toF - fromF) * math.max(0.0, t - 0.20)) *
+                                    sqSize,
+                                (fromR + (toR - fromR) * math.max(0.0, t - 0.20)) *
+                                    sqSize,
+                                0.14 * (1 - t),
+                                0.94,
+                              ),
+                              pieceAt(
+                                (fromF + (toF - fromF) * math.max(0.0, t - 0.10)) *
+                                    sqSize,
+                                (fromR + (toR - fromR) * math.max(0.0, t - 0.10)) *
+                                    sqSize,
+                                0.24 * (1 - t),
+                                0.97,
+                              ),
+                            ],
+                            pieceAt(curX, curY, 1.0, settleScale),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 if (!widget.reduceVisualEffects && widget.recentEvents.isNotEmpty)
@@ -477,13 +580,13 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                             widget.state.arcaneShieldHp > 0)))
                   Center(
                     child: Container(
-                      width: sqSize * 0.90,
-                      height: sqSize * 0.90,
+                      width: sqSize * 0.88,
+                      height: sqSize * 0.88,
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
+                        borderRadius: BorderRadius.circular(sqSize * 0.18),
                         border: Border.all(
-                          color: primary.withValues(alpha: 0.72),
-                          width: 2.0,
+                          color: const Color(0xFF8C6D32).withValues(alpha: 0.72),
+                          width: 1.5,
                         ),
                       ),
                     ),
@@ -517,44 +620,57 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                     ),
                   ),
                 if (visibleSlot != null)
-                  Center(
-                    child: canMovePiece
-                        ? Draggable<int>(
-                            data: sq,
-                            onDragStarted: () =>
-                                setState(() => _draggingFrom = sq),
-                            onDragEnd: (_) =>
-                                setState(() => _draggingFrom = null),
-                            onDraggableCanceled: (_, _) =>
-                                setState(() => _draggingFrom = null),
-                            feedback: SizedBox(
-                              width: sqSize * 1.15,
-                              height: sqSize * 1.15,
-                              child: _PieceGraphic(
-                                slot: visibleSlot,
-                                pieceSet: widget.pieceSet,
-                                size: sqSize * 1.15,
+                  AnimatedBuilder(
+                    animation: _moveController,
+                    builder: (context, child) {
+                      final hideWhileGliding = !widget.reduceVisualEffects &&
+                          _moveController.isAnimating &&
+                          _moveController.value < 1.0 &&
+                          sq == _animToSq &&
+                          _animSlot != null;
+                      return hideWhileGliding
+                          ? const SizedBox.shrink()
+                          : child!;
+                    },
+                    child: Center(
+                      child: canMovePiece
+                          ? Draggable<int>(
+                              data: sq,
+                              onDragStarted: () =>
+                                  setState(() => _draggingFrom = sq),
+                              onDragEnd: (_) =>
+                                  setState(() => _draggingFrom = null),
+                              onDraggableCanceled: (_, _) =>
+                                  setState(() => _draggingFrom = null),
+                              feedback: SizedBox(
+                                width: sqSize * 1.15,
+                                height: sqSize * 1.15,
+                                child: _PieceGraphic(
+                                  slot: visibleSlot,
+                                  pieceSet: widget.pieceSet,
+                                  size: sqSize * 1.15,
+                                ),
                               ),
-                            ),
-                            childWhenDragging: Opacity(
-                              opacity: 0.25,
+                              childWhenDragging: Opacity(
+                                opacity: 0.25,
+                                child: _PieceGraphic(
+                                  slot: visibleSlot,
+                                  pieceSet: widget.pieceSet,
+                                  size: sqSize * 0.88,
+                                ),
+                              ),
                               child: _PieceGraphic(
                                 slot: visibleSlot,
                                 pieceSet: widget.pieceSet,
                                 size: sqSize * 0.88,
                               ),
-                            ),
-                            child: _PieceGraphic(
+                            )
+                          : _PieceGraphic(
                               slot: visibleSlot,
                               pieceSet: widget.pieceSet,
                               size: sqSize * 0.88,
                             ),
-                          )
-                        : _PieceGraphic(
-                            slot: visibleSlot,
-                            pieceSet: widget.pieceSet,
-                            size: sqSize * 0.88,
-                          ),
+                    ),
                   ),
                 if (visibleSlot != null && visibleSlot.isFrozen)
                   Positioned(
@@ -629,39 +745,42 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                             widget.state.arcaneShieldHp > 0)))
                   Positioned(
                     top: 1,
-                    left: 1,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 3.5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xE618181B),
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.28),
-                          width: 0.8,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
                         ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.shield_rounded,
-                            size: math.max(10, sqSize * 0.19),
-                            color: Colors.white,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A1715),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: const Color(0xFFFAF4E8).withValues(alpha: 0.45),
+                            width: 0.8,
                           ),
-                          const SizedBox(width: 2),
-                          Text(
-                            '${visibleSlot.shieldHp > 0 ? visibleSlot.shieldHp : widget.state.arcaneShieldHp}',
-                            style: TextStyle(
-                              fontSize: math.max(10, sqSize * 0.19),
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.shield_rounded,
+                              size: math.max(9, sqSize * 0.17),
+                              color: const Color(0xFFE3D5BE),
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 2),
+                            Text(
+                              '${visibleSlot.shieldHp > 0 ? visibleSlot.shieldHp : widget.state.arcaneShieldHp}',
+                              style: TextStyle(
+                                fontSize: math.max(10, sqSize * 0.19),
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFFFAF4E8),
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1186,16 +1305,11 @@ class _BossVfxPainter extends CustomPainter {
           ev.squares.length >= 2) {
         final p1 = _centerOf(ev.squares[0]);
         final p2 = _centerOf(ev.squares[1]);
-        final outer = Paint()
-          ..color = primary.withValues(alpha: alpha * 0.42)
-          ..strokeWidth = 7
+        final stroke = Paint()
+          ..color = const Color(0xFF8C6D32).withValues(alpha: alpha * 0.82)
+          ..strokeWidth = 2.8
           ..strokeCap = StrokeCap.round;
-        final inner = Paint()
-          ..color = Colors.white.withValues(alpha: alpha * 0.85)
-          ..strokeWidth = 2.5
-          ..strokeCap = StrokeCap.round;
-        canvas.drawLine(p1, Offset.lerp(p1, p2, math.min(1.0, t * 1.6))!, outer);
-        canvas.drawLine(p1, Offset.lerp(p1, p2, math.min(1.0, t * 1.6))!, inner);
+        canvas.drawLine(p1, Offset.lerp(p1, p2, math.min(1.0, t * 1.6))!, stroke);
       } else if (ev.type == 'arcane_blast' && ev.squares.isNotEmpty) {
         final center = ev.squares.first;
         final cf = center % 8;

@@ -3,6 +3,7 @@ import 'dart:io' as io;
 import 'package:chessmind/core/audio/chess_sound_service.dart';
 import 'package:chessmind/core/engine/chess_engine_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
+import 'package:chessmind/core/widgets/shell_transitions.dart';
 import 'package:chessmind/data/courses_data.dart';
 import 'package:chessmind/data/eco_database_loader.dart';
 import 'package:chessmind/data/endgames_data.dart';
@@ -169,7 +170,7 @@ void main() {
   });
 
   group('Responsive UI across Phone & 10-inch Tablet viewports', () {
-    testWidgets('iPhone Portrait (390x844) in Arabic RTL & English LTR uses NavigationBar with zero overflow', (
+    testWidgets('iPhone Portrait (390x844) in Arabic RTL & English LTR uses FloatingGlassNavBar with zero overflow', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(390, 844);
@@ -181,18 +182,14 @@ void main() {
       await tester.pumpWidget(buildApp(arPrefs));
       await tester.pump(const Duration(milliseconds: 250));
 
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(FloatingGlassNavBar), findsOneWidget);
       expect(find.byType(NavigationRail), findsNothing);
       expect(tester.takeException(), isNull);
 
-      final navBar = find.byType(NavigationBar);
+      final navBar = find.byType(FloatingGlassNavBar);
 
-      // Switch Lotus mode pills (Openings, Puzzles, Endgames)
+      // Switch Learn sliding pill tabs (Openings, Endgames)
       await tester.tap(find.text('الافتتاحيات').first);
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.text('ألغاز').first);
       await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
 
@@ -200,7 +197,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
 
-      // Visit Play and Games (3-tab Lotus shell)
+      // Visit Puzzles, Play and Games (4-tab shell)
+      await tester.tap(find.descendant(of: navBar, matching: find.text('ألغاز')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
       await tester.tap(find.descendant(of: navBar, matching: find.text('العب')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -209,7 +210,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      // Open Account via top Profile icon -> Switch to English LTR
+      // Return to Learn and open Account via top Profile icon -> Switch to English LTR
+      await tester.tap(find.descendant(of: navBar, matching: find.text('تعلّم')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.person_outline_rounded).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('اختر اللغة'));
@@ -217,7 +220,7 @@ void main() {
       await tester.pageBack();
       await tester.pump(const Duration(milliseconds: 250));
 
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(FloatingGlassNavBar), findsOneWidget);
       expect(find.byType(NavigationRail), findsNothing);
       expect(tester.takeException(), isNull);
 
@@ -239,7 +242,7 @@ void main() {
 
       final navRail = find.byType(NavigationRail);
       expect(navRail, findsOneWidget);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(FloatingGlassNavBar), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.descendant(of: navRail, matching: find.text('العب')));
@@ -264,7 +267,7 @@ void main() {
 
       final navRailFinder = find.byType(NavigationRail);
       expect(navRailFinder, findsOneWidget);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(FloatingGlassNavBar), findsNothing);
       final railWidget = tester.widget<NavigationRail>(navRailFinder);
       expect(railWidget.extended, isFalse);
       expect(tester.takeException(), isNull);

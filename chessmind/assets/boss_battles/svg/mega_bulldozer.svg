@@ -1,10 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <g fill="#ffffff" stroke="#111827" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M8.5 39h28v-3.5h-28V39z"/>
-    <path d="M11 35.5v-4h23v4H11z"/>
-    <path d="M9.5 14V9h5.5v2.5h5V9h5v2.5h5V9h5.5v5l-3 3.5h-20l-3-3.5z"/>
-    <path d="M12.5 17.5v14h20v-14"/>
-    <path d="M9.5 14h26M16.5 22v9.5M28.5 22v9.5" fill="none"/>
+  <!-- Fortified Staunton Bastion Wall Segment (الجدار / Juggernaut) -->
+  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Crenelated stone battlements -->
+    <path d="M8 14 V9 H14 V12 H19.5 V9 H25.5 V12 H31 V9 H37 V14 L34.5 17.5 H10.5 Z" fill="#E3D5BE"/>
+    <path d="M10.5 17.5 H34.5 V31.5 H10.5 Z"/>
+    <path d="M8 39 H37 V34.5 L34.5 31.5 H10.5 L8 34.5 Z" fill="#E3D5BE"/>
+    <!-- Iron rivets & brass reinforcement band -->
+    <path d="M12.5 23.5 H32.5 M12.5 27 H32.5" fill="none" stroke="#8C6D32" stroke-width="1.4"/>
+    <path d="M18 17.5 V23.5 M27 17.5 V23.5" fill="none" stroke-width="1.2"/>
   </g>
-  <path d="M19.5 31.5v-6a3 3 0 0 1 6 0v6z" fill="#1e293b" stroke="#111827" stroke-width="1.2"/>
 </svg>

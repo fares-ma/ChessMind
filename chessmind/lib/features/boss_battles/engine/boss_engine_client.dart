@@ -1,7 +1,7 @@
 import 'dart:convert';
 import '../../../core/platform/platform_compat.dart';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 
 import '../../../core/native/chessmind_rust_bridge.dart';
 import 'boss_engine_dart.dart';
@@ -9,15 +9,33 @@ import 'boss_models.dart';
 
 /// Unified Boss Engine facade:
 /// - Native (Android / iOS / Windows): uses `chessmind_rs` FFI when `cm_boss_*`
-///   symbols are present in the compiled binary, running AI search inside
-///   `Isolate.run` to guarantee 60fps UI responsiveness.
-/// - Web Wasm or pre-rebuild desktop test environments: transparently falls back
-///   to 1:1 rule-equivalent `BossEngineDart`.
+///   symbols are present AND match the current ABI (`seed` field present in
+///   `BossState` JSON), running AI search inside `Isolate.run` for 60fps UI.
+/// - Web Wasm or pre-rebuild `.so` binaries: transparently falls back to 1:1
+///   rule-equivalent `BossEngineDart`.
 class BossEngineClient {
   const BossEngineClient._();
 
-  static bool get isUsingNativeRust =>
-      !kIsWeb && ChessMindRustBridge.instance.isBossAvailable;
+  static bool? _nativeAbiOk;
+
+  /// Pure check used at startup (and in tests) to reject stale pre-rebuild
+  /// native libraries that lack the `seed` field and Gambit/Wall parity fixes.
+  @visibleForTesting
+  static bool supportsCurrentBossAbi(Map<String, dynamic>? initRaw) {
+    if (initRaw == null || initRaw.containsKey('error')) return false;
+    final stateMap = initRaw['state'];
+    return stateMap is Map<String, dynamic> && stateMap.containsKey('seed');
+  }
+
+  @visibleForTesting
+  static void resetNativeProbeForTest() => _nativeAbiOk = null;
+
+  static bool get isUsingNativeRust {
+    if (kIsWeb || !ChessMindRustBridge.instance.isBossAvailable) return false;
+    return _nativeAbiOk ??= supportsCurrentBossAbi(
+      ChessMindRustBridge.instance.bossInitStage('hex_king', 'easy'),
+    );
+  }
 
   static BossStepResult initStage(
     BossStageId stage,

@@ -741,7 +741,7 @@ class PlayController extends Notifier<PlayState> {
         isBook: ply <= 6 && cpLoss <= 25,
       );
 
-      final classification = rust?.classification ??
+      final rawClassification = rust?.classification ??
           (ply <= 6 && cpLoss <= 25
               ? 'book'
               : (cpLoss <= 15
@@ -751,6 +751,14 @@ class PlayController extends Notifier<PlayState> {
                       : (cpLoss <= 110
                           ? 'inaccuracy'
                           : (cpLoss <= 240 ? 'mistake' : 'blunder')))));
+      // Guard against pre-rebuild native libs classifying checkmate as "great".
+      var classification = rawClassification;
+      if (classification == 'great') {
+        try {
+          final posAfter = Chess.fromSetup(Setup.parseFen(fenAfter));
+          if (posAfter.isCheckmate) classification = 'best';
+        } catch (_) {}
+      }
       final motif = rust?.primaryMotif ?? 'positional';
       // Dart fallback lines only state what the engine measured (the loss),
       // never an advantage that may not exist.

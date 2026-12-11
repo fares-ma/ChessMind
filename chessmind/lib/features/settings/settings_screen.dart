@@ -461,7 +461,7 @@ class SettingsScreen extends ConsumerWidget {
                       icon: Icons.forum_rounded,
                       title: 'لهجة المدرب',
                       subtitle: settings.coachEgyptian
-                          ? 'عامية مصرية (الصوت المسجّل فصحى)'
+                          ? 'عامية مصرية (نص وصوت باللهجة المصرية)'
                           : 'فصحى مبسّطة',
                       trailing: SegmentedButton<bool>(
                         showSelectedIcon: false,
@@ -499,9 +499,16 @@ class SettingsScreen extends ConsumerWidget {
                           : 'The coach narrates your moves with recorded clips, offline',
                       onTap: () async {
                         appHaptic(ref);
-                        final pack = await ReviewVoicePack.load(isAr ? 'ar' : 'en');
+                        final egyptian = isAr && settings.coachEgyptian;
+                        final pack = isAr
+                            ? (egyptian
+                                ? (await ReviewVoicePack.load('ar_eg') ??
+                                    await ReviewVoicePack.load('ar'))
+                                : await ReviewVoicePack.load('ar'))
+                            : await ReviewVoicePack.load('en');
                         final script = ReviewVoiceSamples.sample(
                           isArabic: isAr,
+                          coachEgyptian: egyptian,
                           has: pack?.has ?? (_) => false,
                         );
                         await ref.read(voiceCoachProvider).speakNarration(script);

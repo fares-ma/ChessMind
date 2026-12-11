@@ -1,10 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <g fill="#ffffff" stroke="#111827" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M22.5 6l1.7 3.8L28 8l-1.8 3.8L30 13.5l-3.8 1.7L28 19l-3.8-1.8L22.5 21l-1.7-3.8L17 19l1.8-3.8L15 13.5l3.8-1.7L17 8l3.8 1.8z"/>
-    <path d="M12 29l2.5-9.5 5 5.5 3-5.5 3 5.5 5-5.5L33 29c-6.5-1.4-14.5-1.4-21 0z"/>
-    <path d="M12 29c-.5 2 1 3 1.5 5h18c.5-2 2-3 1.5-5-6.5-1.4-14.5-1.4-21 0z"/>
-    <path d="M10.5 39h24v-3.5c-6.5-1.4-17.5-1.4-24 0V39z"/>
-    <path d="M13 33.5h19" fill="none" stroke-width="1.25"/>
+  <!-- Classic Staunton Queen/Bishop Alchemist with carved mantle & compass seal (الخيميائي) -->
+  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Pointed Staunton mitre-coronet finial -->
+    <circle cx="22.5" cy="7" r="2.2" fill="#8C6D32"/>
+    <path d="M22.5 9.2 C16.5 13 14.5 20.5 16.5 26 H28.5 C30.5 20.5 28.5 13 22.5 9.2 Z"/>
+    <!-- Royal mantle shoulders & pedestal -->
+    <path d="M13 35.5 C13.5 31 15.5 27.5 16.5 26 H28.5 C29.5 27.5 31.5 31 32 35.5 Z"/>
+    <path d="M10.5 39 H34.5 V35.5 C27.5 34.3 17.5 34.3 10.5 35.5 Z" fill="#E3D5BE"/>
+    <path d="M16 26 H29" fill="none" stroke-width="1.3"/>
   </g>
-  <circle cx="22.5" cy="13.5" r="2.2" fill="#1e293b"/>
+  <!-- Engraved brass alchemical seal -->
+  <circle cx="22.5" cy="18.8" r="3.2" fill="none" stroke="#8C6D32" stroke-width="1.35"/>
+  <path d="M22.5 14.5 L25.3 20.5 H19.7 Z" fill="none" stroke="#1A1715" stroke-width="1.15"/>
 </svg>
