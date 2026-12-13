@@ -20,6 +20,24 @@ fn into_c_ptr(s: String) -> *mut c_char {
     }
 }
 
+fn ffi_string<F: FnOnce() -> String>(f: F) -> *mut c_char {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(s) => into_c_ptr(s),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+fn ffi_opt_string<F: FnOnce() -> Option<String>>(f: F) -> *mut c_char {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(Some(s)) => into_c_ptr(s),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+fn ffi_i32<F: FnOnce() -> i32>(f: F) -> i32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(-1)
+}
+
 #[no_mangle]
 pub extern "C" fn cm_abi_version() -> i32 {
     1
@@ -28,23 +46,20 @@ pub extern "C" fn cm_abi_version() -> i32 {
 #[no_mangle]
 pub extern "C" fn cm_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
-        unsafe {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
             let _ = CString::from_raw(ptr);
-        }
+        }));
     }
 }
 
 #[no_mangle]
 pub extern "C" fn cm_cache_open(path_utf8: *const c_char) -> i32 {
-    pos_cache::open_cache(str_from_ptr(path_utf8))
+    ffi_i32(|| pos_cache::open_cache(str_from_ptr(path_utf8)))
 }
 
 #[no_mangle]
 pub extern "C" fn cm_cache_get(fen_utf8: *const c_char) -> *mut c_char {
-    match pos_cache::get_cached(str_from_ptr(fen_utf8)) {
-        Some(json) => into_c_ptr(json),
-        None => std::ptr::null_mut(),
-    }
+    ffi_opt_string(|| pos_cache::get_cached(str_from_ptr(fen_utf8)))
 }
 
 #[no_mangle]
@@ -58,26 +73,28 @@ pub extern "C" fn cm_cache_put(
     pv_utf8: *const c_char,
     depth: i32,
 ) -> i32 {
-    pos_cache::put_cached(
-        str_from_ptr(fen_utf8),
-        eval_cp,
-        has_eval != 0,
-        mate_in,
-        has_mate != 0,
-        str_from_ptr(best_move_utf8),
-        str_from_ptr(pv_utf8),
-        depth.clamp(0, 255) as u8,
-    )
+    ffi_i32(|| {
+        pos_cache::put_cached(
+            str_from_ptr(fen_utf8),
+            eval_cp,
+            has_eval != 0,
+            mate_in,
+            has_mate != 0,
+            str_from_ptr(best_move_utf8),
+            str_from_ptr(pv_utf8),
+            depth.clamp(0, 255) as u8,
+        )
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn cm_cache_flush() -> i32 {
-    pos_cache::flush_cache()
+    ffi_i32(pos_cache::flush_cache)
 }
 
 #[no_mangle]
 pub extern "C" fn cm_cache_stats() -> *mut c_char {
-    into_c_ptr(pos_cache::cache_stats_json())
+    ffi_string(pos_cache::cache_stats_json)
 }
 
 #[no_mangle]
@@ -96,21 +113,22 @@ pub extern "C" fn cm_analyze_move(
     has_mate_after: i32,
     is_book: i32,
 ) -> *mut c_char {
-    let json = move_coach::analyze_move_json(
-        str_from_ptr(fen_before_utf8),
-        str_from_ptr(move_uci_utf8),
-        str_from_ptr(best_move_uci_utf8),
-        eval_before_cp,
-        has_eval_before != 0,
-        mate_before,
-        has_mate_before != 0,
-        eval_after_cp,
-        has_eval_after != 0,
-        mate_after,
-        has_mate_after != 0,
-        is_book != 0,
-    );
-    into_c_ptr(json)
+    ffi_string(|| {
+        move_coach::analyze_move_json(
+            str_from_ptr(fen_before_utf8),
+            str_from_ptr(move_uci_utf8),
+            str_from_ptr(best_move_uci_utf8),
+            eval_before_cp,
+            has_eval_before != 0,
+            mate_before,
+            has_mate_before != 0,
+            eval_after_cp,
+            has_eval_after != 0,
+            mate_after,
+            has_mate_after != 0,
+            is_book != 0,
+        )
+    })
 }
 
 #[no_mangle]
@@ -118,11 +136,12 @@ pub extern "C" fn cm_analyze_games_tsv(
     tsv_utf8: *const c_char,
     username_utf8: *const c_char,
 ) -> *mut c_char {
-    let json = pgn_analytics::analyze_games_tsv_json(
-        str_from_ptr(tsv_utf8),
-        str_from_ptr(username_utf8),
-    );
-    into_c_ptr(json)
+    ffi_string(|| {
+        pgn_analytics::analyze_games_tsv_json(
+            str_from_ptr(tsv_utf8),
+            str_from_ptr(username_utf8),
+        )
+    })
 }
 
 #[no_mangle]
@@ -130,17 +149,14 @@ pub extern "C" fn cm_boss_init_stage(
     stage_utf8: *const c_char,
     difficulty_utf8: *const c_char,
 ) -> *mut c_char {
-    into_c_ptr(boss_engine::init_stage_json(
-        str_from_ptr(stage_utf8),
-        str_from_ptr(difficulty_utf8),
-    ))
+    ffi_string(|| {
+        boss_engine::init_stage_json(str_from_ptr(stage_utf8), str_from_ptr(difficulty_utf8))
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn cm_boss_legal_actions(state_json_utf8: *const c_char) -> *mut c_char {
-    into_c_ptr(boss_engine::legal_actions_json(str_from_ptr(
-        state_json_utf8,
-    )))
+    ffi_string(|| boss_engine::legal_actions_json(str_from_ptr(state_json_utf8)))
 }
 
 #[no_mangle]
@@ -148,10 +164,12 @@ pub extern "C" fn cm_boss_apply_action(
     state_json_utf8: *const c_char,
     action_json_utf8: *const c_char,
 ) -> *mut c_char {
-    into_c_ptr(boss_engine::apply_action_json(
-        str_from_ptr(state_json_utf8),
-        str_from_ptr(action_json_utf8),
-    ))
+    ffi_string(|| {
+        boss_engine::apply_action_json(
+            str_from_ptr(state_json_utf8),
+            str_from_ptr(action_json_utf8),
+        )
+    })
 }
 
 #[no_mangle]
@@ -160,11 +178,13 @@ pub extern "C" fn cm_boss_best_move(
     difficulty_utf8: *const c_char,
     time_budget_ms: i32,
 ) -> *mut c_char {
-    into_c_ptr(boss_engine::best_move_json(
-        str_from_ptr(state_json_utf8),
-        str_from_ptr(difficulty_utf8),
-        time_budget_ms,
-    ))
+    ffi_string(|| {
+        boss_engine::best_move_json(
+            str_from_ptr(state_json_utf8),
+            str_from_ptr(difficulty_utf8),
+            time_budget_ms,
+        )
+    })
 }
 
 #[cfg(test)]
