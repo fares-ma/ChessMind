@@ -46,7 +46,12 @@ jobs:
             echo "Missing CHESSMIND_KEYSTORE_B64 secret" >&2
             exit 1
           fi
-          printf '%s' "${CHESSMIND_KEYSTORE_B64}" | base64 --decode > chessmind/android/app/chessmind-v8-release.jks
+          python3 - <<'PY'
+          import base64, os
+          b64 = "".join(os.environ["CHESSMIND_KEYSTORE_B64"].split())
+          with open("chessmind/android/app/chessmind-v8-release.jks", "wb") as f:
+              f.write(base64.b64decode(b64))
+          PY
           test -s chessmind/android/app/chessmind-v8-release.jks
 
       - name: Install Flutter packages & build signed arm64 APK
