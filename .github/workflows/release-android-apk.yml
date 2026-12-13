@@ -1,0 +1,164 @@
+name: Build & Publish Signed Android Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release git tag (e.g. v9.1.0)'
+        required: true
+        default: 'v9.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-apk:
+    name: Build Signed arm64 APK, Verify 16KB & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK 36 & NDK 28
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Decode release keystore
+        env:
+          CHESSMIND_KEYSTORE_B64: ${{ secrets.CHESSMIND_KEYSTORE_B64 }}
+        run: |
+          if [ -z "${CHESSMIND_KEYSTORE_B64}" ]; then
+            echo "Missing CHESSMIND_KEYSTORE_B64 secret" >&2
+            exit 1
+          fi
+          printf '%s' "${CHESSMIND_KEYSTORE_B64}" | base64 --decode > chessmind/android/app/chessmind-v8-release.jks
+          test -s chessmind/android/app/chessmind-v8-release.jks
+
+      - name: Install Flutter packages & build signed arm64 APK
+        working-directory: chessmind
+        env:
+          CHESSMIND_STORE_PASS: ${{ secrets.CHESSMIND_STORE_PASS }}
+          CHESSMIND_KEY_ALIAS: ${{ secrets.CHESSMIND_KEY_ALIAS }}
+          CHESSMIND_KEY_PASS: ${{ secrets.CHESSMIND_KEY_PASS }}
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+
+      - name: Verify APK signature and 16KB ELF alignment of all arm64 .so libraries
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          APK="chessmind/build/app/outputs/flutter-apk/app-release.apk"
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --print-certs "${APK}"
+
+          python3 - <<'PY'
+          import os, struct, zipfile, sys
+          apk = "chessmind/build/app/outputs/flutter-apk/app-release.apk"
+          bad = []
+          with zipfile.ZipFile(apk) as z:
+              libs = [n for n in z.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]
+              assert libs, "No arm64-v8a .so files found in APK!"
+              for name in sorted(libs):
+                  data = z.read(name)
+                  assert data[:4] == b"\x7fELF" and data[4] == 2, f"{name} is not ELF64"
+                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                  e_phentsize = struct.unpack_from("<H", data, 54)[0]
+                  e_phnum = struct.unpack_from("<H", data, 56)[0]
+                  aligns = []
+                  for i in range(e_phnum):
+                      off = e_phoff + i * e_phentsize
+                      p_type = struct.unpack_from("<I", data, off)[0]
+                      if p_type == 1:  # PT_LOAD
+                          p_align = struct.unpack_from("<Q", data, off + 48)[0]
+                          aligns.append(p_align)
+                  print(f"{name}: PT_LOAD p_align = {[hex(a) for a in aligns]}")
+                  if not aligns or any(a < 0x4000 for a in aligns):
+                      bad.append((name, aligns))
+          if bad:
+              print("ERROR: 4KB-aligned libraries found:", bad, file=sys.stderr)
+              sys.exit(1)
+          print("SUCCESS: All bundled arm64-v8a libraries are >= 16KB ELF aligned.")
+          PY
+
+      - name: Measure exact APK size, update release_meta.json & publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          SRC_APK="chessmind/build/app/outputs/flutter-apk/app-release.apk"
+          OUT_APK="ChessMind-${TAG}-arm64.apk"
+          cp "${SRC_APK}" "${OUT_APK}"
+          SIZE_BYTES=$(stat -c%s "${OUT_APK}")
+          SIZE_MB=$(python3 -c "print(f'{${SIZE_BYTES} / (1024*1024):.1f}')")
+          echo "Built ${OUT_APK}: ${SIZE_BYTES} bytes (${SIZE_MB} MB)"
+
+          python3 - <<PY
+          import json
+          path = "server/release_meta.json"
+          with open(path, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          size_bytes = int("${SIZE_BYTES}")
+          size_mb = "${SIZE_MB}"
+          ver = "${TAG}".lstrip("v")
+          dl_url = f"https://github.com/fares-ma/ChessMind/releases/download/${TAG}/${OUT_APK}"
+          data["version"] = ver
+          data["filename"] = "${OUT_APK}"
+          data["download_url"] = dl_url
+          if "editions" in data and "full" in data["editions"]:
+              data["editions"]["full"]["filename"] = "${OUT_APK}"
+              data["editions"]["full"]["download_path"] = dl_url
+              data["editions"]["full"]["size_bytes"] = size_bytes
+              data["editions"]["full"]["size_mb"] = size_mb
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet server/release_meta.json; then
+            git add server/release_meta.json
+            git commit -m "chore(release): record ${TAG} APK byte size (${SIZE_BYTES} bytes)"
+            git pull --rebase origin main
+            git push origin main
+          fi
+
+          cat > /tmp/release_notes.md <<'EOF'
+          ## ChessMind v9.1.0 — Royal Defenders & AI Overhaul
+
+          ### العربية
+          - **نسخة Android واحدة موحّدة (Full)** بجميع الأصول ومحرك Stockfish + Big NNUE أوفلاين بدون تجزئة.
+          - **دعم Android 16 (API 36)** ومحاذاة **16 KB** لجميع المكتبات الأصلية (`libchessmind_rs.so`) مع حماية `catch_unwind` عبر Rust FFI.
+          - **معارك حماة الملك (Royal Obsidian)**: تصميم موحّد للبطاقات والرقعة، 5 أبطال حماة للملك الأبيض (*الفارس الداهية*، *طليعة الحرس*، *الحكيم الخيميائي*، *الراعي الحارس*، *الجدار الحصين*)، وتأثيرات قتالية وشرح تفاعلي.
+          - **ترقية ذكاء المدرب وخصم الأبطال والافتتاحيات**: إضافة Quiescence Search، إصلاح أسهم «لماذا؟» ونافذة «اسأل المدرب»، دمج كتاب الافتتاحيات الثنائي الكامل (983 ألف موقف)، وإصلاح التبييت والتكرار المتباعد SM-2.
+          - **ترقية السيرفر والموقع**: ترقية المحرك إلى Stockfish 19، تحميل الـ APK مباشرة عبر GitHub Releases، وكاش Cloudflare وبيانات SEO.
+
+          ### English
+          - **Unified Full Android Edition**: Single `arm64-v8a` APK with Stockfish & Big NNUE bundled offline.
+          - **Android 16 (API 36) & 16 KB ELF Page Alignment** across all native libraries, plus `catch_unwind` safety at Rust FFI boundaries.
+          - **Royal Defenders Boss Battles Overhaul**: Unified Royal Obsidian Staunton artwork, 5 heroic defenders (*Royal Gambit*, *Emerald Vanguard*, *Royal Alchemist*, *Royal Shepherd*, *Royal Bastion*), contextual hints, and High-Craft combat VFX.
+          - **Coach, Review & Chess Intelligence Fixes**: Quiescence search + fixed root alpha-beta in Boss Battles, accurate live/review coach FEN & SAN context, BinaryOpeningBook integration in openings training, alternate checkmate acceptance, and canonical castling arrows.
+          - **Server Upgrades**: Stockfish 19 engine pool, fast GitHub Releases download redirects, Cloudflare caching headers, and SEO metadata.
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${OUT_APK}" --clobber
+            gh release edit "${TAG}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
+          else
+            gh release create "${TAG}" "${OUT_APK}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
+          fi
