@@ -1146,7 +1146,7 @@ def test_unified_full_release_manifest_redirects_cache_and_seo() -> None:
         conn = db.connect()
         try:
             conn.execute(
-                "INSERT INTO puzzles(id, fen, moves_uci, rating, themes) VALUES('z99', '8/8/8/8/8/8/8/8 w - - 0 1', 'a1a2', 1200, 'mate')"
+                "INSERT INTO puzzles(id, fen, moves_uci, rating, themes, source) VALUES('z99', '8/8/8/8/8/8/8/8 w - - 0 1', 'a1a2', 1200, 'mate', 'test')"
             )
             conn.commit()
         finally:
