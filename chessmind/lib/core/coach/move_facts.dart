@@ -117,7 +117,8 @@ MoveFacts? moveFactsOf(Position pos, Move? move) {
     capturedSquare = Square.fromCoords(m.to.file, m.from.rank);
   }
   final capturedWasUndefended = capturedSquare != null &&
-      pos.board.attacksTo(capturedSquare, enemy).isEmpty;
+      pos.board.attacksTo(capturedSquare, enemy).isEmpty &&
+      after.board.attacksTo(m.to, enemy).isEmpty;
 
   Role? attacked;
   Square? attackedSquare;

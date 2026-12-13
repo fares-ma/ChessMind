@@ -1,10 +1,7 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/app_edition.dart';
@@ -40,8 +37,6 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
   bool _checkingUpdate = false;
   AppUpdateCheckResult? _updateResult;
   String? _updateError;
-  bool _downloadingNnue = false;
-  double _nnueProgress = 0.0;
 
   @override
   void initState() {
@@ -148,15 +143,11 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
         ? (isAr
               ? 'مستخرج وجاهز (${nnue!.sizeMb.toStringAsFixed(1)} MB)'
               : 'Extracted & ready (${nnue!.sizeMb.toStringAsFixed(1)} MB)')
-        : (!AppEditionConfig.bundleBigNnue
-              ? (isAr
-                    ? 'غير مدمج في النسخة الخفيفة (Lite) — يمكنك تنزيله أدناه أو استخدام Cloud Turbo'
-                    : 'Not bundled in Lite — download on-demand below or use Cloud Turbo')
-              : (nnue == null || _loadingHealth)
-                  ? (isAr ? 'جارٍ الفحص...' : 'Inspecting...')
-                  : (isAr
-                        ? 'مدمج بالأصول وسيُستخرج عند تشغيل المحرك'
-                        : 'Bundled in APK; extracts lazily on engine start'));
+        : (nnue == null || _loadingHealth)
+            ? (isAr ? 'جارٍ الفحص...' : 'Inspecting...')
+            : (isAr
+                  ? 'مدمج بالأصول وسيُستخرج عند تشغيل المحرك'
+                  : 'Bundled in APK; extracts lazily on engine start');
 
     return Scaffold(
       appBar: AppBar(
@@ -352,100 +343,8 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                 icon: Icons.psychology_outlined,
                 title: isAr ? 'شبكة Big NNUE' : 'Big NNUE Network',
                 subtitle: nnueSubtitle,
-                trailingText: (nnue?.extracted == true)
-                    ? 'OK'
-                    : (AppEditionConfig.bundleBigNnue ? 'Full' : 'Lite'),
+                trailingText: (nnue?.extracted == true) ? 'OK' : 'Full',
               ),
-              if (!AppEditionConfig.bundleBigNnue && nnue?.extracted != true)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_downloadingNnue) ...[
-                        LinearProgressIndicator(
-                          value: _nnueProgress > 0 ? _nnueProgress : null,
-                          minHeight: 6,
-                          color: AppColors.emerald,
-                        ),
-                        const SizedBox(height: 6),
-                      ],
-                      OutlinedButton.icon(
-                        onPressed: _downloadingNnue
-                            ? null
-                            : () async {
-                                setState(() {
-                                  _downloadingNnue = true;
-                                  _nnueProgress = 0.0;
-                                });
-                                final base = AppUpdateService.resolveBaseUrl(
-                                  settings.serverBaseUrl,
-                                );
-                                String? expectedSha;
-                                try {
-                                  final mResp = await http
-                                      .get(Uri.parse('$base/v1/nnue/manifest'))
-                                      .timeout(const Duration(seconds: 5));
-                                  if (mResp.statusCode == 200) {
-                                    final mJson = jsonDecode(mResp.body);
-                                    if (mJson is Map) {
-                                      final files = mJson['files'] ?? mJson['networks'];
-                                      if (files is Map && files[_bigNnueFileName] is Map) {
-                                        expectedSha = (files[_bigNnueFileName] as Map)['sha256']?.toString();
-                                      } else if (mJson['sha256'] is String &&
-                                          mJson['filename']?.toString() == _bigNnueFileName) {
-                                        expectedSha = mJson['sha256'] as String;
-                                      }
-                                    }
-                                  }
-                                } catch (_) {}
-                                final ok = await NnueAssetLoader
-                                    .downloadBigNnueFromServer(
-                                  downloadUrl:
-                                      '$base/download/nnue/$_bigNnueFileName',
-                                  fileName: _bigNnueFileName,
-                                  expectedSha256: expectedSha,
-                                  onProgress: (v) {
-                                    if (mounted) {
-                                      setState(() => _nnueProgress = v);
-                                    }
-                                  },
-                                );
-                                if (ok) {
-                                  await ref.read(chessEngineProvider).reload();
-                                }
-                                if (!mounted) return;
-                                setState(() => _downloadingNnue = false);
-                                await _loadHealth();
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      ok
-                                          ? (isAr
-                                                ? 'تم تنزيل وتفعيل Big NNUE على جهازك!'
-                                                : 'Big NNUE downloaded & activated locally!')
-                                          : (isAr
-                                                ? 'تعذّر تنزيل Big NNUE حالياً من السيرفر.'
-                                                : 'Could not download Big NNUE from server.'),
-                                    ),
-                                  ),
-                                );
-                              },
-                        icon: const Icon(Icons.download_for_offline_outlined, size: 18),
-                        label: Text(
-                          _downloadingNnue
-                              ? (isAr
-                                    ? 'جارٍ التنزيل (${(_nnueProgress * 100).round()}%)'
-                                    : 'Downloading (${(_nnueProgress * 100).round()}%)')
-                              : (isAr
-                                    ? 'ترقية Lite: تنزيل Big NNUE (94 MB)'
-                                    : 'Upgrade Lite: Download Big NNUE (94 MB)'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               LotusListRow(
                 icon: Icons.extension_outlined,
                 title: isAr ? 'قاعدة الألغاز SQLite' : 'Offline Puzzles DB',

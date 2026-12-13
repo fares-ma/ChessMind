@@ -1656,9 +1656,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                             AiCoachSheet.show(
                               context,
                               positionContext: AiCoachPositionContext(
-                                fen: curPos.fen,
+                                fen: currentMove?.fenBefore ?? curPos.fen,
                                 playedSan: currentMove?.san,
-                                bestMoveSan: currentMove?.bestMoveUci,
+                                bestMoveSan: currentMove != null
+                                    ? MoveExplainerService.bestSanOf(currentMove)
+                                    : null,
                                 evaluationText: evTxt,
                                 isArabic: isAr,
                               ),

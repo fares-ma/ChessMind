@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0013
 ---
 
 # Dual Android Editions (`Full` & `Lite`) with Strict Release Signing and Android 15/16 Packaging

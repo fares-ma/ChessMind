@@ -121,9 +121,10 @@ void main() {
         namesAr.add(c.nameAr);
         namesEn.add(c.nameEn);
         tactics.add(c.tactic);
-        // Unified noble boss titles between BossCharacters and BossCatalog.
-        expect(c.nameEn, BossCatalog.byId(stage).nameEn);
-        expect(c.nameAr, BossCatalog.byId(stage).nameAr);
+        // Distinct Enemy Army titles match BossCatalog.enemyArmy, distinct from player Champion name.
+        expect(c.nameEn, BossCatalog.byId(stage).enemyArmyEn);
+        expect(c.nameAr, BossCatalog.byId(stage).enemyArmyAr);
+        expect(c.nameEn, isNot(BossCatalog.byId(stage).nameEn));
         for (final t in [
           c.greeting,
           c.tacticIntro,
@@ -616,7 +617,7 @@ void main() {
       expect(ui.lines.single.pieces, [BossPieceKind.hexKing]);
       expect(
         resolveBossLine(ui.lines.single, ui.character, CoachRegister.english),
-        'Ha! I took your Gambit.',
+        'Ha! I took your Royal Gambit.',
       );
 
       ctrl.debugFinishBattle(ui.state.copyWith(
@@ -691,7 +692,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final c = BossCharacters.forStage(BossStageId.hexKing);
-      expect(find.text('Gambit'), findsWidgets);
+      expect(find.text('Royal Gambit'), findsWidgets);
       expect(find.text(c.greeting.en), findsOneWidget);
       expect(find.byIcon(Icons.lightbulb_outline_rounded), findsOneWidget);
       expect(find.byIcon(Icons.history_rounded), findsOneWidget);

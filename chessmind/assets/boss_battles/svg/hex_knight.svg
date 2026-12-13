@@ -1,12 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <!-- Classic Staunton Knight with armored collar & royal crest -->
-  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M 22,10 C 32.5,11 38.5,18 38,38.5 L 15,38.5 C 15,29.5 25,32 23,22"/>
-    <path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10"/>
-    <path d="M 9.5 25.5 A 0.5 0.5 0 1 1 8.5,25.5 A 0.5 0.5 0 1 1 9.5 25.5 z" fill="#1A1715"/>
-    <path d="M 15 15.5 A 0.5 1.5 0 1 1 14,15.5 A 0.5 1.5 0 1 1 15 15.5 z" transform="matrix(0.866,0.5,-0.5,0.866,9.693,-5.173)" fill="#1A1715"/>
-    <path d="M 11,38.5 H 39 V 36 H 11 Z" fill="#E3D5BE"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="iv" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="60%" stop-color="#F2E6D0"/>
+      <stop offset="100%" stop-color="#D4C09E"/>
+    </linearGradient>
+    <linearGradient id="au" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FCE48A"/>
+      <stop offset="50%" stop-color="#D4AF37"/>
+      <stop offset="100%" stop-color="#8A6914"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#iv)" stroke="#141110" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M31 14 C46 15.5 54.5 25.5 54 54.5 H21 C21 42 35.5 45.5 32.5 31"/>
+    <path d="M34 25.5 C34.5 29.6 26 36 22.7 38.3 C18.5 41 18.7 44.5 15.6 44 C14.1 42.6 17.6 39.6 15.6 39.7 C14.2 39.7 15.9 41.4 14.2 42.5 C12.8 42.5 8.5 44 8.5 36.9 C8.5 34 17 19.8 17 19.8 C17 19.8 19.7 17.1 19.9 14.9 C18.8 13.5 19.1 12 19.1 10.6 C20.6 9.2 23.4 14 23.4 14 H26.2 C26.2 14 27.3 11.3 29.7 9.9 C31.1 9.9 31 14 31 14"/>
+    <circle cx="13" cy="36.2" r="0.9" fill="#141110" stroke="none"/>
+    <path d="M15.5 54.5 H55.5 V50.5 H15.5 Z" fill="url(#au)"/>
+    <path d="M24.5 47 C31 45 41 45 49 47" fill="none" stroke="url(#au)" stroke-width="2.2"/>
   </g>
-  <!-- Royal armored collar trim -->
-  <path d="M 17.5,33.2 C 22,31.8 29,31.8 34.5,33.2" fill="none" stroke="#8C6D32" stroke-width="1.6" stroke-linecap="round"/>
 </svg>

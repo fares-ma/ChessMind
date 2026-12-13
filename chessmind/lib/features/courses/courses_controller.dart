@@ -3,6 +3,7 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/courses_data.dart';
@@ -60,8 +61,11 @@ class CoursesState {
         !stepCompleted &&
         currentStep.isInteractive &&
         moveCursor < currentStep.expectedMovesUci.length) {
-      final expected = Move.parse(currentStep.expectedMovesUci[moveCursor]);
-      if (expected is NormalMove) {
+      final expected = canonicalDisplayNormalMove(
+        position,
+        Move.parse(currentStep.expectedMovesUci[moveCursor]),
+      );
+      if (expected != null) {
         result.add(
           Arrow(color: AppColors.emerald, orig: expected.from, dest: expected.to),
         );
@@ -73,7 +77,7 @@ class CoursesState {
   Map<Square, Annotation> get annotations {
     if (stepCompleted && lastMove is NormalMove) {
       return {
-        (lastMove as NormalMove).to: const Annotation(
+        landingSquareOf(position, lastMove as NormalMove): const Annotation(
           symbol: '✓',
           color: AppColors.emerald,
         ),
@@ -220,10 +224,9 @@ class CoursesController extends Notifier<CoursesState> {
     final expectedNorm =
         expectedRaw != null ? _norm(state.position, expectedRaw) : null;
 
-    final isLastExpectedMove = state.moveCursor == expectedMoves.length - 1;
     final isCorrect =
         (expectedNorm != null && playedNorm.uci == expectedNorm.uci) ||
-        (isLastExpectedMove && nextAfterUser.isCheckmate);
+        nextAfterUser.isCheckmate;
 
     final settings = ref.read(settingsProvider);
     final sound = ref.read(soundServiceProvider);

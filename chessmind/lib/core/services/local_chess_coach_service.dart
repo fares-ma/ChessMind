@@ -135,9 +135,22 @@ class LocalChessCoachService {
         '\u2066${topLine != null ? _pvToSan(pos, topLine.pv) : (bestSan ?? '')}\u2069';
     final altPvSan =
         altLine != null ? '\u2066${_pvToSan(pos, altLine.pv, maxPlies: 3)}\u2069' : '';
-    final scoreLabel = topLine?.scoreLabel() ?? context.evaluationText ?? '0.0';
+    final rawEval = topLine?.scoreLabel() ?? context.evaluationText ?? '0.0';
+    final scoreLabel = isArabic
+        ? '$rawEval (منظور الأبيض)'
+        : '$rawEval (White POV)';
 
-    // Detect undefended / hanging pieces of the side to move
+    int pieceVal(Role r) => switch (r) {
+          Role.pawn => 100,
+          Role.knight => 320,
+          Role.bishop => 330,
+          Role.rook => 500,
+          Role.queen => 900,
+          Role.king => 20000,
+        };
+
+    // Detect hanging or under-defended pieces of the side to move (including
+    // pieces attacked by a strictly cheaper enemy piece).
     final enemy = side.opposite;
     final undefendedTargets = <String>[];
     for (final sq in pos.board.bySide(side).squares) {
@@ -146,7 +159,15 @@ class LocalChessCoachService {
       final attackers = pos.board.attacksTo(sq, enemy);
       if (attackers.isNotEmpty) {
         final defenders = pos.board.attacksTo(sq, side);
-        if (defenders.isEmpty) {
+        var minAttacker = 20000;
+        for (final asq in attackers.squares) {
+          final ar = pos.board.roleAt(asq);
+          if (ar != null) {
+            final v = pieceVal(ar);
+            if (v < minAttacker) minAttacker = v;
+          }
+        }
+        if (defenders.isEmpty || minAttacker < pieceVal(role)) {
           undefendedTargets.add(
             isArabic ? '${_roleAr(role)} في ${sq.name}' : '${_roleEn(role)} on ${sq.name}',
           );

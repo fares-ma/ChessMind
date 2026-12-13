@@ -581,6 +581,7 @@ pub fn analyze_move_json(
     let is_sacrifice = moved_attacked_after
         && moved_piece != PieceKind::King
         && moved_piece.value() >= PieceKind::Knight.value()
+        && moved_piece.value() > cap_val + 150
         && (!moved_defended_after
             || moved_piece.value() > min_opp_attacker_val + cap_val + 100);
 
@@ -603,8 +604,11 @@ pub fn analyze_move_json(
             }
         }
     }
-    let is_fork = fork_targets >= 2;
-    let (is_pin, is_skewer) = after.detect_pin_or_skewer(landed_sq, mover, moved_kind_after);
+    let piece_safe = !moved_attacked_after || moved_defended_after || is_sacrifice;
+    let is_fork = piece_safe && fork_targets >= 2;
+    let (raw_pin, raw_skewer) = after.detect_pin_or_skewer(landed_sq, mover, moved_kind_after);
+    let is_pin = piece_safe && raw_pin;
+    let is_skewer = piece_safe && raw_skewer;
 
     // Back-rank pressure: rook/queen lands on opp back rank giving check
     let opp_back_rank = if opp == Color::White { 0 } else { 7 };
@@ -641,17 +645,17 @@ pub fn analyze_move_json(
         ("brilliant", "!!")
     } else if is_best_exact
         && !is_checkmate // a mating move is "best" (huge eval jump is inherent, not "great")
-        && (is_fork || is_pin || is_skewer || is_back_rank || (m_after - m_before >= 180))
+        && (is_fork || is_pin || is_skewer || is_back_rank)
         && wp_loss <= 0.015
     {
         ("great", "!")
     } else if is_best_exact || (wp_loss <= 0.018 && cpl <= 20) {
         ("best", "★")
-    } else if wp_loss <= 0.055 && cpl <= 55 {
+    } else if wp_loss <= 0.055 || cpl <= 45 {
         ("good", "✓")
-    } else if wp_loss <= 0.115 && cpl <= 115 {
+    } else if wp_loss <= 0.115 || cpl <= 95 {
         ("inaccuracy", "?!")
-    } else if wp_loss <= 0.21 && cpl <= 230 {
+    } else if wp_loss <= 0.21 {
         ("mistake", "?")
     } else {
         ("blunder", "??")

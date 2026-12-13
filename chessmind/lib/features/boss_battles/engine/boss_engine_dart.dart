@@ -944,6 +944,8 @@ class BossEngineDart {
           );
           if (dstSq != targetSq) {
             board[targetSq] = null;
+            if (targetSq == 63) blackCastling &= ~1;
+            if (targetSq == 56) blackCastling &= ~2;
           }
           board[dstSq] = pulledSlot;
           events.add(BossVisualEvent(
@@ -1145,6 +1147,8 @@ class BossEngineDart {
                   t.kind != BossPieceKind.king) {
                 gained += t.kind.arcaneEnergyValue;
                 board[nsq] = null;
+                if (nsq == 63) blackCastling &= ~1;
+                if (nsq == 56) blackCastling &= ~2;
                 blasted.add(nsq);
                 destroyed++;
               }
@@ -1200,6 +1204,8 @@ class BossEngineDart {
           frozenTurns: target.frozenTurns,
           cowTurns: 2,
         );
+        if (to == 63) blackCastling &= ~1;
+        if (to == 56) blackCastling &= ~2;
         events.add(BossVisualEvent(
           type: 'tractor_beam',
           squares: [from, to],
@@ -1314,7 +1320,12 @@ class BossEngineDart {
               final cur = board[r * 8 + f];
               if (cur == null) continue;
               if (cur.kind.isRoyal) return null;
-              board[(r - 1) * 8 + f] = cur;
+              final placed = (r == 1 &&
+                      cur.side == BossSide.black &&
+                      cur.kind == BossPieceKind.pawn)
+                  ? cur.copyWith(kind: BossPieceKind.queen)
+                  : cur;
+              board[(r - 1) * 8 + f] = placed;
               board[r * 8 + f] = null;
             }
           }
@@ -1719,6 +1730,7 @@ class BossEngineDart {
       }
       if (abducted.isNotEmpty) {
         next = next.copyWith(board: board);
+        if (isInCheck(next, side)) return null;
         events.add(BossVisualEvent(
           type: 'cow_abduct',
           squares: abducted,
@@ -2093,7 +2105,7 @@ class BossEngineDart {
       BossDifficulty.medium => 3,
       BossDifficulty.hard => 4,
     };
-    final capMs = budgetMs.clamp(25, 220);
+    final capMs = budgetMs.clamp(25, 450);
 
     var bestAct = legal.first;
     var bestEval = 0;
@@ -2103,16 +2115,20 @@ class BossEngineDart {
     for (var d = 1; d <= maxDepth; d++) {
       var iterBest = bestAct;
       var iterScore = -1000000;
+      var rootAlpha = -1000000;
       final scored = <(BossAction, int)>[];
 
       for (final act in legal) {
         final applied = _applyUnchecked(state, act);
         if (applied == null) continue;
+        final childBeta = (difficulty == BossDifficulty.easy || rootAlpha <= -999000)
+            ? 1000000
+            : math.min(1000000, -rootAlpha + 1);
         final res = _negamax(
           applied.$1,
           d - 1,
           -1000000,
-          1000000,
+          childBeta,
           1,
           difficulty,
           sw,
@@ -2124,6 +2140,7 @@ class BossEngineDart {
         if (-res > iterScore) {
           iterScore = -res;
           iterBest = act;
+          rootAlpha = -res;
         }
       }
       if (aborted) break;
@@ -2139,6 +2156,13 @@ class BossEngineDart {
       bestAct = iterBest;
       bestEval = iterScore;
       reachedDepth = d;
+      if (difficulty != BossDifficulty.easy) {
+        final bestIdx = legal.indexOf(bestAct);
+        if (bestIdx > 0) {
+          legal.removeAt(bestIdx);
+          legal.insert(0, bestAct);
+        }
+      }
       if (sw.elapsedMilliseconds >= (capMs * 7) ~/ 10) break;
     }
 
@@ -2161,12 +2185,10 @@ class BossEngineDart {
   /// Fixed search depth for [analyzeBest] / [analyzeAction]. A fixed depth
   /// (no clock) keeps the hint, the move judgement and the after-battle
   /// review identical on every device.
-  static const analysisDepth = 2;
+  static const analysisDepth = 3;
 
-  /// Best action for the side to move at [depth] with the Medium
-  /// (threat-aware) evaluation, and its score in centipawns from the side
-  /// to move. Deterministic: ties keep the first move in search order.
-  /// Returns null when there is no legal action.
+  /// Best action for the side to move at [depth] with full threat & stage
+  /// evaluation (plus quiescence), returning its centipawn score.
   static (BossAction, int)? analyzeBest(
     BossState s, {
     int depth = analysisDepth,
@@ -2185,9 +2207,9 @@ class BossEngineDart {
         applied.$1,
         depth - 1,
         -1000000,
-        -alpha,
+        -alpha + 1,
         1,
-        BossDifficulty.medium,
+        BossDifficulty.hard,
         sw,
         noCap,
         () {},
@@ -2218,7 +2240,7 @@ class BossEngineDart {
       -1000000,
       1000000,
       1,
-      BossDifficulty.medium,
+      BossDifficulty.hard,
       sw,
       1 << 30,
       () {},
@@ -2274,6 +2296,77 @@ class BossEngineDart {
     return cands[(rng >> 1) % cands.length];
   }
 
+  static int _quiescence(
+    BossState s,
+    int alpha,
+    int beta,
+    int qDepth,
+    int ply,
+    BossDifficulty diff,
+    Stopwatch sw,
+    int capMs,
+    void Function() onAbort,
+  ) {
+    if (sw.elapsedMilliseconds >= capMs) {
+      onAbort();
+      return 0;
+    }
+    final legal = legalActionsFast(s);
+    if (legal.isEmpty) {
+      if (s.stage == BossStageId.alienUfo &&
+          !s.mothershipUsed &&
+          s.turn == BossSide.white &&
+          isInCheck(s, BossSide.white) &&
+          s.findKind(BossSide.white, BossPieceKind.alienUfo) != null) {
+        final rescued = _maybeTriggerMothershipSacrifice(s, <BossVisualEvent>[]);
+        if (rescued.mothershipUsed) {
+          return _evaluate(rescued, diff);
+        }
+      }
+      return isInCheck(s, s.turn) ? -90000 + ply : 0;
+    }
+    final stand = _evaluate(s, diff);
+    if (stand >= beta) return beta;
+    var a = alpha < stand ? stand : alpha;
+    if (qDepth <= 0) return a;
+
+    final caps = <BossAction>[
+      for (final act in legal)
+        if ((act.kind == BossActionKind.move &&
+                act.to >= 0 &&
+                s.board[act.to] != null) ||
+            act.kind == BossActionKind.arcaneBlast ||
+            act.kind == BossActionKind.tractorBeam ||
+            act.kind == BossActionKind.wallAdvance ||
+            act.kind == BossActionKind.gravityPull)
+          act,
+    ];
+    caps.sort((x, y) => _scoreOrder(s, y).compareTo(_scoreOrder(s, x)));
+
+    for (final act in caps) {
+      final applied = _applyUnchecked(s, act);
+      if (applied == null) continue;
+      final score = -_quiescence(
+        applied.$1,
+        -beta,
+        -a,
+        qDepth - 1,
+        ply + 1,
+        diff,
+        sw,
+        capMs,
+        onAbort,
+      );
+      if (sw.elapsedMilliseconds >= capMs) {
+        onAbort();
+        return 0;
+      }
+      if (score >= beta) return beta;
+      if (score > a) a = score;
+    }
+    return a;
+  }
+
   static int _negamax(
     BossState s,
     int depth,
@@ -2289,9 +2382,27 @@ class BossEngineDart {
       onAbort();
       return 0;
     }
-    if (depth == 0) return _evaluate(s, diff);
+    if (depth == 0) {
+      return switch (diff) {
+        BossDifficulty.hard =>
+          _quiescence(s, alpha, beta, 3, ply, diff, sw, capMs, onAbort),
+        BossDifficulty.medium =>
+          _quiescence(s, alpha, beta, 2, ply, diff, sw, capMs, onAbort),
+        BossDifficulty.easy => _evaluate(s, diff),
+      };
+    }
     final actions = legalActionsFast(s);
     if (actions.isEmpty) {
+      if (s.stage == BossStageId.alienUfo &&
+          !s.mothershipUsed &&
+          s.turn == BossSide.white &&
+          isInCheck(s, BossSide.white) &&
+          s.findKind(BossSide.white, BossPieceKind.alienUfo) != null) {
+        final rescued = _maybeTriggerMothershipSacrifice(s, <BossVisualEvent>[]);
+        if (rescued.mothershipUsed) {
+          return _negamax(rescued, depth, alpha, beta, ply + 1, diff, sw, capMs, onAbort);
+        }
+      }
       return isInCheck(s, s.turn) ? -90000 + ply : 0;
     }
     actions.sort((a, b) => _scoreOrder(s, b).compareTo(_scoreOrder(s, a)));
@@ -2386,13 +2497,15 @@ class BossEngineDart {
               _ => slot.kind.valueCp,
             }
           : slot.kind.valueCp;
+      final shieldVal = diff == BossDifficulty.easy ? 0 : slot.shieldHp * 180;
       final r = sq ~/ 8;
       final f = sq % 8;
       final center = (3 - math.min<int>((f - 3).abs(), (f - 4).abs())) * 6 +
           (3 - math.min<int>((r - 3).abs(), (r - 4).abs())) * 6;
       if (slot.side == BossSide.black) {
         final frozenPenalty = slot.isFrozen ? val ~/ 3 : 0;
-        score += (val -
+        score += (val +
+                shieldVal -
                 frozenPenalty +
                 (slot.kind != BossPieceKind.king ? center : 0))
             .toInt();
@@ -2405,7 +2518,7 @@ class BossEngineDart {
           score -= (4 - slot.cowTurns) * 35;
         }
       } else {
-        score -= val;
+        score -= val + shieldVal;
         if (slot.kind.isRoyal) whiteKingSq = sq;
         if (slot.kind == BossPieceKind.alienPawn) {
           alienPawns++;
@@ -2414,73 +2527,108 @@ class BossEngineDart {
       }
     }
 
-    if (diff == BossDifficulty.hard) {
-      if (s.stage == BossStageId.alienPawn) {
-        if (alienPawns <= 2) score += (3 - alienPawns) * 140;
-        score -= s.alienCount * 55;
-      }
-      if (s.stage == BossStageId.hexKing && s.queenLeapCd > 0) {
-        score += s.queenLeapCd * 35;
-      }
-      if (s.stage == BossStageId.arcaneBoss) {
-        score -= s.arcaneEnergy * 28;
-        if (s.arcaneShieldHp > 0) score -= 220;
-        if (s.arcaneEnergy >= 10) {
-          for (var i = 0; i < blackPositions.length; i++) {
-            final sq1 = blackPositions[i].$1;
-            for (var j = i + 1; j < blackPositions.length; j++) {
-              final sq2 = blackPositions[j].$1;
-              if (((sq1 % 8) - (sq2 % 8)).abs() <= 2 &&
-                  ((sq1 ~/ 8) - (sq2 ~/ 8)).abs() <= 2) {
-                score -= 35;
-              }
+    final stageScale = switch (diff) {
+      BossDifficulty.easy => 35,
+      BossDifficulty.medium => 70,
+      BossDifficulty.hard => 100,
+    };
+    if (diff != BossDifficulty.easy && s.stage == BossStageId.alienPawn) {
+      if (alienPawns <= 2) score += ((3 - alienPawns) * 140 * stageScale) ~/ 100;
+      score -= (s.alienCount * 55 * stageScale) ~/ 100;
+    }
+    if (diff != BossDifficulty.easy &&
+        s.stage == BossStageId.hexKing &&
+        s.queenLeapCd > 0) {
+      score += (s.queenLeapCd * 35 * stageScale) ~/ 100;
+    }
+    if (diff != BossDifficulty.easy && s.stage == BossStageId.arcaneBoss) {
+      score -= (s.arcaneEnergy * 28 * stageScale) ~/ 100;
+      if (s.arcaneShieldHp > 0) score -= (220 * stageScale) ~/ 100;
+      if (s.arcaneEnergy >= 10) {
+        for (var i = 0; i < blackPositions.length; i++) {
+          final sq1 = blackPositions[i].$1;
+          for (var j = i + 1; j < blackPositions.length; j++) {
+            final sq2 = blackPositions[j].$1;
+            if (((sq1 % 8) - (sq2 % 8)).abs() <= 2 &&
+                ((sq1 ~/ 8) - (sq2 ~/ 8)).abs() <= 2) {
+              score -= (35 * stageScale) ~/ 100;
             }
           }
         }
       }
-      if (s.stage == BossStageId.alienUfo) {
-        final ufoSq = s.findKind(BossSide.white, BossPieceKind.alienUfo);
-        if (ufoSq != null) {
-          for (final (bsq, bslot) in blackPositions) {
-            if (bslot.kind.isTractorConvertible &&
-                _ufoReachesSquare(s.board, ufoSq, bsq)) {
-              score -= bslot.kind.valueCp ~/ 3;
-            }
+    }
+    if (diff != BossDifficulty.easy && s.stage == BossStageId.alienUfo) {
+      final ufoSq = s.findKind(BossSide.white, BossPieceKind.alienUfo);
+      if (ufoSq != null) {
+        for (final (bsq, bslot) in blackPositions) {
+          if (bslot.kind.isTractorConvertible &&
+              _ufoReachesSquare(s.board, ufoSq, bsq)) {
+            score -= (bslot.kind.valueCp * stageScale) ~/ 300;
           }
-        } else {
-          score += 400;
         }
+      } else {
+        score += (400 * stageScale) ~/ 100;
       }
-      if (s.stage == BossStageId.theWall) {
-        if (s.wallHp > 0 && s.wallRank >= 0) {
-          score -= s.wallHp * 110;
-          score -= s.wallRank * 65;
+    }
+    if (s.stage == BossStageId.theWall) {
+      if (s.wallHp > 0 && s.wallRank >= 0) {
+        score -= (s.wallHp * 110 * stageScale) ~/ 100;
+        score -= (s.wallRank * 65 * stageScale) ~/ 100;
+        if (diff != BossDifficulty.easy) {
           for (final (bsq, bslot) in blackPositions) {
             final br = bsq ~/ 8;
             if (bslot.kind == BossPieceKind.knight && br < s.wallRank) {
-              score += 240; // Knight behind the Wall threatens White King
+              score += (240 * stageScale) ~/ 100;
             }
             if (br == 7 && bslot.kind != BossPieceKind.king) {
-              score -= 35; // Vulnerable to rank-8 edge crush
+              score -= (35 * stageScale) ~/ 100;
             }
           }
-        } else {
-          score += 450; // Wall collapsed
         }
+      } else {
+        score += (450 * stageScale) ~/ 100;
       }
+    }
+    if (diff != BossDifficulty.easy) {
       if (whiteKingSq != null) {
         final wf = whiteKingSq % 8;
         final wr = whiteKingSq ~/ 8;
         final edge = math.min(math.min(wf, 7 - wf), math.min(wr, 7 - wr));
-        score += (3 - edge) * 20;
+        score += ((3 - edge) * 20 * stageScale) ~/ 100;
       }
       if (blackKingSq != null) {
-        score += (blackKingSq ~/ 8) * 10;
+        final bf = blackKingSq % 8;
+        final br = blackKingSq ~/ 8;
+        score += br * 10;
+        if (br < 6) score -= (7 - br) * 22;
+        for (var df = -1; df <= 1; df++) {
+          final nf = bf + df;
+          if (nf >= 0 && nf < 8 && br > 0) {
+            final front = s.board[(br - 1) * 8 + nf];
+            if (front != null &&
+                front.side == BossSide.black &&
+                front.kind == BossPieceKind.pawn) {
+              score += 18;
+            }
+          }
+        }
+        for (final (df, dr) in _kingDeltas) {
+          final nf = bf + df;
+          final nr = br + dr;
+          if (nf >= 0 && nf < 8 && nr >= 0 && nr < 8) {
+            if (isSquareAttacked(s, nr * 8 + nf, BossSide.white)) {
+              score -= 22;
+            }
+          }
+        }
       }
-    } else if (diff == BossDifficulty.medium) {
+      final hangDiv = diff == BossDifficulty.hard ? 3 : 4;
       for (final (sq, slot) in blackPositions) {
         if (isSquareAttacked(s, sq, BossSide.white)) {
-          score -= slot.kind.valueCp ~/ 4;
+          final defended = isSquareAttacked(s, sq, BossSide.black);
+          score -= defended
+              ? slot.kind.valueCp ~/ (hangDiv * 2)
+              : slot.kind.valueCp ~/ hangDiv;
         }
       }
     }

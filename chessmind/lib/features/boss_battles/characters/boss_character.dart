@@ -138,8 +138,8 @@ class BossCharacters {
     BossCharacter(
       stage: BossStageId.hexKing,
       piece: BossCharacterPiece.king,
-      nameAr: 'الداهية',
-      nameEn: 'Gambit',
+      nameAr: 'الحرس الأسود',
+      nameEn: 'Black Guard',
       personalityAr: 'ملك محنّك يراهن على التضحية والمباغتة ليفتح خطوط الهجوم.',
       personalityEn: 'A calculating monarch who sacrifices tempo to open tactical lines.',
       tactic: BossTactic.fork,
@@ -182,8 +182,8 @@ class BossCharacters {
     BossCharacter(
       stage: BossStageId.alienPawn,
       piece: BossCharacterPiece.knight,
-      nameAr: 'الجحفل',
-      nameEn: 'Locust',
+      nameAr: 'فيلق الظل',
+      nameEn: 'Shadow Legion',
       personalityAr: 'طليعة هجومية تتكاثر مع كل تقدّم وتضغط على الصفوف الأمامية.',
       personalityEn: 'A relentless vanguard that multiplies with every advance.',
       tactic: BossTactic.promotion,
@@ -198,9 +198,9 @@ class BossCharacters {
         en: 'Remember promotion: a pawn reaching the eighth rank turns the tide.',
       ),
       phase2: BossText(
-        fusha: 'تقدّم جيد… لكن الجحفل ما زال صامداً.',
-        egy: 'تقدّم كويس… بس الجحفل لسه واقف على رجله.',
-        en: 'Solid breakthrough… yet the vanguard stands firm.',
+        fusha: 'تقدّم جيد… لكن فيلق الظل ما زال صامداً.',
+        egy: 'تقدّم كويس… بس فيلق الظل لسه واقف على رجله.',
+        en: 'Solid breakthrough… yet the Shadow Legion stands firm.',
       ),
       phase3: BossText(
         fusha: 'لن أسمح لبيدقك بالوصول إلى الصف الأخير.',
@@ -226,8 +226,8 @@ class BossCharacters {
     BossCharacter(
       stage: BossStageId.arcaneBoss,
       piece: BossCharacterPiece.bishop,
-      nameAr: 'الخيميائي',
-      nameEn: 'Alchemist',
+      nameAr: 'عصبة الطلاسم',
+      nameEn: 'Arcane Coven',
       personalityAr: 'سيد الأوتار والخطوط المتقاطعة، يتحكم بالإيقاع والطاقة.',
       personalityEn: 'Master of diagonals and tempo, balancing energy and shields.',
       tactic: BossTactic.pin,
@@ -270,8 +270,8 @@ class BossCharacters {
     BossCharacter(
       stage: BossStageId.alienUfo,
       piece: BossCharacterPiece.rook,
-      nameAr: 'الراعي',
-      nameEn: 'Shepherd',
+      nameAr: 'طليعة الحصار',
+      nameEn: 'Siege Vanguard',
       personalityAr: 'حارس الأعمدة والانتقالات السريعة، يعيد تشكيل الرقعة بهدوء.',
       personalityEn: 'Guardian of files and swift repositions across the board.',
       tactic: BossTactic.skewer,
@@ -314,8 +314,8 @@ class BossCharacters {
     BossCharacter(
       stage: BossStageId.theWall,
       piece: BossCharacterPiece.queen,
-      nameAr: 'الجدار',
-      nameEn: 'Juggernaut',
+      nameAr: 'العرش الحديدي',
+      nameEn: 'Iron Throne',
       personalityAr: 'حصن منيع يتقدّم بثبات ويحمي الصف الأخير بصلابة.',
       personalityEn: 'An armored bastion advancing steadily while guarding the back rank.',
       tactic: BossTactic.backRank,

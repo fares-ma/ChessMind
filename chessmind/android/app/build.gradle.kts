@@ -19,7 +19,7 @@ android {
     defaultConfig {
         applicationId = "com.chessmind.chessmind"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
@@ -30,9 +30,8 @@ android {
 
     packaging {
         jniLibs {
-            // Keep extracted .so packaging for Android 15/16 16KB device compatibility
-            // while bundled native libs include 4KB ELF segment alignment.
-            useLegacyPackaging = true
+            // All bundled native libraries (including libchessmind_rs.so) are
+            // 16 KB ELF page-aligned for Android 15/16 devices.
             val targetPlatforms = (project.findProperty("target-platform")?.toString() ?: "")
                 .split(",")
                 .map { it.trim() }
@@ -48,21 +47,6 @@ android {
                 excludedLibs += "lib/armeabi-v7a/**"
             }
             excludes += excludedLibs
-        }
-    }
-
-    flavorDimensions += "edition"
-    buildFeatures {
-        resValues = true
-    }
-    productFlavors {
-        create("full") {
-            dimension = "edition"
-            resValue("string", "app_edition", "full")
-        }
-        create("lite") {
-            dimension = "edition"
-            resValue("string", "app_edition", "lite")
         }
     }
 

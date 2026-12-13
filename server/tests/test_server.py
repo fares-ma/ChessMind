@@ -1019,28 +1019,27 @@ def test_guest_and_email_account_lifecycle_and_lossless_merge():
             os.remove(db_file)
 
 
-def test_dual_edition_release_manifest_and_downloads() -> None:
+def test_unified_full_release_manifest_redirects_cache_and_seo() -> None:
+    from app.db import Database
+
     fd, db_file = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     full_apk = db_file + ".full.apk"
-    lite_apk = db_file + ".lite.apk"
     meta_file = db_file + ".meta.json"
+    ext_meta_file = db_file + ".ext.meta.json"
     try:
         _seed_test_db(db_file)
         with open(full_apk, "wb") as f:
             f.write(b"PK\x03\x04full-apk-bytes")
-        with open(lite_apk, "wb") as f:
-            f.write(b"PK\x03\x04lite-apk-bytes")
         with open(meta_file, "w", encoding="utf-8") as f:
             json.dump(
                 {
-                    "version": "8.8.0",
-                    "version_code": 16,
-                    "updated_at": "2026-12-08",
-                    "filename": "ChessMind-v8.8-Full-arm64.apk",
+                    "version": "9.1.0",
+                    "version_code": 19,
+                    "updated_at": "2026-12-13",
+                    "filename": "ChessMind-v9.1.0-arm64.apk",
                     "editions": {
-                        "full": {"filename": "ChessMind-v8.8-Full-arm64.apk"},
-                        "lite": {"filename": "ChessMind-v8.8-Lite.apk"},
+                        "full": {"filename": "ChessMind-v9.1.0-arm64.apk"},
                     },
                 },
                 f,
@@ -1061,31 +1060,101 @@ def test_dual_edition_release_manifest_and_downloads() -> None:
             max_body_bytes=1024 * 1024,
             apk_download_path=full_apk,
             apk_full_download_path=full_apk,
-            apk_lite_download_path=lite_apk,
+            apk_lite_download_path="",
             release_meta_path=meta_file,
         )
         client = TestClient(create_app(cfg))
         rel = client.get("/v1/release")
         assert rel.status_code == 200
         data = rel.json()
-        assert data["version"] == "8.8.0"
-        assert data["version_code"] == 16
+        assert data["version"] == "9.1.0"
+        assert data["version_code"] == 19
         assert data["editions"]["full"]["available"] is True
-        assert data["editions"]["lite"]["available"] is True
+        assert "lite" not in data["editions"]
 
         r_full = client.get("/download/chessmind-full.apk")
         assert r_full.status_code == 200
         assert r_full.content == b"PK\x03\x04full-apk-bytes"
 
-        r_lite = client.get("/download/chessmind-lite.apk")
-        assert r_lite.status_code == 200
-        assert r_lite.content == b"PK\x03\x04lite-apk-bytes"
+        r_lite_fb = client.get("/download/chessmind-lite.apk")
+        assert r_lite_fb.status_code == 200
+        assert r_lite_fb.content == b"PK\x03\x04full-apk-bytes"
 
         html_resp = client.get("/")
         assert html_resp.status_code == 200
-        assert "/download/chessmind-lite.apk" in html_resp.text
+        assert 'rel="canonical" href="https://chess.digitbox.tech/"' in html_resp.text
+        assert 'application/ld+json' in html_resp.text
+        assert "s-maxage=600" in html_resp.headers.get("cache-control", "")
+        assert "Lite Edition" not in html_resp.text
+
+        # External GitHub Releases URL triggers 302 redirect on all APK download routes
+        gh_url = "https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk"
+        with open(ext_meta_file, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "version": "9.1.0",
+                    "version_code": 19,
+                    "updated_at": "2026-12-13",
+                    "filename": "ChessMind-v9.1.0-arm64.apk",
+                    "download_url": gh_url,
+                    "editions": {
+                        "full": {
+                            "filename": "ChessMind-v9.1.0-arm64.apk",
+                            "download_path": gh_url,
+                            "size_bytes": 188657302,
+                            "size_mb": "179.9",
+                        },
+                    },
+                },
+                f,
+            )
+        ext_cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+            apk_download_path="",
+            apk_full_download_path="",
+            apk_lite_download_path="",
+            release_meta_path=ext_meta_file,
+        )
+        ext_client = TestClient(create_app(ext_cfg))
+        for ep in (
+            "/download/chessmind-latest.apk",
+            "/download/chessmind-full.apk",
+            "/download/chessmind-lite.apk",
+        ):
+            r = ext_client.get(ep, follow_redirects=False)
+            assert r.status_code == 302
+            assert r.headers.get("location") == gh_url
+
+        ext_html = ext_client.get("/")
+        assert ext_html.status_code == 200
+        assert gh_url in ext_html.text
+
+        # db.counts() caches result for 1 hour (returns same values even after direct insert)
+        db = Database(db_file, "http://127.0.0.1:9")
+        first_counts = db.counts()
+        conn = db.connect()
+        try:
+            conn.execute(
+                "INSERT INTO puzzles(id, fen, moves_uci, rating, themes) VALUES('z99', '8/8/8/8/8/8/8/8 w - - 0 1', 'a1a2', 1200, 'mate')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        cached_counts = db.counts()
+        assert cached_counts["puzzles_count"] == first_counts["puzzles_count"]
     finally:
-        for p in (db_file, full_apk, lite_apk, meta_file):
+        for p in (db_file, full_apk, meta_file, ext_meta_file):
             if os.path.exists(p):
                 os.remove(p)
 

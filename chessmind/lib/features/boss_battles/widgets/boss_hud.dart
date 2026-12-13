@@ -289,8 +289,8 @@ class _BossHudState extends State<BossHud> {
             ? 'الطاقة ${s.arcaneEnergy}/20 · الدرع ${s.arcaneShieldHp}'
             : 'Energy ${s.arcaneEnergy}/20 · Shield ${s.arcaneShieldHp}',
         BossStageId.alienUfo => isArabic
-            ? 'الأبقار ${s.cowCount} · الإنقاذ ${s.mothershipUsed ? "مُستهلَك" : "جاهز"}'
-            : 'Cows ${s.cowCount} · Rescue ${s.mothershipUsed ? "Used" : "Ready"}',
+            ? 'المقيّدة ${s.cowCount} · النجدة ${s.mothershipUsed ? "مُستهلَكة" : "جاهزة"}'
+            : 'Bound ${s.cowCount} · Rescue ${s.mothershipUsed ? "Used" : "Ready"}',
         BossStageId.theWall => s.wallHp > 0
             ? (isArabic
                 ? 'الحصن ${s.wallHp} HP · صف ${s.wallRank + 1}'

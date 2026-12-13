@@ -38,6 +38,8 @@ enum BossTargetingMode {
   gravityPull,
   instantMutate,
   warpSwap,
+  tractorBeam,
+  wallMove,
 }
 
 class BossUndoSnapshot {
@@ -91,6 +93,8 @@ class BossBattleUiState {
     this.hint,
     this.review,
     this.threatened = const {},
+    this.feedbackMessage,
+    this.feedbackRevision = 0,
   });
 
   final BossState state;
@@ -147,6 +151,10 @@ class BossBattleUiState {
 
   /// White pieces Black could take on its next move, as of White's turn.
   final Set<int> threatened;
+
+  /// Transient coaching/lock feedback shown in the live contextual banner.
+  final String? feedbackMessage;
+  final int feedbackRevision;
 
   BossCharacter get character => BossCharacters.forStage(state.stage);
 
@@ -251,6 +259,9 @@ class BossBattleUiState {
     BossBattleReview? review,
     bool clearReview = false,
     Set<int>? threatened,
+    String? feedbackMessage,
+    bool clearFeedback = false,
+    int? feedbackRevision,
   }) =>
       BossBattleUiState(
         state: state ?? this.state,
@@ -287,6 +298,10 @@ class BossBattleUiState {
         hint: clearHint ? null : (hint ?? this.hint),
         review: clearReview ? null : (review ?? this.review),
         threatened: threatened ?? this.threatened,
+        feedbackMessage: clearFeedback
+            ? null
+            : (feedbackMessage ?? this.feedbackMessage),
+        feedbackRevision: feedbackRevision ?? this.feedbackRevision,
       );
 }
 
@@ -302,6 +317,8 @@ class BossBattleController extends Notifier<BossBattleUiState> {
   /// soon as the search finishes and when the controller is disposed (a
   /// dangling `Future.timeout` timer outlived the battle screen).
   Timer? _botTimeoutTimer;
+  Timer? _feedbackTimer;
+  bool _disposed = false;
 
   Future<T?> _withBotTimeout<T>(Future<T?> search) {
     final done = Completer<T?>();
@@ -331,7 +348,11 @@ class BossBattleController extends Notifier<BossBattleUiState> {
 
   @override
   BossBattleUiState build() {
-    ref.onDispose(() => _botTimeoutTimer?.cancel());
+    ref.onDispose(() {
+      _disposed = true;
+      _botTimeoutTimer?.cancel();
+      _feedbackTimer?.cancel();
+    });
     final init = BossEngineClient.initStage(
       BossStageId.hexKing,
       BossDifficulty.easy,
@@ -344,6 +365,7 @@ class BossBattleController extends Notifier<BossBattleUiState> {
 
   void startBattle(BossStageId stage, BossDifficulty difficulty) {
     _sessionNonce++;
+    _feedbackTimer?.cancel();
     final init = BossEngineClient.initStage(stage, difficulty);
     final prefs = ref.read(sharedPreferencesProvider);
     final freePlay = prefs.getBool(kBossFreePlayKey) ?? false;
@@ -486,11 +508,83 @@ class BossBattleController extends Notifier<BossBattleUiState> {
     state = state.copyWith(showStalemateWarning: !state.showStalemateWarning);
   }
 
+  void showFeedback(String message) {
+    _feedbackTimer?.cancel();
+    state = state.copyWith(
+      feedbackMessage: message,
+      feedbackRevision: state.feedbackRevision + 1,
+    );
+    _feedbackTimer = Timer(const Duration(seconds: 3), () {
+      if (_disposed) return;
+      state = state.copyWith(clearFeedback: true);
+    });
+  }
+
+  void clearFeedback() {
+    _feedbackTimer?.cancel();
+    if (state.feedbackMessage != null) {
+      state = state.copyWith(clearFeedback: true);
+    }
+  }
+
+  ({int enemiesHit, int energyRefund}) previewBlastImpact(int centerSq) {
+    final cf = centerSq % 8;
+    final cr = centerSq ~/ 8;
+    var enemiesHit = 0;
+    var rawGain = 0;
+    for (var dr = -1; dr <= 1; dr++) {
+      for (var df = -1; df <= 1; df++) {
+        final nf = cf + df;
+        final nr = cr + dr;
+        if (nf < 0 || nf >= 8 || nr < 0 || nr >= 8) continue;
+        final t = state.state.board[nr * 8 + nf];
+        if (t != null &&
+            t.side == BossSide.black &&
+            t.kind != BossPieceKind.king) {
+          enemiesHit++;
+          rawGain += t.kind.arcaneEnergyValue;
+        }
+      }
+    }
+    final baseAfterCost = math.max(0, state.state.arcaneEnergy - 10);
+    final cappedAfter = math.min(20, baseAfterCost + rawGain);
+    return (
+      enemiesHit: enemiesHit,
+      energyRefund: cappedAfter - baseAfterCost,
+    );
+  }
+
+  void toggleTractorBeam() {
+    if (state.isBotThinking ||
+        state.isGameOver ||
+        state.state.stage != BossStageId.alienUfo) {
+      return;
+    }
+    final hasTargets = state.legalActions
+        .any((a) => a.action.kind == BossActionKind.tractorBeam);
+    if (!hasTargets) {
+      _playSound(ChessSoundType.illegal);
+      return;
+    }
+    final nextArmed = state.targetingMode != BossTargetingMode.tractorBeam;
+    final ufoSq = state.state.findKind(BossSide.white, BossPieceKind.alienUfo);
+    state = state.copyWith(
+      targetingMode:
+          nextArmed ? BossTargetingMode.tractorBeam : BossTargetingMode.none,
+      selectedSquare: nextArmed ? ufoSq : null,
+      clearSelection: !nextArmed,
+      clearBlastPreview: true,
+      clearFeedback: true,
+    );
+  }
+
   void cancelTargeting() {
+    _feedbackTimer?.cancel();
     state = state.copyWith(
       targetingMode: BossTargetingMode.none,
       clearBlastPreview: true,
       clearSelection: true,
+      clearFeedback: true,
     );
   }
 
@@ -774,6 +868,43 @@ class BossBattleController extends Notifier<BossBattleUiState> {
       return;
     }
 
+    if (state.targetingMode == BossTargetingMode.tractorBeam) {
+      final beamMatch = state.legalActions.where(
+        (a) =>
+            a.action.kind == BossActionKind.tractorBeam && a.action.to == sq,
+      );
+      if (beamMatch.isNotEmpty) {
+        _executePlayerAction(beamMatch.first);
+      } else {
+        cancelTargeting();
+      }
+      return;
+    }
+
+    if (state.targetingMode == BossTargetingMode.wallMove) {
+      final targetRank = sq ~/ 8;
+      if (targetRank == state.state.wallRank + 1 &&
+          state.legalActions
+              .any((a) => a.action.kind == BossActionKind.wallAdvance)) {
+        advanceWall();
+        return;
+      }
+      if (targetRank == state.state.wallRank - 1 &&
+          state.legalActions
+              .any((a) => a.action.kind == BossActionKind.wallRetreat)) {
+        retreatWall();
+        return;
+      }
+      if (targetRank == state.state.wallRank) {
+        cancelTargeting();
+        return;
+      }
+      state = state.copyWith(
+        targetingMode: BossTargetingMode.none,
+        clearFeedback: true,
+      );
+    }
+
     if (state.targetingMode == BossTargetingMode.arcaneBlast) {
       final blastMatch = state.legalActions.where(
         (a) =>
@@ -783,10 +914,24 @@ class BossBattleController extends Notifier<BossBattleUiState> {
         if (state.blastPreviewCenter == sq) {
           _executePlayerAction(blastMatch.first);
         } else {
-          state = state.copyWith(blastPreviewCenter: sq);
+          state = state.copyWith(
+            blastPreviewCenter: sq,
+            clearFeedback: true,
+          );
         }
       } else {
-        cancelTargeting();
+        final abSq = state.state.findKind(BossSide.white, BossPieceKind.arcaneBoss);
+        if (sq == abSq) {
+          cancelTargeting();
+        } else {
+          _playSound(ChessSoundType.illegal);
+          final isAr = ref.read(settingsProvider).isArabic;
+          showFeedback(
+            isAr
+                ? 'اختر مربعاً مظللاً في المدى للمعاينة (أو اضغط إلغاء)'
+                : 'Tap a highlighted square in range to preview 3×3 (or Cancel)',
+          );
+        }
       }
       return;
     }
@@ -801,6 +946,33 @@ class BossBattleController extends Notifier<BossBattleUiState> {
     }
 
     final slot = state.state.board[sq];
+    if (state.state.stage == BossStageId.theWall &&
+        state.state.wallHp > 0 &&
+        slot?.kind == BossPieceKind.wallSegment) {
+      final canMoveWall = state.legalActions.any(
+        (a) =>
+            a.action.kind == BossActionKind.wallAdvance ||
+            a.action.kind == BossActionKind.wallRetreat,
+      );
+      if (canMoveWall) {
+        state = state.copyWith(
+          targetingMode: BossTargetingMode.wallMove,
+          clearSelection: true,
+          clearBlastPreview: true,
+          clearFeedback: true,
+        );
+      } else {
+        _playSound(ChessSoundType.illegal);
+        final isAr = ref.read(settingsProvider).isArabic;
+        showFeedback(
+          isAr
+              ? 'الجدار محجوز — حرّك الحرس أو ادفع من الأزرار'
+              : 'Bastion path is blocked — clear space or check rules',
+        );
+      }
+      return;
+    }
+
     if (slot != null && slot.side == BossSide.white) {
       final hasMoves = state.legalActions.any(
         (a) =>
@@ -816,6 +988,7 @@ class BossBattleController extends Notifier<BossBattleUiState> {
               ? BossTargetingMode.queenLeap
               : BossTargetingMode.none,
           clearBlastPreview: true,
+          clearFeedback: true,
         );
         return;
       }
@@ -829,6 +1002,19 @@ class BossBattleController extends Notifier<BossBattleUiState> {
         state.isGameOver ||
         state.state.turn != BossSide.white) {
       return;
+    }
+    if (state.state.stage == BossStageId.theWall &&
+        state.state.wallHp > 0 &&
+        fromSq ~/ 8 == state.state.wallRank) {
+      final toRank = toSq ~/ 8;
+      if (toRank == state.state.wallRank + 1) {
+        advanceWall();
+        return;
+      }
+      if (toRank == state.state.wallRank - 1) {
+        retreatWall();
+        return;
+      }
     }
     final match = _findBestActionForMove(fromSq, toSq);
     if (match != null) {
@@ -976,6 +1162,7 @@ class BossBattleController extends Notifier<BossBattleUiState> {
       lastMoveFrom: hasFromTo ? act.from : null,
       lastMoveTo: hasFromTo ? act.to : null,
       clearLastMove: !hasFromTo,
+      clearFeedback: true,
       recentEvents: [
         ...res.events,
         if (talk.tacticSquares != null)
@@ -1194,12 +1381,17 @@ class BossBattleController extends Notifier<BossBattleUiState> {
       final override = debugBotSearchOverride;
       // Boss phases: the bot searches one tier stronger per phase (see
       // BossFacts.botTierFor), unless adaptive easing is on.
+      final botBudgetMs = switch (state.botTier) {
+        BossDifficulty.easy => 140,
+        BossDifficulty.medium => 240,
+        BossDifficulty.hard => 380,
+      };
       final search = override != null
           ? override(current)
           : BossEngineClient.pickBestMoveAsync(
               current,
               state.botTier,
-              budgetMs: 180,
+              budgetMs: botBudgetMs,
             );
       // Judge the player's move while native search runs in its isolate.
       _judgePendingMoves();
@@ -1261,14 +1453,18 @@ class BossBattleController extends Notifier<BossBattleUiState> {
     _playSoundsForEvents(res.events, isCapture: wasCap);
   }
 
-  /// Fallback when the engine search fails: Black plays its first legal
-  /// action, using the pure-Dart rules engine.
+  /// Fallback when the engine search fails: picks the highest-scoring legal
+  /// 1-ply reply using the pure-Dart rules engine instead of a blind first move.
   static BossStepResult? _firstLegalBotReply(BossState current) {
     try {
-      for (final act in BossEngineDart.legalActionsFast(current)) {
-        final res = BossEngineDart.applyAction(current, act);
-        if (res != null) return res;
-      }
+      final legal = BossEngineDart.legalActionsFast(current);
+      if (legal.isEmpty) return null;
+      return BossEngineDart.pickBestMove(
+            current,
+            BossDifficulty.easy,
+            budgetMs: 45,
+          ) ??
+          BossEngineDart.applyAction(current, legal.first);
     } catch (_) {
       // Fall through to the error ending.
     }

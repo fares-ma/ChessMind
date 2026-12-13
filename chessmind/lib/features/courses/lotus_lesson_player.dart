@@ -818,9 +818,12 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     final expectedUci = expectedList[_moveCursor.clamp(0, expectedList.length - 1)];
     final sp = _ex.position;
     final expectedMove = Move.parse(expectedUci);
-    final matchesExpected = sp != null
-        ? isSameMove(sp, move.uci, expectedUci)
-        : (expectedMove is NormalMove && sameFromTo(expectedMove, move));
+    final playedNext = _ex.play(move);
+    final isAltMate = playedNext.position?.isCheckmate == true;
+    final matchesExpected = isAltMate ||
+        (sp != null
+            ? isSameMove(sp, move.uci, expectedUci)
+            : (expectedMove is NormalMove && sameFromTo(expectedMove, move)));
     if (!matchesExpected) {
       if (sp != null) {
         await _explainWrongMove(move);
@@ -830,8 +833,8 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
       return;
     }
 
-    var nextBoard = _ex.play(move);
-    var nextCursor = _moveCursor + 1;
+    var nextBoard = playedNext;
+    var nextCursor = isAltMate ? expectedList.length : _moveCursor + 1;
     var lastMv = move;
 
     if (nextCursor >= expectedList.length) {
@@ -920,12 +923,14 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     if (nextPos == null) return;
     final moves = _playoutMoves + 1;
     _playoutKeys.add(repetitionKey(nextPos));
+    final safePromotion = move.promotion != null &&
+        nextPos.board.attacksTo(move.to, nextPos.turn).isEmpty;
     final verdict = goal.judge(
       nextPos,
       afterLearnerMove: true,
       learnerMoves: moves,
       ruleDraw: isRuleDraw(nextPos, _playoutKeys),
-      learnerPromoted: move.promotion != null,
+      learnerPromoted: safePromotion,
     );
     if (verdict.status != PlayoutStatus.success) {
       _playSound(nextPos.isCheck ? ChessSoundType.check : ChessSoundType.move);
@@ -1528,11 +1533,15 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
             onSelected: (choice) {
               switch (choice) {
                 case 'explain':
+                  if (_boardState.standardPosition == null) return;
                   AiCoachSheet.show(
                     context,
                     positionContext: AiCoachPositionContext(
                       fen: _boardState.fen,
-                      bestMoveSan: _coachBestMoveSan(),
+                      bestMoveSan:
+                          (_stepCompleted || _hintStage >= 3)
+                              ? _coachBestMoveSan()
+                              : null,
                       isArabic: isAr,
                     ),
                   );
@@ -1550,6 +1559,7 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
             itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'explain',
+                enabled: _boardState.standardPosition != null,
                 child: Text(isAr ? 'اشرح لي الموقف' : 'Explain this position'),
               ),
               PopupMenuItem(

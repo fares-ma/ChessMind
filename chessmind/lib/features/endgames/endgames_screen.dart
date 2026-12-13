@@ -463,13 +463,13 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     switch (category) {
       case 'win':
       case 'maybe-win':
-      case 'cursed-win':
         raw = 1;
       case 'draw':
+      case 'cursed-win':
+      case 'blessed-loss':
         raw = 0;
       case 'loss':
       case 'maybe-loss':
-      case 'blessed-loss':
         raw = -1;
       default:
         return null;
@@ -679,19 +679,24 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       if (engine.isNativeStockfish) {
         final evBefore = await engine.evaluate(
           prevPos.fen,
-          depth: 8,
-          moveTimeMs: 120,
+          depth: 10,
+          moveTimeMs: 280,
         );
         final evAfter = await engine.evaluate(
           nextPos.fen,
-          depth: 8,
-          moveTimeMs: 120,
+          depth: 10,
+          moveTimeMs: 280,
         );
         if (!mounted || token != _sessionToken) return;
         final bCp = evBefore.effectiveCentipawns();
         final aCp = evAfter.effectiveCentipawns();
         final loss = _drill.playerSide == Side.white ? (bCp - aCp) : (aCp - bCp);
-        if (loss >= 220 && !isSameMove(prevPos, evBefore.bestMoveUci, norm.uci)) {
+        final winDrop = _drill.playerSide == Side.white
+            ? (evBefore.whiteWinProbability() - evAfter.whiteWinProbability())
+            : (evAfter.whiteWinProbability() - evBefore.whiteWinProbability());
+        if (loss >= 200 &&
+            winDrop >= 0.16 &&
+            !isSameMove(prevPos, evBefore.bestMoveUci, norm.uci)) {
           setState(() {
             _thinking = false;
             _posBeforeMistake = prevPos;
@@ -720,22 +725,33 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     try {
       final engine = ref.read(chessEngineProvider);
       final bot = kBotLevels[5]; // Strong master-level opponent for endgames
-      final uci = await engine.chooseBotMove(_position.fen, bot);
-      if (!mounted || token != _sessionToken) return;
-      if (uci != null) {
-        final move = Move.parse(uci);
-        if (move != null && _position.isLegal(move)) {
-          final norm = move is NormalMove ? _position.normalizeMove(move) : move;
-          final nextPos = _position.playUnchecked(norm);
-          setState(() {
-            _position = nextPos;
-            _positionKeys.add(_repKey(nextPos));
-            _lastMove = norm;
-          });
-          final ended = _checkCompletion(nextPos);
-          if (!ended) {
-            _refreshSyzygyIfEligible(nextPos);
+      Move? chosen;
+      try {
+        final uci = await engine.chooseBotMove(_position.fen, bot);
+        if (!mounted || token != _sessionToken) return;
+        if (uci != null) {
+          final parsed = Move.parse(uci);
+          if (parsed != null && _position.isLegal(parsed)) {
+            chosen = parsed is NormalMove
+                ? _position.normalizeMove(parsed)
+                : parsed;
           }
+        }
+      } catch (_) {}
+      // Guaranteed legal fallback so engine error/null never softlocks the board.
+      chosen ??= fallbackReply(_position);
+      if (chosen != null && _position.isLegal(chosen)) {
+        final norm =
+            chosen is NormalMove ? _position.normalizeMove(chosen) : chosen;
+        final nextPos = _position.playUnchecked(norm);
+        setState(() {
+          _position = nextPos;
+          _positionKeys.add(_repKey(nextPos));
+          _lastMove = norm;
+        });
+        final ended = _checkCompletion(nextPos);
+        if (!ended) {
+          _refreshSyzygyIfEligible(nextPos);
         }
       }
     } finally {

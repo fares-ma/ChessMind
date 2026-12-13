@@ -27,7 +27,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request, WebSocket
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -137,10 +137,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await pool.start()
         except Exception:
             pass
+        warmup_task = asyncio.create_task(asyncio.to_thread(db.counts))
         mp_hub.start_watchdog()
         try:
             yield
         finally:
+            if not warmup_task.done():
+                warmup_task.cancel()
             await mp_hub.stop_watchdog()
             await pool.stop()
 
@@ -183,6 +186,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         response = await call_next(request)
         response.headers["X-Request-Id"] = req_id
+        if request.url.path.startswith("/static/") and response.status_code == 200:
+            response.headers.setdefault("Cache-Control", "public, max-age=86400")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -935,6 +940,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    def _external_apk_url(release: dict[str, Any]) -> str | None:
+        editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
+        full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
+        for candidate in (full_ed.get("download_path"), release.get("download_url")):
+            if isinstance(candidate, str) and candidate.strip().startswith("https://"):
+                return candidate.strip()
+        return None
+
+    def _apk_download_response(
+        path: str,
+        filename: str,
+        external_url: str | None = None,
+    ) -> FileResponse | RedirectResponse:
+        if external_url and external_url.startswith("https://"):
+            return RedirectResponse(
+                url=external_url,
+                status_code=302,
+                headers={"Cache-Control": "public, max-age=300"},
+            )
+        return _apk_response(path, filename)
+
     @app.get("/", response_class=HTMLResponse)
     async def get_landing():
         counts = await asyncio.to_thread(db.counts)
@@ -944,7 +970,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 puzzles_count=counts["puzzles_count"],
                 openings_count=counts["openings_count"],
                 release=release,
-            )
+            ),
+            headers={
+                "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=600",
+            },
         )
 
     @app.get("/v1/release")
@@ -956,7 +985,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         release = _current_release()
         full_path = cfg.apk_full_download_path.strip() or cfg.apk_download_path
         dl_name = str(release.get("filename") or "ChessMind-Latest-Release.apk")
-        return _apk_response(full_path, dl_name)
+        return _apk_download_response(full_path, dl_name, _external_apk_url(release))
 
     @app.get("/download/chessmind-full.apk")
     async def get_full_apk():
@@ -965,15 +994,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
         full_path = cfg.apk_full_download_path.strip() or cfg.apk_download_path
         dl_name = str(full_ed.get("filename") or release.get("filename") or "ChessMind-Full.apk")
-        return _apk_response(full_path, dl_name)
+        return _apk_download_response(full_path, dl_name, _external_apk_url(release))
 
     @app.get("/download/chessmind-lite.apk")
     async def get_lite_apk():
         release = _current_release()
         editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
-        lite_ed = editions.get("lite") if isinstance(editions.get("lite"), dict) else {}
-        dl_name = str(lite_ed.get("filename") or "ChessMind-Lite.apk")
-        return _apk_response(cfg.apk_lite_download_path.strip(), dl_name)
+        full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
+        lite_path = cfg.apk_lite_download_path.strip()
+        full_path = cfg.apk_full_download_path.strip() or cfg.apk_download_path
+        chosen_path = lite_path if (lite_path and os.path.isfile(lite_path)) else full_path
+        dl_name = str(full_ed.get("filename") or release.get("filename") or "ChessMind-Full.apk")
+        return _apk_download_response(chosen_path, dl_name, _external_apk_url(release))
 
     @app.get("/v1/nnue/manifest")
     async def get_nnue_manifest():

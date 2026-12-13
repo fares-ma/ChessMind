@@ -35,8 +35,7 @@ class AppUpdateCheckResult {
   final String updatedAt;
 }
 
-/// Checks `https://chess.digitbox.tech/v1/release` and matches the download
-/// target strictly to the running [AppEditionConfig.current] (`full` vs `lite`).
+/// Checks `https://chess.digitbox.tech/v1/release` for the latest unified Full APK.
 class AppUpdateService {
   const AppUpdateService._();
 
@@ -60,8 +59,7 @@ class AppUpdateService {
       final decoded = jsonDecode(rawBody);
       if (decoded is! Map<String, dynamic>) return null;
 
-      final targetEdition = edition ?? AppEditionConfig.current;
-      final slug = targetEdition == AppEdition.lite ? 'lite' : 'full';
+      const slug = 'full';
       final localVc = currentVersionCode ?? AppEditionConfig.appVersionCode;
 
       final latestVersion =
@@ -79,12 +77,13 @@ class AppUpdateService {
 
       final hasApk = decoded['has_apk'] as bool?;
       final editionAvailable = edMap?['available'] as bool? ?? hasApk ?? true;
-      final relPath = (edMap?['download_path'] as String?)?.trim();
-      final fallbackPath =
-          slug == 'lite' ? '/download/chessmind-lite.apk' : '/download/chessmind-full.apk';
+      final relPath = (edMap?['download_path'] as String?)?.trim() ??
+          (decoded['download_url'] as String?)?.trim();
+      const fallbackPath = '/download/chessmind-full.apk';
       final chosenPath = (relPath != null && relPath.isNotEmpty) ? relPath : fallbackPath;
       final normalizedBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
-      final downloadUrl = chosenPath.startsWith('http')
+      final downloadUrl = (chosenPath.startsWith('https://') ||
+              chosenPath.startsWith('http://'))
           ? chosenPath
           : '$normalizedBase${chosenPath.startsWith('/') ? '' : '/'}$chosenPath';
 

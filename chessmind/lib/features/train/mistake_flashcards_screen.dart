@@ -72,7 +72,9 @@ class _MistakeFlashcardsScreenState
   void _onMove(Move move, PersonalMistakeCard card) {
     if (_completed || !_pos.isLegal(move)) return;
     final norm = move is NormalMove ? _pos.normalizeMove(move) : move;
-    final ok = isSameMove(_pos, norm.uci, card.bestMoveUci);
+    final afterMove = _pos.playUnchecked(norm);
+    final ok =
+        isSameMove(_pos, norm.uci, card.bestMoveUci) || afterMove.isCheckmate;
     final settings = ref.read(settingsProvider);
 
     ref.read(soundServiceProvider).play(
@@ -281,8 +283,11 @@ class _MistakeFlashcardsScreenState
                                     .clamp(200.0, 420.0);
                             final shapes = <Shape>{};
                             if ((_showHint || _revealed) && !_completed) {
-                              final best = Move.parse(card.bestMoveUci);
-                              if (best is NormalMove) {
+                              final best = canonicalDisplayNormalMove(
+                                _pos,
+                                Move.parse(card.bestMoveUci),
+                              );
+                              if (best != null) {
                                 shapes.add(
                                   _revealed
                                       ? Arrow(

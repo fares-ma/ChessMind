@@ -1,4 +1,4 @@
-"""Editorial Pure Lotus bilingual (AR/EN) product page for ChessMind (chess.digitbox.tech)."""
+"""Royal Obsidian bilingual (AR/EN) product page for ChessMind (chess.digitbox.tech)."""
 
 from __future__ import annotations
 
@@ -20,8 +20,6 @@ def _probe_edition_file(
 ) -> dict[str, Any]:
     raw = raw_override if isinstance(raw_override, dict) else {}
     has_file = bool(path) and os.path.isfile(path)
-    size_bytes = os.path.getsize(path) if has_file else 0
-    size_mb = f"{size_bytes / (1024 * 1024):.1f}" if has_file and size_bytes > 0 else ""
     filename = str(raw.get("filename") or default_filename).strip() or default_filename
     abi = str(raw.get("abi") or default_abi).strip() or default_abi
     raw_dl = str(raw.get("download_path") or default_download_path).strip()
@@ -29,10 +27,27 @@ def _probe_edition_file(
         download_path = raw_dl
     else:
         download_path = default_download_path
+    has_external = download_path.startswith("https://")
+    if has_file:
+        size_bytes = os.path.getsize(path)
+        size_mb = f"{size_bytes / (1024 * 1024):.1f}" if size_bytes > 0 else ""
+    elif has_external:
+        raw_bytes = raw.get("size_bytes")
+        size_bytes = int(raw_bytes) if isinstance(raw_bytes, (int, float)) and raw_bytes > 0 else 0
+        raw_mb = str(raw.get("size_mb") or "").strip()
+        if raw_mb:
+            size_mb = raw_mb
+        elif size_bytes > 0:
+            size_mb = f"{size_bytes / (1024 * 1024):.1f}"
+        else:
+            size_mb = ""
+    else:
+        size_bytes = 0
+        size_mb = ""
     summary_ar = str(raw.get("summary_ar") or default_summary_ar).strip() or default_summary_ar
     summary_en = str(raw.get("summary_en") or default_summary_en).strip() or default_summary_en
     return {
-        "available": has_file,
+        "available": has_file or has_external,
         "filename": filename,
         "size_bytes": size_bytes,
         "size_mb": size_mb,
@@ -50,14 +65,14 @@ def load_release_metadata(
     apk_full_path: str = "",
     apk_lite_path: str = "",
 ) -> dict[str, Any]:
-    """Reads live APK metadata dynamically so every new APK upload auto-updates the site."""
+    """Reads release metadata dynamically so GitHub Releases or disk APKs update the site."""
     meta: dict[str, Any] = {
-        "version": "9.0.0",
-        "version_code": 18,
+        "version": "9.1.0",
+        "version_code": 19,
         "updated_at": "",
-        "filename": "ChessMind-v9.0-Full-arm64.apk",
-        "notes_ar": "نسخة ChessMind v9.0: شريط تنقّل سفلي جديد بـ 4 تبويبات ونظام حركة موحّد، معارك زعماء بقطع Staunton كلاسيكية، وتعليق صوتي أوفلاين بالفصحى والعامية المصرية (+18%).",
-        "notes_en": "ChessMind v9.0: 4-tab morphing navigation & unified motion system, Classic Staunton Boss Battles, and offline Arabic MSA & Egyptian (+18%) voiced game review.",
+        "filename": "ChessMind-v9.1.0-arm64.apk",
+        "notes_ar": "نسخة ChessMind v9.1: معارك زعماء موحّدة بتصميم Royal Obsidian وشروحات وتأثيرات قتالية متقدمة، دعم Android 16 و16KB، وسرعة تحميل عالية عبر GitHub Releases.",
+        "notes_en": "ChessMind v9.1: Unified Royal Obsidian Boss Battles with interactive coaching and High-Craft VFX, Android 16 & 16KB native alignment, and fast GitHub Releases downloads.",
     }
     raw_editions: dict[str, Any] = {}
     resolved_meta_path = meta_path
@@ -70,7 +85,7 @@ def load_release_metadata(
             with open(resolved_meta_path, "r", encoding="utf-8") as fh:
                 raw = json.load(fh)
             if isinstance(raw, dict):
-                for key in ("version", "updated_at", "filename", "notes_ar", "notes_en"):
+                for key in ("version", "updated_at", "filename", "notes_ar", "notes_en", "download_url"):
                     val = raw.get(key)
                     if isinstance(val, str) and val.strip():
                         meta[key] = val.strip()
@@ -83,6 +98,9 @@ def load_release_metadata(
             pass
 
     resolved_full = apk_full_path.strip() or apk_path
+    full_override = raw_editions.get("full") if isinstance(raw_editions.get("full"), dict) else {}
+    if not full_override.get("download_path") and isinstance(meta.get("download_url"), str):
+        full_override = {**full_override, "download_path": meta["download_url"]}
     full_info = _probe_edition_file(
         resolved_full,
         default_filename=meta["filename"],
@@ -90,16 +108,7 @@ def load_release_metadata(
         default_download_path="/download/chessmind-full.apk",
         default_summary_ar="Stockfish 19 Big NNUE للأجهزة القوية",
         default_summary_en="Stockfish 19 Big NNUE for modern 64-bit phones",
-        raw_override=raw_editions.get("full") if isinstance(raw_editions.get("full"), dict) else None,
-    )
-    lite_info = _probe_edition_file(
-        apk_lite_path.strip(),
-        default_filename=f"ChessMind-v{meta['version']}-Lite.apk",
-        default_abi="arm64-v8a / armeabi-v7a",
-        default_download_path="/download/chessmind-lite.apk",
-        default_summary_ar="نسخة خفيفة (~50 MB) للأجهزة والتابلت الضعيفة",
-        default_summary_en="Compact (~50 MB) for older devices & tablets",
-        raw_override=raw_editions.get("lite") if isinstance(raw_editions.get("lite"), dict) else None,
+        raw_override=full_override,
     )
 
     has_apk = full_info["available"] or (bool(apk_path) and os.path.isfile(apk_path))
@@ -107,7 +116,6 @@ def load_release_metadata(
     meta["size_mb"] = full_info["size_mb"]
     meta["editions"] = {
         "full": full_info,
-        "lite": lite_info,
     }
     return meta
 
@@ -130,46 +138,46 @@ def render_landing_html(
 
     editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
     full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
-    lite_ed = editions.get("lite") if isinstance(editions.get("lite"), dict) else {}
-    has_lite = bool(lite_ed.get("available"))
-    lite_size = html.escape(str(lite_ed.get("size_mb", "")))
     full_size_bytes = int(full_ed.get("size_bytes") or 0)
-    lite_size_bytes = int(lite_ed.get("size_bytes") or 0)
-    lite_base = str(lite_ed.get("download_path") or "/download/chessmind-lite.apk")
-    if has_lite and lite_size_bytes > 0 and "?" not in lite_base:
-        lite_base = f"{lite_base}?b={lite_size_bytes}"
-    lite_href = html.escape(lite_base)
     full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 Big NNUE للأجهزة الحديثة"))
     full_summary_en = html.escape(str(full_ed.get("summary_en") or "Stockfish 19 Big NNUE for modern 64-bit devices"))
-    lite_summary_ar = html.escape(str(lite_ed.get("summary_ar") or "نسخة أخف للأجهزة والتابلت الاقتصادية"))
-    lite_summary_en = html.escape(str(lite_ed.get("summary_en") or "Compact edition for older phones & tablets"))
+    raw_full_dl = str(full_ed.get("download_path") or "").strip()
 
     dl_label_ar = (
-        f"تحميل النسخة الكاملة · v{version} ({size_mb} MB)"
+        f"تحميل التطبيق · v{version} ({size_mb} MB)"
         if has_apk and size_mb
-        else f"تحميل النسخة الكاملة · v{version}"
+        else f"تحميل التطبيق · v{version}"
     )
     dl_label_en = (
-        f"Download Full · v{version} ({size_mb} MB)"
+        f"Download App · v{version} ({size_mb} MB)"
         if has_apk and size_mb
-        else f"Download Full · v{version}"
+        else f"Download App · v{version}"
     )
-    lite_label_ar = (
-        f"النسخة الخفيفة (Lite) · {lite_size} MB"
-        if lite_size
-        else "النسخة الخفيفة (Lite)"
-    )
-    lite_label_en = (
-        f"Lite Edition · {lite_size} MB"
-        if lite_size
-        else "Lite Edition"
-    )
-    dl_href = (
-        f"/download/chessmind-latest.apk?b={full_size_bytes}"
-        if has_apk and full_size_bytes > 0
-        else ("/download/chessmind-latest.apk" if has_apk else "#download")
-    )
+    if raw_full_dl.startswith("https://"):
+        dl_href = html.escape(raw_full_dl)
+    elif has_apk and full_size_bytes > 0:
+        dl_href = f"/download/chessmind-latest.apk?b={full_size_bytes}"
+    elif has_apk:
+        dl_href = "/download/chessmind-latest.apk"
+    else:
+        dl_href = "#download"
     dl_btn_style = "" if has_apk else ' style="opacity:0.65;" aria-disabled="true"'
+
+    json_ld = json.dumps(
+        {
+            "@context": "https://schema.org",
+            "@type": "SoftwareApplication",
+            "name": "ChessMind",
+            "operatingSystem": "Android",
+            "applicationCategory": "GameApplication",
+            "softwareVersion": str(release.get("version", "9.1.0")),
+            "url": "https://chess.digitbox.tech/",
+            "downloadUrl": raw_full_dl if raw_full_dl.startswith("https://") else "https://chess.digitbox.tech/download/chessmind-latest.apk",
+            "author": {"@type": "Person", "name": "Fares Mohamed"},
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+        },
+        ensure_ascii=False,
+    )
 
     knight_svg = (
         '<svg width="22" height="22" viewBox="0 0 256 256" fill="none" aria-hidden="true">'
@@ -192,17 +200,6 @@ def render_landing_html(
         "</svg>"
     )
 
-    lite_cta_html = (
-        f"""
-            <a class="btn-secondary" href="{lite_href}">
-              {dl_icon_svg}
-              <span class="ar">{lite_label_ar}</span>
-              <span class="en">{lite_label_en}</span>
-            </a>"""
-        if has_lite
-        else ""
-    )
-
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -211,10 +208,12 @@ def render_landing_html(
 <meta name="theme-color" content="#0B0C0F" />
 <meta name="author" content="Fares Mohamed — فارس محمد" />
 <meta name="description" content="ChessMind — تطبيق تدريب الشطرنج الهادئ للهاتف والتابلت. معايرة ومزامنة مع Chess.com وLichess، {puzzles_fmt} لغز أوفلاين، وStockfish 19 NNUE + Rust. تصميم وتطوير م. فارس محمد." />
+<link rel="canonical" href="https://chess.digitbox.tech/" />
 <meta property="og:title" content="ChessMind — عقل الشطرنج | م. فارس محمد" />
 <meta property="og:description" content="تدرّب من مستواك الحقيقي، بلا زحام. 178 درساً، 268 نهاية، {puzzles_fmt} لغزاً أوفلاين، {openings_fmt} وضعية افتتاح، ومحرك Stockfish 19 NNUE." />
 <meta property="og:image" content="https://chess.digitbox.tech/static/hero_chess.jpg" />
 <meta property="og:type" content="website" />
+<script type="application/ld+json">{json_ld}</script>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='60' fill='%23121418'/%3E%3Cpath d='M113,34L99.5,52L103,71L113,62.5ZM143,34L156.5,52L153,71L143,62.5ZM98,84L116,102L121.5,148L115,148L115,141L98,110ZM158,84L140,102L134.5,148L141,148L141,141L158,110ZM115,155L141,155L136,166.5L120,166.5ZM103.5,129L85,179L100,194L84,206.5L84,211L172,211L172,206.5L156,194L171,179L152.5,129L146.5,141L146.5,159L133.5,172L131.5,198L124.5,198L122.5,172L109.5,159L109.5,141Z' fill='%23F5F6F8'/%3E%3Cpath d='M128,29Q129.5,74.5 146.5,78Q129.5,81.5 128,127Q126.5,81.5 109.5,78Q126.5,74.5 128,29Z' fill='%23E0A614'/%3E%3Cpath d='M82,217.5L174,217.5L178,226.5L78,226.5Z' fill='%23E0A614'/%3E%3C/svg%3E" />
 <title>ChessMind — عقل الشطرنج | م. فارس محمد</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -800,7 +799,7 @@ def render_landing_html(
               {dl_icon_svg}
               <span class="ar">{dl_label_ar}</span>
               <span class="en">{dl_label_en}</span>
-            </a>{lite_cta_html}
+            </a>
             <a class="btn-secondary" href="#features">
               <span class="ar">استكشف المميزات</span>
               <span class="en">Explore Features</span>
@@ -949,7 +948,7 @@ def render_landing_html(
               {dl_icon_svg}
               <span class="ar">{dl_label_ar}</span>
               <span class="en">{dl_label_en}</span>
-            </a>{lite_cta_html}
+            </a>
           </div>
         </div>
 
@@ -957,10 +956,6 @@ def render_landing_html(
           <div class="edition-box">
             <strong><span class="ar">النسخة الكاملة (Full · arm64-v8a)</span><span class="en">Full Edition (arm64-v8a)</span></strong>
             <p><span class="ar">{full_summary_ar} — جاهزة أوفلاين بالكامل فور التثبيت.</span><span class="en">{full_summary_en} — ready 100% offline right after install.</span></p>
-          </div>
-          <div class="edition-box">
-            <strong><span class="ar">النسخة الخفيفة (Lite · ARM64 + ARMv7)</span><span class="en">Lite Edition (ARM64 + ARMv7)</span></strong>
-            <p><span class="ar">{lite_summary_ar} — حجم أصغر مع إمكانية تنزيل الشبكة العصبية لاحقاً.</span><span class="en">{lite_summary_en} — smaller download with optional on-demand NNUE.</span></p>
           </div>
           <div class="edition-box">
             <strong><span class="ar">نسخة الآيفون (iOS)</span><span class="en">iPhone &amp; iPad (iOS)</span></strong>

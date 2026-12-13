@@ -633,8 +633,8 @@ void main() {
       expect(find.text('0/15'), findsOneWidget);
       // Phase 2: stage cards are titled by the boss character (the champion
       // name moved to the subtitle).
-      expect(find.text('1. Gambit'), findsOneWidget);
-      expect(find.text('2. Locust'), findsOneWidget);
+      expect(find.text('1. Royal Gambit'), findsOneWidget);
+      expect(find.text('2. Emerald Vanguard'), findsOneWidget);
     });
 
     testWidgets('BossBattleScreen enables Undo on Easy and hides it on Hard', (tester) async {
@@ -784,11 +784,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('5. الجدار'),
+        find.text('5. الجدار الحصين'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('5. الجدار'), findsOneWidget);
+      expect(find.text('5. الجدار الحصين'), findsOneWidget);
       expect(find.text('قريباً في المرحلة 3'), findsNothing);
 
       // Phone layout in Arabic RTL
@@ -1023,7 +1023,7 @@ void main() {
       expect(prefs.getBool(kBossFreePlayKey), isTrue);
       expect(find.byIcon(Icons.lock_rounded), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('5. Juggernaut'),
+        find.text('5. Royal Bastion'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
@@ -1418,6 +1418,166 @@ void main() {
       expect(checkGlow(), findsOneWidget);
       await pumpBoard(quiet);
       expect(checkGlow(), findsNothing);
+    });
+
+    testWidgets('Phase 3 Boss Battles: Hero cards, Restraint Beam button, 3x3 preview, Wall board tap, disabled feedback & spotlight', (tester) async {
+      // 1. Hero Banner Cards show Champion vs Enemy Army & ability tags
+      SharedPreferences.setMockInitialValues({'settings_locale': 'en'});
+      var prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: const MaterialApp(home: BossMapScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1. Royal Gambit'), findsOneWidget);
+      expect(find.textContaining('vs Black Guard'), findsOneWidget);
+      expect(find.text('Queen Leap'), findsOneWidget);
+
+      // 2. First-time 3-step Spotlight appears when boss_briefing_seen is false and persists on Skip
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: const MaterialApp(
+            home: BossBattleScreen(
+              stageId: BossStageId.hexKing,
+              difficulty: BossDifficulty.easy,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(find.text('Next'), findsWidgets);
+      await tester.tap(find.text('Skip').last);
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 3'), findsNothing);
+      expect(prefs.getBool('boss_briefing_seen_hex_king'), isTrue);
+
+      // 3. Disabled ability button explains lock reason in live contextual banner (Alchemist Blast costs 10, starts with 5)
+      SharedPreferences.setMockInitialValues({
+        'settings_locale': 'en',
+        'boss_briefing_seen_arcane_boss': true,
+        'boss_briefing_seen_alien_ufo': true,
+        'boss_briefing_seen_the_wall': true,
+      });
+      prefs = await SharedPreferences.getInstance();
+      late WidgetRef capturedRef;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                capturedRef = ref;
+                return const BossBattleScreen(
+                  stageId: BossStageId.arcaneBoss,
+                  difficulty: BossDifficulty.easy,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Blast (10)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Need 10 Energy'), findsOneWidget);
+
+      // With 12 Energy, Blast enters preview and shows live enemy count + energy refund
+      final s12 = capturedRef
+          .read(bossBattleProvider)
+          .state
+          .copyWith(arcaneEnergy: 12);
+      capturedRef.read(bossBattleProvider.notifier).debugLoadPosition(s12);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Blast (10)'));
+      await tester.pumpAndSettle();
+      final blastAction = capturedRef
+          .read(bossBattleProvider)
+          .legalActions
+          .firstWhere((a) => a.action.kind == BossActionKind.arcaneBlast);
+      capturedRef
+          .read(bossBattleProvider.notifier)
+          .onSquareTapped(blastAction.action.to);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Hits '), findsOneWidget);
+      expect(find.text('Cast'), findsOneWidget);
+
+      // 4. Shepherd exposes explicit Restraint Beam button & arms tractorBeam mode
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                capturedRef = ref;
+                return const BossBattleScreen(
+                  stageId: BossStageId.alienUfo,
+                  difficulty: BossDifficulty.easy,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Restraint Beam'), findsOneWidget);
+      // Move Shepherd to e4 (28) so major black pieces on rank 8/7 are in line
+      final ufoBoard = List<BossSlot?>.from(
+        capturedRef.read(bossBattleProvider).state.board,
+      );
+      final oldUfoSq = capturedRef
+          .read(bossBattleProvider)
+          .state
+          .findKind(BossSide.white, BossPieceKind.alienUfo)!;
+      ufoBoard[28] = ufoBoard[oldUfoSq];
+      ufoBoard[oldUfoSq] = null;
+      capturedRef.read(bossBattleProvider.notifier).debugLoadPosition(
+            capturedRef.read(bossBattleProvider).state.copyWith(board: ufoBoard),
+          );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restraint Beam'));
+      await tester.pumpAndSettle();
+      expect(
+        capturedRef.read(bossBattleProvider).targetingMode,
+        BossTargetingMode.tractorBeam,
+      );
+
+      // 5. Wall direct board tap advances Wall when tapping rank ahead
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                capturedRef = ref;
+                return const BossBattleScreen(
+                  stageId: BossStageId.theWall,
+                  difficulty: BossDifficulty.easy,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final wallCtrl = capturedRef.read(bossBattleProvider.notifier);
+      final wallRank = capturedRef.read(bossBattleProvider).state.wallRank;
+      wallCtrl.onSquareTapped(wallRank * 8); // tap wall
+      await tester.pumpAndSettle();
+      expect(
+        capturedRef.read(bossBattleProvider).targetingMode,
+        BossTargetingMode.wallMove,
+      );
+      wallCtrl.onSquareTapped((wallRank + 1) * 8); // tap rank ahead
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        capturedRef.read(bossBattleProvider).state.wallRank,
+        wallRank + 1,
+      );
+      await tester.pump(const Duration(milliseconds: 260));
     });
   });
 }

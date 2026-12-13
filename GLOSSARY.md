@@ -83,15 +83,11 @@ _Avoid_: Ad-hoc timers, decorative glow
 ## Packaging, Engine & Deep Training
 
 **Full Edition**:
-The `arm64-v8a` Android distribution (`full` flavor) bundling Stockfish 19 Big NNUE (`93.95 MB`), offline databases, and humanized MultiPV play under `com.chessmind.chessmind`.
-_Avoid_: Pro APK, desktop build
-
-**Lite Edition**:
-The compact Android distribution (`lite` flavor, `arm64-v8a` / `armeabi-v7a`) excluding the Big NNUE network (~45–55 MB) while keeping Stockfish Light NNUE, all offline databases, and identical package signing for seamless upgrades.
-_Avoid_: Demo build, reduced app
+The single unified `arm64-v8a` Android distribution bundling Stockfish 19 Big NNUE (`93.95 MB`), offline databases, humanized MultiPV play, and 16 KB-aligned native libraries under `com.chessmind.chessmind`, distributed via GitHub Releases.
+_Avoid_: Lite Edition, Demo build, Play-only AAB, Pro APK
 
 **Human-Like Bot**:
-An AI opponent powered by Stockfish MultiPV combined with ChessMind's Elo-banded `BinaryOpeningBook` (`U14`, `Mid`, `Hi`, `All`) and rating-scaled move & time-pressure heuristics (0 MB extra runtime overhead, matching Lotus Chess 4.0.6's architecture).
+An AI opponent powered by Stockfish MultiPV combined with ChessMind's Elo-banded `BinaryOpeningBook` (`U14`, `Mid`, `Hi`, `All`) and rating-scaled move & time-pressure heuristics (0 MB extra runtime overhead).
 _Avoid_: Maia-2 runtime, ONNX bot
 
 **Dynamic Opening Course**:
@@ -121,12 +117,12 @@ _Avoid_: Static quiz list
 ## Boss Battles
 
 **Boss Battle**:
-A single-player asymmetric match where the player commands a custom **Boss Piece** alongside the white king against a full 16-piece black army led by one of five noble rivals (`الداهية` Gambit, `الجحفل` Locust, `الخيميائي` Alchemist, `الراعي` Shepherd, `الجدار` Juggernaut) until legal checkmate.
+A single-player asymmetric match where the player commands a loyal Royal Defender **Champion** (`الفارس الداهية` Royal Gambit, `طليعة الحرس` Emerald Vanguard, `الحكيم الخيميائي` Royal Alchemist, `الراعي الحارس` Royal Shepherd, `الجدار الحصين` Royal Bastion) shielding the white king against a full 16-piece black **Enemy Army** (`الحرس الأسود` Black Guard, `فيلق الظل` Shadow Legion, `عصبة الطلاسم` Arcane Coven, `طليعة الحصار` Siege Vanguard, `العرش الحديدي` Iron Throne) until legal checkmate.
 _Avoid_: Boss Mode, Arcade Match, Custom Bot Game
 
 **Boss Piece**:
-The custom-movement, ability-bearing white piece crafted in classic Staunton regalia (such as ornate crowns, swords, shields, or lances) and controlled by the player in a Boss Battle stage.
-_Avoid_: Hero Piece, Super Piece, Fairy Piece, Neon Piece
+The custom-movement, ability-bearing white **Champion** piece crafted in Royal Obsidian & Metallic Staunton regalia (used identically across map cards and the board) and controlled by the player in a Boss Battle stage, including **Royal Guard Rescue** and **Spellbound** tactical transformations.
+_Avoid_: Hero Piece, Super Piece, Fairy Piece, Neon Piece, Cow, Mothership
 
 **Boss Board**:
 The dedicated custom-rule board interface that renders Staunton-styled custom pieces, multi-square entities, HP badges, status indicators, and physical dash/recoil animations while inheriting ChessMind board themes.
@@ -157,8 +153,8 @@ The Boss Battle rule that activating an active ability consumes the player's ent
 _Avoid_: Free cast, Action points
 
 **Status Effect**:
-A standardized temporary or persistent modifier attached to a piece on the Boss Board, including **Frozen**, **Cow**, and **Shield / HP**.
-_Avoid_: Buff, Debuff, Special flag
+A standardized temporary or persistent modifier attached to a piece on the Boss Board, including **Frozen**, **Spellbound**, and **Shield / HP**.
+_Avoid_: Buff, Debuff, Special flag, Cow
 
 **Boss Battle Summary**:
 The dedicated post-match overview card displaying best and worst moves, tactical skill mastery, turns survived, captures, abilities used, earned stars, and **Post-Battle Rewind** entry, replacing standard Stockfish game review for asymmetric Boss Battles.

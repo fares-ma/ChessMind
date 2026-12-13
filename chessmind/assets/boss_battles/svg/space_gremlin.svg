@@ -1,15 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <!-- Classic Staunton Pawn with horned iron helm/visor (الجحفل / Locust Pawn) -->
-  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
-    <!-- Horned crest on helm -->
-    <path d="M16.5 14 C14.5 11 15 8.5 17 7.5 C16.5 10 17.5 11.5 19.2 12.5" fill="#E3D5BE"/>
-    <path d="M28.5 14 C30.5 11 30 8.5 28 7.5 C28.5 10 27.5 11.5 25.8 12.5" fill="#E3D5BE"/>
-    <!-- Classic Staunton Pawn head & armored collar -->
-    <circle cx="22.5" cy="14" r="5"/>
-    <path d="M17.5 18.8 C15 20.5 15 23.8 17.5 25 C15 27 13.5 31 12.8 35 H32.2 C31.5 31 30 27 27.5 25 C30 23.8 30 20.5 27.5 18.8 Z"/>
-    <rect x="10.5" y="35" width="24" height="4" rx="1.2" fill="#E3D5BE"/>
-    <!-- Visor slit -->
-    <path d="M18.8 14.5 H26.2" fill="none" stroke="#8C6D32" stroke-width="1.5"/>
-    <path d="M17.5 24.8 H27.5" fill="none" stroke-width="1.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="iv" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="60%" stop-color="#EAE3D2"/>
+      <stop offset="100%" stop-color="#C8BEA6"/>
+    </linearGradient>
+    <linearGradient id="em" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6EE7B7"/>
+      <stop offset="50%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#141110" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Swept vanguard helm crests -->
+    <path d="M23.5 19 C18.5 14 19 8.5 23 6.5 C22 10.5 24 13.5 27 15" fill="url(#em)"/>
+    <path d="M40.5 19 C45.5 14 45 8.5 41 6.5 C42 10.5 40 13.5 37 15" fill="url(#em)"/>
+    <!-- Helm & armored pawn torso -->
+    <circle cx="32" cy="19.5" r="7.5" fill="url(#iv)"/>
+    <path d="M26.5 19.5 H37.5" fill="none" stroke="#047857" stroke-width="2.2"/>
+    <path d="M24.5 26.5 C21 29 21 33.5 24.5 35.5 C20.5 38.5 18.5 44 17.5 49.5 H46.5 C45.5 44 43.5 38.5 39.5 35.5 C43 33.5 43 29 39.5 26.5 Z" fill="url(#iv)"/>
+    <!-- Emerald chevron chestplate -->
+    <path d="M25.5 36.5 L32 41 L38.5 36.5" fill="none" stroke="url(#em)" stroke-width="2.2"/>
+    <rect x="14.5" y="49.5" width="35" height="6" rx="2" fill="url(#em)"/>
   </g>
 </svg>

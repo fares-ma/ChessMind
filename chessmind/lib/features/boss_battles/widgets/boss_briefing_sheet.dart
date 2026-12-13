@@ -35,8 +35,8 @@ class BossBriefingSheet extends StatelessWidget {
     final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
     final surfaceElevated =
         isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final primary = theme.colorScheme.primary;
+    final accent = stage.accentColor;
+    final enemy = stage.enemyArmy(isArabic);
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -49,23 +49,28 @@ class BossBriefingSheet extends StatelessWidget {
               children: [
                 if (stage.heroAssetPath != null)
                   Container(
-                    width: 54,
-                    height: 54,
-                    padding: const EdgeInsets.all(6),
+                    width: 60,
+                    height: 60,
+                    padding: const EdgeInsets.all(7),
                     decoration: BoxDecoration(
-                      color: surfaceElevated,
-                      borderRadius: BorderRadius.circular(14),
+                      gradient: RadialGradient(
+                        colors: [
+                          accent.withValues(alpha: 0.24),
+                          surfaceElevated,
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: border.withValues(alpha: 0.75),
-                        width: 0.75,
+                        color: accent.withValues(alpha: 0.55),
+                        width: 1.05,
                       ),
                     ),
                     child: BossPieceArt(
                       assetPath: stage.heroAssetPath!,
-                      size: 42,
+                      size: 46,
                       fallback: Icon(
                         Icons.shield_outlined,
-                        color: primary,
+                        color: accent,
                       ),
                     ),
                   ),
@@ -77,15 +82,17 @@ class BossBriefingSheet extends StatelessWidget {
                       Text(
                         stage.name(isArabic),
                         style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        stage.archetype(isArabic),
+                        enemy.isNotEmpty
+                            ? '${isArabic ? 'ضد' : 'vs'} $enemy · ${stage.archetype(isArabic)}'
+                            : stage.archetype(isArabic),
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: muted,
-                          fontWeight: FontWeight.w600,
+                          color: accent,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ],
@@ -103,7 +110,7 @@ class BossBriefingSheet extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(pt.icon, color: primary, size: 20),
+                      Icon(pt.icon, color: accent, size: 20),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(

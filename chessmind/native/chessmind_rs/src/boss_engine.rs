@@ -1444,6 +1444,12 @@ impl BossState {
                     pulled.frozen_turns = pulled.frozen_turns.max(1);
                     if dst_sq != target_sq {
                         next.board[target_sq] = None;
+                        if target_sq == 63 {
+                            next.black_castling &= !1;
+                        }
+                        if target_sq == 56 {
+                            next.black_castling &= !2;
+                        }
                     }
                     next.board[dst_sq] = Some(pulled);
                     events.push(VisualEvent {
@@ -1674,6 +1680,12 @@ impl BossState {
                                 if t.side == Side::Black && t.kind != PieceKind::King {
                                     gained += t.kind.arcane_energy_value() as u16;
                                     next.board[nsq] = None;
+                                    if nsq == 63 {
+                                        next.black_castling &= !1;
+                                    }
+                                    if nsq == 56 {
+                                        next.black_castling &= !2;
+                                    }
                                     blasted.push(nsq);
                                     destroyed += 1;
                                 }
@@ -1734,6 +1746,12 @@ impl BossState {
                     shield_hp: 0,
                     diag_attack: false,
                 });
+                if to == 63 {
+                    next.black_castling &= !1;
+                }
+                if to == 56 {
+                    next.black_castling &= !2;
+                }
                 events.push(VisualEvent {
                     event_type: "tractor_beam",
                     squares: vec![from, to],
@@ -1864,11 +1882,14 @@ impl BossState {
                             bot_r = 1;
                         }
                         for r in bot_r..=prev_rank {
-                            let Some(cur) = next.board[r * 8 + f] else {
+                            let Some(mut cur) = next.board[r * 8 + f] else {
                                 continue;
                             };
                             if cur.kind.is_royal() {
                                 return None;
+                            }
+                            if r == 1 && cur.side == Side::Black && cur.kind == PieceKind::Pawn {
+                                cur.kind = PieceKind::Queen;
                             }
                             next.board[(r - 1) * 8 + f] = Some(cur);
                             next.board[r * 8 + f] = None;
@@ -2306,6 +2327,9 @@ impl BossState {
                 }
             }
             if !abducted.is_empty() {
+                if next.is_in_check(side) {
+                    return None;
+                }
                 events.push(VisualEvent {
                     event_type: "cow_abduct",
                     squares: abducted,
@@ -2716,6 +2740,11 @@ fn evaluate(state: &BossState, diff: BossDifficulty) -> i32 {
             },
             BossDifficulty::Medium | BossDifficulty::Hard => slot.kind.value_cp(),
         };
+        let shield_val = if diff == BossDifficulty::Easy {
+            0
+        } else {
+            (slot.shield_hp as i32) * 180
+        };
 
         let r = (sq / 8) as i32;
         let f = (sq % 8) as i32;
@@ -2724,7 +2753,7 @@ fn evaluate(state: &BossState, diff: BossDifficulty) -> i32 {
 
         if slot.side == Side::Black {
             let frozen_penalty = if slot.frozen_turns > 0 { val / 3 } else { 0 };
-            score += val - frozen_penalty
+            score += val + shield_val - frozen_penalty
                 + if slot.kind != PieceKind::King { center_bonus } else { 0 };
             if slot.kind == PieceKind::King {
                 black_king_sq = Some(sq);
@@ -2735,7 +2764,7 @@ fn evaluate(state: &BossState, diff: BossDifficulty) -> i32 {
                 score -= (4 - slot.cow_turns as i32) * 35;
             }
         } else {
-            score -= val;
+            score -= val + shield_val;
             if slot.kind.is_royal() {
                 white_king_sq = Some(sq);
             }
@@ -2748,77 +2777,121 @@ fn evaluate(state: &BossState, diff: BossDifficulty) -> i32 {
         }
     }
 
-    if diff == BossDifficulty::Hard {
-        if state.stage == BossStage::AlienPawn {
-            if alien_pawns <= 2 {
-                score += (3 - alien_pawns) * 140;
-            }
-            score -= (state.alien_count() as i32) * 55;
+    // Shared stage awareness scaled by tier so Easy/Medium don't ignore Wall/Shields/Abilities.
+    let stage_scale = match diff {
+        BossDifficulty::Easy => 35,
+        BossDifficulty::Medium => 70,
+        BossDifficulty::Hard => 100,
+    };
+    if state.stage == BossStage::AlienPawn && diff != BossDifficulty::Easy {
+        if alien_pawns <= 2 {
+            score += ((3 - alien_pawns) * 140 * stage_scale) / 100;
         }
-        if state.stage == BossStage::HexKing && state.queen_leap_cd > 0 {
-            score += (state.queen_leap_cd as i32) * 35;
+        score -= ((state.alien_count() as i32) * 55 * stage_scale) / 100;
+    }
+    if state.stage == BossStage::HexKing && state.queen_leap_cd > 0 && diff != BossDifficulty::Easy {
+        score += ((state.queen_leap_cd as i32) * 35 * stage_scale) / 100;
+    }
+    if state.stage == BossStage::ArcaneBoss && diff != BossDifficulty::Easy {
+        score -= ((state.arcane_energy as i32) * 28 * stage_scale) / 100;
+        if state.arcane_shield_hp > 0 {
+            score -= (220 * stage_scale) / 100;
         }
-        if state.stage == BossStage::ArcaneBoss {
-            score -= (state.arcane_energy as i32) * 28;
-            if state.arcane_shield_hp > 0 {
-                score -= 220;
-            }
-            if state.arcane_energy >= 10 {
-                // Penalize clustering Black pieces inside 3x3 pockets
-                for i in 0..black_positions.len() {
-                    let (sq1, _) = black_positions[i];
-                    for &(sq2, _) in black_positions.iter().skip(i + 1) {
-                        let df = ((sq1 % 8) as i32 - (sq2 % 8) as i32).abs();
-                        let dr = ((sq1 / 8) as i32 - (sq2 / 8) as i32).abs();
-                        if df <= 2 && dr <= 2 {
-                            score -= 35;
-                        }
+        if state.arcane_energy >= 10 {
+            for i in 0..black_positions.len() {
+                let (sq1, _) = black_positions[i];
+                for &(sq2, _) in black_positions.iter().skip(i + 1) {
+                    let df = ((sq1 % 8) as i32 - (sq2 % 8) as i32).abs();
+                    let dr = ((sq1 / 8) as i32 - (sq2 / 8) as i32).abs();
+                    if df <= 2 && dr <= 2 {
+                        score -= (35 * stage_scale) / 100;
                     }
                 }
             }
         }
-        if state.stage == BossStage::AlienUfo {
-            if let Some(ufo_sq) = state.find_kind(Side::White, PieceKind::AlienUfo) {
-                for &(bsq, bslot) in &black_positions {
-                    if bslot.kind.is_tractor_convertible() && state.ufo_reaches_square(ufo_sq, bsq)
-                    {
-                        score -= bslot.kind.value_cp() / 3;
-                    }
+    }
+    if state.stage == BossStage::AlienUfo && diff != BossDifficulty::Easy {
+        if let Some(ufo_sq) = state.find_kind(Side::White, PieceKind::AlienUfo) {
+            for &(bsq, bslot) in &black_positions {
+                if bslot.kind.is_tractor_convertible() && state.ufo_reaches_square(ufo_sq, bsq) {
+                    score -= (bslot.kind.value_cp() * stage_scale) / 300;
                 }
-            } else {
-                score += 400; // Reward hunting UFO
             }
+        } else {
+            score += (400 * stage_scale) / 100;
         }
-        if state.stage == BossStage::TheWall {
-            if state.wall_hp > 0 && state.wall_rank >= 0 {
-                score -= (state.wall_hp as i32) * 110;
-                score -= state.wall_rank * 65;
+    }
+    if state.stage == BossStage::TheWall {
+        if state.wall_hp > 0 && state.wall_rank >= 0 {
+            score -= ((state.wall_hp as i32) * 110 * stage_scale) / 100;
+            score -= (state.wall_rank * 65 * stage_scale) / 100;
+            if diff != BossDifficulty::Easy {
                 for &(bsq, bslot) in &black_positions {
                     let br = (bsq / 8) as i32;
                     if bslot.kind == PieceKind::Knight && br < state.wall_rank {
-                        score += 240;
+                        score += (240 * stage_scale) / 100;
                     }
                     if br == 7 && bslot.kind != PieceKind::King {
-                        score -= 35;
+                        score -= (35 * stage_scale) / 100;
                     }
                 }
-            } else {
-                score += 450;
             }
+        } else {
+            score += (450 * stage_scale) / 100;
         }
+    }
+
+    if diff != BossDifficulty::Easy {
         if let Some(wksq) = white_king_sq {
             let wf = (wksq % 8) as i32;
             let wr = (wksq / 8) as i32;
             let edge_dist = wf.min(7 - wf).min(wr).min(7 - wr);
-            score += (3 - edge_dist) * 20;
+            score += ((3 - edge_dist) * 20 * stage_scale) / 100;
         }
         if let Some(bksq) = black_king_sq {
-            score += (bksq / 8) as i32 * 10;
+            let bf = (bksq % 8) as i32;
+            let br = (bksq / 8) as i32;
+            score += br * 10;
+            if br < 6 {
+                score -= (7 - br) * 22;
+            }
+            for df in -1..=1 {
+                let nf = bf + df;
+                if (0..8).contains(&nf) && br > 0 {
+                    let front_sq = ((br - 1) as usize) * 8 + (nf as usize);
+                    if matches!(
+                        state.board[front_sq],
+                        Some(Slot {
+                            side: Side::Black,
+                            kind: PieceKind::Pawn,
+                            ..
+                        })
+                    ) {
+                        score += 18;
+                    }
+                }
+            }
+            for (df, dr) in KING_DELTAS {
+                let nf = bf + df;
+                let nr = br + dr;
+                if (0..8).contains(&nf) && (0..8).contains(&nr) {
+                    let nsq = (nr as usize) * 8 + (nf as usize);
+                    if state.is_square_attacked(nsq, Side::White) {
+                        score -= 22;
+                    }
+                }
+            }
         }
-    } else if diff == BossDifficulty::Medium {
+        // Check hanging / undefended Black pieces on BOTH Medium and Hard!
+        let hang_div = if diff == BossDifficulty::Hard { 3 } else { 4 };
         for &(sq, slot) in &black_positions {
             if state.is_square_attacked(sq, Side::White) {
-                score -= slot.kind.value_cp() / 4;
+                let defended = state.is_square_attacked(sq, Side::Black);
+                score -= if defended {
+                    slot.kind.value_cp() / (hang_div * 2)
+                } else {
+                    slot.kind.value_cp() / hang_div
+                };
             }
         }
     }
@@ -2870,6 +2943,19 @@ fn quiescence(state: &BossState, mut alpha: i32, beta: i32, depth: i32, ply: i32
     }
     let legal = state.legal_actions_fast();
     if legal.is_empty() {
+        if state.stage == BossStage::AlienUfo
+            && !state.mothership_used
+            && state.turn == Side::White
+            && state.is_in_check(Side::White)
+            && state.find_kind(Side::White, PieceKind::AlienUfo).is_some()
+        {
+            let mut rescued = state.clone();
+            let mut dummy = Vec::new();
+            maybe_trigger_mothership_sacrifice(&mut rescued, &mut dummy);
+            if rescued.mothership_used {
+                return evaluate(&rescued, ctx.difficulty);
+            }
+        }
         return if state.is_in_check(state.turn) {
             -90000 + ply
         } else {
@@ -2889,7 +2975,14 @@ fn quiescence(state: &BossState, mut alpha: i32, beta: i32, depth: i32, ply: i32
 
     let mut caps: Vec<BossAction> = legal
         .into_iter()
-        .filter(|a| matches!(a.kind, ActionKind::Move) && state.board[a.to as usize].is_some())
+        .filter(|a| match a.kind {
+            ActionKind::Move => a.to >= 0 && state.board[a.to as usize].is_some(),
+            ActionKind::ArcaneBlast
+            | ActionKind::TractorBeam
+            | ActionKind::WallAdvance
+            | ActionKind::GravityPull => true,
+            _ => false,
+        })
         .collect();
     caps.sort_by_key(|&a| -score_action_for_order(state, a));
 
@@ -2908,6 +3001,26 @@ fn quiescence(state: &BossState, mut alpha: i32, beta: i32, depth: i32, ply: i32
         }
     }
     alpha
+}
+
+fn tt_to_search(score: i32, ply: i32) -> i32 {
+    if score > 80000 {
+        score - ply
+    } else if score < -80000 {
+        score + ply
+    } else {
+        score
+    }
+}
+
+fn search_to_tt(score: i32, ply: i32) -> i32 {
+    if score > 80000 {
+        score + ply
+    } else if score < -80000 {
+        score - ply
+    } else {
+        score
+    }
 }
 
 fn negamax(
@@ -2931,8 +3044,9 @@ fn negamax(
     }
 
     let tt_idx = (h as usize) & (ctx.tt.len() - 1);
-    let (th, tscore, tdepth, tflag) = ctx.tt[tt_idx];
+    let (th, raw_tscore, tdepth, tflag) = ctx.tt[tt_idx];
     if th == h && tdepth >= depth && ply > 0 {
+        let tscore = tt_to_search(raw_tscore, ply);
         if tflag == 0 {
             return tscore;
         }
@@ -2945,14 +3059,28 @@ fn negamax(
     }
 
     if depth == 0 {
-        if ctx.difficulty == BossDifficulty::Hard {
-            return quiescence(state, alpha, beta, 3, ply, ctx);
-        }
-        return evaluate(state, ctx.difficulty);
+        return match ctx.difficulty {
+            BossDifficulty::Hard => quiescence(state, alpha, beta, 3, ply, ctx),
+            BossDifficulty::Medium => quiescence(state, alpha, beta, 2, ply, ctx),
+            BossDifficulty::Easy => evaluate(state, ctx.difficulty),
+        };
     }
 
     let mut actions = state.legal_actions_fast();
     if actions.is_empty() {
+        if state.stage == BossStage::AlienUfo
+            && !state.mothership_used
+            && state.turn == Side::White
+            && state.is_in_check(Side::White)
+            && state.find_kind(Side::White, PieceKind::AlienUfo).is_some()
+        {
+            let mut rescued = state.clone();
+            let mut dummy = Vec::new();
+            maybe_trigger_mothership_sacrifice(&mut rescued, &mut dummy);
+            if rescued.mothership_used {
+                return negamax(&rescued, depth, alpha, beta, ply + 1, ctx);
+            }
+        }
         return if state.is_in_check(state.turn) {
             -90000 + ply
         } else {
@@ -2989,7 +3117,7 @@ fn negamax(
     } else {
         0
     };
-    ctx.tt[tt_idx] = (h, best, depth, flag);
+    ctx.tt[tt_idx] = (h, search_to_tt(best, ply), depth, flag);
     best
 }
 
@@ -3044,7 +3172,7 @@ pub fn pick_best_move(
         BossDifficulty::Medium => 4,
         BossDifficulty::Hard => 6,
     };
-    let cap_ms = budget_ms.clamp(25, 180);
+    let cap_ms = budget_ms.clamp(25, 450);
 
     let mut legal = state.legal_actions_fast();
     if legal.is_empty() {
@@ -3060,11 +3188,18 @@ pub fn pick_best_move(
     for d in 1..=max_depth {
         let mut iter_best_act = best_action;
         let mut iter_best_score = -1_000_000;
+        let mut root_alpha = -1_000_000;
         let mut scored: Vec<(BossAction, i32)> = Vec::with_capacity(legal.len());
 
         for &act in &legal {
             if let Some((next, _, _)) = state.apply_unchecked(act) {
-                let score = -negamax(&next, d - 1, -1_000_000, 1_000_000, 1, &mut ctx);
+                let child_beta = if difficulty == BossDifficulty::Easy || root_alpha <= -999_000 {
+                    1_000_000
+                } else {
+                    // Narrow by 1cp so exact ties still enter `scored` for deterministic tie-breaks.
+                    (-root_alpha + 1).min(1_000_000)
+                };
+                let score = -negamax(&next, d - 1, -1_000_000, child_beta, 1, &mut ctx);
                 if ctx.aborted {
                     break;
                 }
@@ -3072,6 +3207,7 @@ pub fn pick_best_move(
                 if score > iter_best_score {
                     iter_best_score = score;
                     iter_best_act = act;
+                    root_alpha = score;
                 }
             }
         }
@@ -3087,8 +3223,10 @@ pub fn pick_best_move(
         best_action = iter_best_act;
         best_eval = iter_best_score;
         reached_depth = d;
-        if let Some(pos) = legal.iter().position(|&a| a == best_action) {
-            legal.swap(0, pos);
+        if difficulty != BossDifficulty::Easy {
+            if let Some(pos) = legal.iter().position(|&a| a == best_action) {
+                legal.swap(0, pos);
+            }
         }
         if start.elapsed().as_millis() as u64 >= (cap_ms * 7) / 10 {
             break;

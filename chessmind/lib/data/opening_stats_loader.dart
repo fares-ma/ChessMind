@@ -7,6 +7,7 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/engine/chess_engine_service.dart';
 import 'binary_opening_book.dart';
 
 const String _openingStatsAssetPath = 'assets/data/opening_stats_cc0.tsv.gz';
@@ -185,10 +186,26 @@ class OpeningStatsDatabase {
   /// Number of opening shards currently resident in the LRU cache.
   int get loadedShardCount => _shardCache.length;
 
-  static List<String> _normalizeMoves(List<String> uciMoves) => uciMoves
-      .map((m) => m.trim())
-      .where((m) => m.isNotEmpty)
-      .toList(growable: false);
+  static List<String> _normalizeMoves(List<String> uciMoves) {
+    final out = <String>[];
+    Position? pos = Chess.initial;
+    for (final raw in uciMoves) {
+      final t = raw.trim();
+      if (t.isEmpty) continue;
+      if (pos != null) {
+        final mv = Move.parse(t);
+        if (mv != null && pos.isLegal(mv)) {
+          final norm = mv is NormalMove ? pos.normalizeMove(mv) : mv;
+          out.add(canonicalEngineUci(pos, norm));
+          pos = pos.playUnchecked(norm);
+          continue;
+        }
+        pos = null;
+      }
+      out.add(t);
+    }
+    return out;
+  }
 
   static String? _fenFromUciPrefix(List<String> normalized) {
     try {

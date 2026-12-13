@@ -70,17 +70,17 @@ String bossPieceNoun(BossPieceKind k, CoachRegister r) {
     BossPieceKind.rook => ('الرخ', 'الطابية', 'rook'),
     BossPieceKind.queen => ('الوزير', 'الوزير', 'queen'),
     BossPieceKind.king => ('الملك', 'الملك', 'king'),
-    BossPieceKind.cow => ('البقرة', 'البقرة', 'cow'),
-    BossPieceKind.hexKing => ('الداهية', 'الداهية', 'Gambit'),
+    BossPieceKind.cow => ('القطعة المقيّدة', 'القطعة المقيّدة', 'spellbound piece'),
+    BossPieceKind.hexKing => ('الفارس الداهية', 'الفارس الداهية', 'Royal Gambit'),
     BossPieceKind.hexKnight => ('حصان السحر', 'حصان السحر', 'Hex Knight'),
     BossPieceKind.hexBishop => ('فيل السحر', 'فيل السحر', 'Hex Bishop'),
     BossPieceKind.hexRook => ('رخ السحر', 'رخ السحر', 'Hex Rook'),
     BossPieceKind.hexQueen => ('وزير السحر', 'وزير السحر', 'Hex Queen'),
-    BossPieceKind.alienPawn => ('بيدق الجحفل', 'عسكري الجحفل', 'Locust Pawn'),
-    BossPieceKind.alienBeast => ('طليعة الجحفل', 'طليعة الجحفل', 'Vanguard'),
-    BossPieceKind.arcaneBoss => ('الخيميائي', 'الخيميائي', 'Alchemist'),
-    BossPieceKind.alienUfo => ('الراعي', 'الراعي', 'Shepherd'),
-    BossPieceKind.wallSegment => ('الجدار', 'الجدار', 'Wall'),
+    BossPieceKind.alienPawn => ('جندي الطليعة', 'جندي الطليعة', 'Vanguard Guard'),
+    BossPieceKind.alienBeast => ('قائد الطليعة', 'قائد الطليعة', 'Vanguard Captain'),
+    BossPieceKind.arcaneBoss => ('الحكيم الخيميائي', 'الحكيم الخيميائي', 'Royal Alchemist'),
+    BossPieceKind.alienUfo => ('الراعي الحارس', 'الراعي الحارس', 'Royal Shepherd'),
+    BossPieceKind.wallSegment => ('الجدار الحصين', 'الجدار الحصين', 'Royal Bastion'),
     BossPieceKind.spearKnight => ('فارس الرمح', 'فارس الرمح', 'Spear Knight'),
     BossPieceKind.royalLancer => ('الرمّاح الملكي', 'الرمّاح الملكي', 'Royal Lancer'),
   };
@@ -204,8 +204,8 @@ String? bossEventCaption(String type, int count, bool isArabic) {
   switch (type) {
     case 'mothership_sacrifice':
       return isArabic
-          ? 'إنقاذ السفينة الأم: 3 رخاخ تحرس الملك'
-          : 'Mothership rescue: 3 guarding Rooks deployed';
+          ? 'نجدة الحرس الملكي: 3 رخاخ تحرس الملك'
+          : 'Royal Guard Rescue: 3 guarding Rooks deployed';
     case 'hex_summon':
       return isArabic
           ? 'استدعاء حارس جديد إلى الميدان'
@@ -230,16 +230,16 @@ String? bossEventCaption(String type, int count, bool isArabic) {
       return isArabic ? 'درع الرون جاهز (1 HP)' : 'Rune Shield active (1 HP)';
     case 'tractor_beam':
       return isArabic
-          ? 'شعاع المسخ: اختطاف خلال دورين'
-          : 'Tractor Beam: abducting in 2 turns';
+          ? 'شعاع التقييد: إقصاء خلال دورين'
+          : 'Restraint Beam: sealing in 2 turns';
     case 'cow_abduct':
-      return isArabic ? 'اكتمل الاختطاف من الرقعة' : 'Target abducted from the board';
+      return isArabic ? 'أُقصيت القطعة المقيّدة من الرقعة' : 'Spellbound piece banished';
     case 'alien_evolve':
-      return isArabic ? 'ترقية إلى طليعة السرب' : 'Evolved into Swarm Vanguard';
+      return isArabic ? 'ترقية إلى قائد الطليعة' : 'Promoted to Vanguard Captain';
     case 'lancer_promote':
       return isArabic ? 'ترقية إلى الفارس الملكي' : 'Promoted to Royal Lancer';
     case 'wall_crush':
-      return isArabic ? 'سحق عند حافة الرقعة' : 'Edge crush by Juggernaut';
+      return isArabic ? 'دفع حاسم عند حافة الرقعة' : 'Edge push by Royal Bastion';
     case 'wall_upgrade':
       return isArabic ? 'تعزيز الحصن (+2 HP)' : 'Bastion reinforced (+2 HP)';
     case 'wall_collapse':

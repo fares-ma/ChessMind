@@ -368,8 +368,11 @@ class OpeningsState {
     if (item == null || card == null || flashCursor >= card.movesUci.length) {
       return const {};
     }
-    final expected = Move.parse(card.movesUci[flashCursor]);
-    if (expected is! NormalMove) return const {};
+    final expected = canonicalDisplayNormalMove(
+      flashPos,
+      Move.parse(card.movesUci[flashCursor]),
+    );
+    if (expected == null) return const {};
     final arrow = {
       Arrow(color: AppColors.emerald, orig: expected.from, dest: expected.to),
     };
@@ -397,7 +400,7 @@ class OpeningsState {
 
   Map<Square, Annotation> get flashAnnotations {
     if (flashLastMove is! NormalMove) return const {};
-    final dest = (flashLastMove as NormalMove).to;
+    final dest = landingSquareOf(flashPos, flashLastMove as NormalMove);
     if (flashStatus == FlashStatus.completed &&
         (lastVerdict == null || lastVerdict!.isCorrect)) {
       return {
@@ -1416,13 +1419,22 @@ class OpeningsController extends Notifier<OpeningsState> {
     String playedUci,
   ) async {
     final expected = line.movesUci[cursor];
+    // Fast path: the line's own move needs no book/engine lookup at all.
+    if (isSameMove(pos, playedUci, expected)) {
+      return judgeOpeningMove(
+        pos: pos,
+        expectedUci: expected,
+        playedUci: playedUci,
+      );
+    }
     final fen4 = BinaryOpeningBook.normalizeFen4(pos.fen);
     final prefix = line.movesUci.take(cursor).toList(growable: false);
     List<OpeningMoveStat> book = const [];
     try {
       final db = ref.read(openingStatsDatabaseProvider).value ??
           OpeningStatsDatabase.starterFallback;
-      book = db.statsForPrefix(prefix)?.moves ?? const [];
+      book = (await db.statsForPrefixAsync(prefix, fen: pos.fen))?.moves ??
+          const [];
     } catch (_) {}
     final eco = <String>{
       for (final c in state.ecoDb.candidates(prefix)) c.uci,
@@ -1461,7 +1473,7 @@ class OpeningsController extends Notifier<OpeningsState> {
         repertoireMoves: repMoves,
         bookMoves: book,
         ecoMoves: eco,
-        engineBestUci: (loss <= 15) ? playedUci : atRoot.bestUci,
+        engineBestUci: atRoot.bestUci,
         engineCpLoss: loss,
       );
     } catch (_) {}
@@ -1774,7 +1786,7 @@ class OpeningsController extends Notifier<OpeningsState> {
       sessionNewLearned: state.sessionNewLearned + (firstTime ? 1 : 0),
       lastSm2IntervalDays: 0,
     );
-    _mirrorLineToSm2(card, success: state.learnMissed.isEmpty);
+    _mirrorLineToSm2(card, success: true);
     if (firstTime) {
       ref.read(userStatsProvider.notifier).recordFlashReview(success: true);
     }
@@ -1809,7 +1821,10 @@ class OpeningsController extends Notifier<OpeningsState> {
       flashLastMove: lastMove,
       lastSm2IntervalDays: next == null
           ? null
-          : math.max(0, next.difference(DateTime.now().toUtc()).inDays),
+          : math.max(
+              0,
+              (next.difference(DateTime.now().toUtc()).inHours / 24.0).round(),
+            ),
     );
   }
 
@@ -1852,19 +1867,21 @@ class OpeningsController extends Notifier<OpeningsState> {
     final expectedRaw = Move.parse(card.movesUci[cursor]);
     if (expectedRaw == null || !pos.isLegal(expectedRaw)) return;
     final expectedNorm = _norm(pos, expectedRaw);
+    final canonBest = canonicalEngineUci(pos, expectedNorm);
+    final canonPlayed = canonicalEngineUci(pos, playedNorm);
     final settings = ref.read(settingsProvider);
     final (_, playedSan) = pos.makeSan(playedNorm);
     final (_, bestSan) = pos.makeSan(expectedNorm);
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final fenNow = pos.fen;
-    final key = '${fenNow.trim()}|${expectedNorm.uci.toLowerCase()}';
+    final key = '${fenNow.trim()}|${canonBest.toLowerCase()}';
     ref.read(userStatsProvider.notifier).upsertMistakeCard(
           PersonalMistakeCard(
             id: key,
             sourceTitle: card.name(settings.isArabic),
             fen: fenNow,
-            bestMoveUci: expectedNorm.uci,
-            playedUci: playedNorm.uci,
+            bestMoveUci: canonBest,
+            playedUci: canonPlayed,
             playedSan: playedSan,
             bestSan: bestSan,
             explanationAr:

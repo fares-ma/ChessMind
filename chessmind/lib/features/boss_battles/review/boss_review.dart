@@ -157,7 +157,7 @@ String describeBossAction(
           : '';
       return '$pieceName $path$leap';
     case BossActionKind.tractorBeam:
-      return '${t('شعاع المسخ', 'شعاع المسخ', 'Tractor Beam')} $target';
+      return '${t('شعاع التقييد', 'شعاع التقييد', 'Restraint Beam')} $target';
     case BossActionKind.hiveMarch:
       return t('زحف السرب', 'زحف السرب', 'Hive March');
     case BossActionKind.frostLock:

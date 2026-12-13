@@ -398,7 +398,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 320));
       }
       expect(c.read(openingsControllerProvider).flashCursor, 6);
-      await ctrl2.onFlashUserMove(Move.parse('a2a3')!);
+      await ctrl2.onFlashUserMove(Move.parse('g2g4')!);
       final s = c.read(openingsControllerProvider);
       expect(s.flashStatus, FlashStatus.wrong);
       expect(s.lastVerdict!.kind, MoveVerdictKind.mistake);

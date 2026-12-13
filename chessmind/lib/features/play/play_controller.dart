@@ -624,12 +624,20 @@ class PlayController extends Notifier<PlayState> {
     }
   }
 
+  String? _lastLiveEvalFen;
+
   void toggleShowWhyArrow() {
     final fb = state.coachFeedback;
     if (fb == null) return;
+    final turningOn = !fb.showWhyArrow;
     state = state.copyWith(
-      coachFeedback: fb.copyWith(showWhyArrow: !fb.showWhyArrow),
+      coachFeedback: fb.copyWith(showWhyArrow: turningOn),
     );
+    if (turningOn) {
+      jumpToPly(math.max(0, fb.ply - 1));
+    } else if (!state.isViewingLive) {
+      jumpToPly(state.history.length);
+    }
   }
 
   Future<void> onUserMove(Move move) async {
@@ -652,6 +660,7 @@ class PlayController extends Notifier<PlayState> {
 
     await _applyMove(move);
     if (_disposed || token != _sessionToken) return;
+    final userEndedGame = state.isGameOver;
 
     final playedRecord = state.history.isNotEmpty ? state.history.last : null;
     final runCoachAfter =
@@ -667,9 +676,9 @@ class PlayController extends Notifier<PlayState> {
       _refreshLiveEvaluation();
     }
 
-    // 2. Run lightweight Coach move evaluation AFTER the bot settles so the
-    //    board is immediately unlocked and responsive for the user's next turn.
-    if (runCoachAfter && !state.isGameOver) {
+    // 2. Run lightweight Coach move evaluation AFTER the bot settles — even if
+    //    the bot's reply ended the game (so game-losing blunders still get coached).
+    if (runCoachAfter && !userEndedGame) {
       unawaited(
         _evaluateUserMoveForCoach(
           fenBefore: fenBefore,
@@ -729,6 +738,15 @@ class PlayController extends Notifier<PlayState> {
       final cpLoss = moverSide == Side.white
           ? math.max(0, beforeCp - afterCp)
           : math.max(0, afterCp - beforeCp);
+      final beforeWin = before.whiteWinProbability();
+      final afterWin = after.whiteWinProbability();
+      final winDrop = moverSide == Side.white
+          ? math.max(0.0, beforeWin - afterWin)
+          : math.max(0.0, afterWin - beforeWin);
+      final shallowEval =
+          math.min(before.depth, after.depth) < 6 &&
+          before.mateIn == null &&
+          after.mateIn == null;
 
       final rust = ChessMindRustBridge.instance.analyzeMove(
         fenBefore: fenBefore,
@@ -744,20 +762,26 @@ class PlayController extends Notifier<PlayState> {
       final rawClassification = rust?.classification ??
           (ply <= 6 && cpLoss <= 25
               ? 'book'
-              : (cpLoss <= 15
+              : (cpLoss <= 15 || winDrop < 0.015
                   ? 'best'
-                  : (cpLoss <= 45
+                  : (cpLoss <= 45 || winDrop < 0.055
                       ? 'good'
-                      : (cpLoss <= 110
+                      : (winDrop < 0.115
                           ? 'inaccuracy'
-                          : (cpLoss <= 240 ? 'mistake' : 'blunder')))));
-      // Guard against pre-rebuild native libs classifying checkmate as "great".
+                          : (winDrop < 0.21 ? 'mistake' : 'blunder')))));
+      // Guard against pre-rebuild native libs classifying checkmate as "great",
+      // and prevent shallow/same-outcome (+9 -> +6.5) positions from being
+      // flagged as mistakes or blunders in Live Coach.
       var classification = rawClassification;
       if (classification == 'great') {
         try {
           final posAfter = Chess.fromSetup(Setup.parseFen(fenAfter));
           if (posAfter.isCheckmate) classification = 'best';
         } catch (_) {}
+      }
+      if ((classification == 'mistake' || classification == 'blunder') &&
+          (winDrop < 0.08 || shallowEval)) {
+        classification = winDrop < 0.04 ? 'good' : 'inaccuracy';
       }
       final motif = rust?.primaryMotif ?? 'positional';
       // Dart fallback lines only state what the engine measured (the loss),
@@ -787,6 +811,7 @@ class PlayController extends Notifier<PlayState> {
 
       if (token != _sessionToken || state.history.length > ply + 1) return;
       final shouldUpdateEval = state.history.length == ply;
+      if (shouldUpdateEval) _lastLiveEvalFen = fenAfter;
       state = state.copyWith(
         evaluation: shouldUpdateEval ? after : state.evaluation,
         coachFeedback: LiveCoachFeedback(
@@ -807,7 +832,7 @@ class PlayController extends Notifier<PlayState> {
               )
               ? before.bestMoveUci
               : null,
-          showWhyArrow: classification == 'blunder' || classification == 'mistake',
+          showWhyArrow: false,
         ),
       );
 
@@ -1250,6 +1275,7 @@ class PlayController extends Notifier<PlayState> {
         isChess960: state.isChess960,
       );
       if (token == _sessionToken && state.position.fen == fen) {
+        _lastLiveEvalFen = fen;
         state = state.copyWith(evaluation: eval);
       }
     } catch (_) {}
@@ -1273,7 +1299,12 @@ class PlayController extends Notifier<PlayState> {
           eval.bestMoveUci != null) {
         final m = Move.parse(eval.bestMoveUci!);
         if (m != null) {
-          state = state.copyWith(hintMove: m, evaluation: eval);
+          final viewingLive = state.isViewingLive && state.position.fen == fen;
+          if (viewingLive) _lastLiveEvalFen = fen;
+          state = state.copyWith(
+            hintMove: m,
+            evaluation: viewingLive ? eval : state.evaluation,
+          );
         }
       }
     } catch (_) {}
@@ -1389,9 +1420,21 @@ class PlayController extends Notifier<PlayState> {
 
   bool _botAcceptsDraw() {
     if (state.history.length < 16) return false;
-    final evalCp = state.evaluation?.effectiveCentipawns() ?? 0;
+    final b = state.position.board;
+    int materialCp(Side s) =>
+        b.bySide(s).intersect(b.pawns).size * 100 +
+        b.bySide(s).intersect(b.knights).size * 320 +
+        b.bySide(s).intersect(b.bishops).size * 330 +
+        b.bySide(s).intersect(b.rooks).size * 500 +
+        b.bySide(s).intersect(b.queens).size * 900;
+    final playerMatLead =
+        materialCp(state.playerSide) - materialCp(state.playerSide.opposite);
+    if (_lastLiveEvalFen != state.position.fen || state.evaluation == null) {
+      return playerMatLead >= -150;
+    }
+    final evalCp = state.evaluation!.effectiveCentipawns();
     final playerPovCp = state.playerSide == Side.white ? evalCp : -evalCp;
-    return playerPovCp >= -75;
+    return playerPovCp >= -75 && playerMatLead >= -250;
   }
 
   void rematch({bool swapSides = false}) {

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/config/app_edition.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/platform/platform_compat.dart';
 import '../../core/services/app_update_service.dart';
@@ -51,9 +50,7 @@ class AccountHubScreen extends ConsumerWidget {
     final availableUpdate = ref.watch(availableUpdateProvider);
     final isCloudActive = settings.useCloudServer &&
         !apiClient.isInOfflineCooldown;
-    final engineEditionLabel = AppEditionConfig.isLite
-        ? 'Stockfish 19 Light'
-        : 'Stockfish 19 Full NNUE';
+    const engineEditionLabel = 'Stockfish 19 Full NNUE';
 
     return Scaffold(
       appBar: AppBar(

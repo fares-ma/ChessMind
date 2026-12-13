@@ -1,4 +1,4 @@
-"""Bounded Stockfish 17 NNUE UCI worker pool."""
+"""Bounded Stockfish 19 NNUE UCI worker pool."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class StockfishPool:
         self._live_workers: set[chess.engine.UciProtocol] = set()
         self._active_count = 0
         self._pending_waiters = 0
-        self._stockfish_version = "Stockfish 17 NNUE"
+        self._stockfish_version = "Stockfish 19 NNUE"
         self._ready = False
         self._eval_cache: OrderedDict[tuple[str, int, int, int], EngineAnalyzeResponse] = OrderedDict()
 

@@ -148,11 +148,13 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
       );
     }
     final coachFb = settings.isCoachingMode ? play.coachFeedback : null;
+    // Draw the "best move" coach arrow ONLY on the exact pre-mistake position
+    // (`viewPly == coachFb.ply - 1`), never 2 plies late on the live board.
     if (coachFb != null &&
         coachFb.showWhyArrow &&
         coachFb.bestMoveUci != null &&
-        play.isViewingLive &&
-        (play.history.length - coachFb.ply) <= 1) {
+        !play.isViewingLive &&
+        play.viewPly == coachFb.ply - 1) {
       final bestMove = Move.parse(coachFb.bestMoveUci!);
       if (bestMove is NormalMove) {
         shapes.add(
@@ -192,18 +194,32 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         displayedPos.turn == (topIsBlack ? Side.white : Side.black);
 
     void openAiCoach() {
-      final ev = play.evaluation;
+      final ev = play.isViewingLive ? play.evaluation : null;
       final evTxt = ev?.mateIn != null
           ? '#${ev!.mateIn}'
           : (ev?.centipawns != null
               ? (ev!.centipawns! / 100.0).toStringAsFixed(1)
               : null);
+      String? liveBestSan;
+      if (play.isViewingLive && ev?.bestMoveUci != null) {
+        final parsed = Move.parse(ev!.bestMoveUci!);
+        if (parsed != null) {
+          final norm = parsed is NormalMove
+              ? displayedPos.normalizeMove(parsed)
+              : parsed;
+          if (displayedPos.isLegal(norm)) {
+            liveBestSan = displayedPos.makeSan(norm).$2;
+          }
+        }
+      }
       AiCoachSheet.show(
         context,
         positionContext: AiCoachPositionContext(
           fen: displayedPos.fen,
-          playedSan: play.history.isNotEmpty ? play.history.last.san : null,
-          bestMoveSan: play.coachFeedback?.bestMoveUci ?? ev?.bestMoveUci,
+          playedSan: play.viewPly > 0 && play.viewPly <= play.history.length
+              ? play.history[play.viewPly - 1].san
+              : null,
+          bestMoveSan: liveBestSan,
           evaluationText: evTxt,
           isArabic: isAr,
         ),

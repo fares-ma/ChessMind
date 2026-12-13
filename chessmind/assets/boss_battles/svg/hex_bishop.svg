@@ -1,9 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <!-- Classic Staunton Bishop with brass-rimmed collar & crest -->
-  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M 9,36 C 12.39,35.03 19.11,36.43 22.5,34 C 25.89,36.43 32.61,35.03 36,36 C 36,36 37.65,36.54 39,38 C 38.32,38.97 37.35,38.99 36,38.5 C 32.61,37.53 25.89,38.96 22.5,37.5 C 19.11,38.96 12.39,37.53 9,38.5 C 7.646,38.99 6.677,38.97 6,38 C 7.354,36.06 9,36 9,36 z"/>
-    <path d="M 15,32 C 17.5,34.5 27.5,34.5 30,32 C 30.5,30.5 30,30 30,30 C 30,27.5 27.5,26 27.5,26 C 33,24.5 33.5,14.5 22.5,10.5 C 11.5,14.5 12,24.5 17.5,26 C 17.5,26 15,27.5 15,30 C 15,30 14.5,30.5 15,32 z"/>
-    <path d="M 25 8 A 2.5 2.5 0 1 1 20,8 A 2.5 2.5 0 1 1 25 8 z" fill="#E3D5BE"/>
-    <path d="M 17.5,26 L 27.5,26 M 15,30 L 30,30 M 22.5,15.5 L 22.5,20.5 M 20,18 L 25,18" fill="none" stroke="#8C6D32" stroke-width="1.35"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="iv" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="60%" stop-color="#F2E6D0"/>
+      <stop offset="100%" stop-color="#D4C09E"/>
+    </linearGradient>
+    <linearGradient id="au" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FCE48A"/>
+      <stop offset="50%" stop-color="#D4AF37"/>
+      <stop offset="100%" stop-color="#8A6914"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#iv)" stroke="#141110" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M13 51 C17.8 49.6 27.3 51.6 32 48.2 C36.7 51.6 46.2 49.6 51 51 C51 51 53.3 51.8 55.2 53.8 C54.2 55.2 52.8 55.2 51 54.5 C46.2 53.2 36.7 55.2 32 53.2 C27.3 55.2 17.8 53.2 13 54.5 C11.1 55.2 9.7 55.2 8.8 53.8 C10.7 51.1 13 51 13 51 Z" fill="url(#au)"/>
+    <path d="M21.5 45.5 C25 49 39 49 42.5 45.5 C43.2 43.3 42.5 42.6 42.5 42.6 C42.5 39 39 36.9 39 36.9 C46.8 34.8 47.5 20.6 32 14.9 C16.5 20.6 17.2 34.8 25 36.9 C25 36.9 21.5 39 21.5 42.6 C21.5 42.6 20.8 43.3 21.5 45.5 Z"/>
+    <circle cx="32" cy="11.2" r="3.4" fill="url(#au)"/>
+    <path d="M25 36.9 H39 M21.5 42.6 H42.5 M32 22 V29 M28.5 25.5 H35.5" fill="none" stroke="url(#au)" stroke-width="2"/>
   </g>
 </svg>

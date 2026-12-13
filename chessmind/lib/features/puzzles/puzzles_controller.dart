@@ -167,7 +167,8 @@ class PuzzlesState {
       return {Arrow(color: AppColors.coral, orig: m.from, dest: m.to)};
     }
     if (status != PuzzleStatus.playing || hintStep < 2) return const {};
-    final expected = expectedMove;
+    final pos = wrongState?.before ?? position;
+    final expected = canonicalDisplayNormalMove(pos, expectedMove);
     if (expected == null) return const {};
     if (hintStep == 2) {
       return {Circle(color: AppColors.amber, orig: expected.from)};
@@ -183,7 +184,7 @@ class PuzzlesState {
 
   Map<Square, Annotation> get annotations {
     if (lastMove is! NormalMove) return const {};
-    final dest = (lastMove as NormalMove).to;
+    final dest = landingSquareOf(position, lastMove as NormalMove);
     if (status == PuzzleStatus.solved) {
       return {
         dest: const Annotation(symbol: '✓', color: AppColors.emerald),

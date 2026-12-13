@@ -1,8 +1,8 @@
-/// Build-time app edition configuration (`Full` vs `Lite`).
+/// Unified Full Edition configuration for ChessMind.
 ///
-/// Pass `--dart-define=APP_EDITION=lite` alongside `--flavor lite`,
-/// or `--dart-define=APP_EDITION=full` alongside `--flavor full`.
-enum AppEdition { full, lite }
+/// ChessMind ships as a single unified `arm64-v8a` edition bundling
+/// Stockfish 19 Full Big NNUE (`93.95 MB`) and all offline databases.
+enum AppEdition { full }
 
 class AppEditionConfig {
   const AppEditionConfig._();
@@ -12,33 +12,22 @@ class AppEditionConfig {
     defaultValue: 'full',
   );
 
-  static const String appVersionName = '9.0.0';
-  static const int appVersionCode = 18;
+  static const String appVersionName = '9.1.0';
+  static const int appVersionCode = 19;
 
-  static AppEdition parse(String raw) {
-    final normalized = raw.trim().toLowerCase();
-    if (normalized == 'lite') {
-      return AppEdition.lite;
-    }
-    return AppEdition.full;
-  }
+  static AppEdition parse(String raw) => AppEdition.full;
 
-  static AppEdition get current => parse(rawEdition);
+  static AppEdition get current => AppEdition.full;
 
-  static bool get isFull => current == AppEdition.full;
+  static bool get isFull => true;
 
-  static bool get isLite => current == AppEdition.lite;
+  static bool get isLite => false;
 
-  /// Only the Full edition bundles the 93.95 MB Stockfish Big NNUE asset.
-  static bool get bundleBigNnue => isFull;
+  /// The unified edition always bundles the 93.95 MB Stockfish Big NNUE asset.
+  static bool get bundleBigNnue => true;
 
-  static String get slug => isLite ? 'lite' : 'full';
+  static String get slug => 'full';
 
-  static String label(bool isArabic, {AppEdition? edition}) {
-    final target = edition ?? current;
-    if (target == AppEdition.lite) {
-      return isArabic ? 'النسخة الخفيفة (Lite)' : 'Lite Edition';
-    }
-    return isArabic ? 'النسخة الكاملة (Full)' : 'Full Edition';
-  }
+  static String label(bool isArabic, {AppEdition? edition}) =>
+      isArabic ? 'النسخة الكاملة (Full)' : 'Full Edition';
 }

@@ -1,14 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <!-- Classic Staunton Queen with brass-tipped coronet & shield emblem -->
-  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="6" cy="12" r="2.2" fill="#E3D5BE"/>
-    <circle cx="14" cy="9" r="2.2" fill="#E3D5BE"/>
-    <circle cx="22.5" cy="8" r="2.4" fill="#8C6D32"/>
-    <circle cx="31" cy="9" r="2.2" fill="#E3D5BE"/>
-    <circle cx="39" cy="12" r="2.2" fill="#E3D5BE"/>
-    <path d="M 9,26 C 17.5,24.5 30,24.5 36,26 L 38.5,13.5 L 31,25 L 30.7,10.9 L 25.5,24.5 L 22.5,10 L 19.5,24.5 L 14.3,10.9 L 14,25 L 6.5,13.5 L 9,26 z"/>
-    <path d="M 9,26 C 9,28 10.5,28 11.5,30 C 12.5,31.5 12.5,31 12,33.5 C 10.5,34.5 10.5,36 10.5,36 C 9,37.5 11,38.5 11,38.5 C 17.5,39.5 27.5,39.5 34,38.5 C 34,38.5 35.5,37.5 34,36 C 34,36 34.5,34.5 33,33.5 C 32.5,31 32.5,31.5 33.5,30 C 34.5,28 36,28 36,26 C 27.5,24.5 17.5,24.5 9,26 z"/>
-    <path d="M 11.5,30 C 15,29 30,29 33.5,30" fill="none"/>
-    <path d="M 12,33.5 C 18,32.5 27,32.5 33,33.5" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="iv" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="60%" stop-color="#F2E6D0"/>
+      <stop offset="100%" stop-color="#D4C09E"/>
+    </linearGradient>
+    <linearGradient id="au" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FCE48A"/>
+      <stop offset="50%" stop-color="#D4AF37"/>
+      <stop offset="100%" stop-color="#8A6914"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#iv)" stroke="#141110" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="8.5" cy="17" r="3" fill="url(#au)"/>
+    <circle cx="20" cy="12.5" r="3" fill="url(#au)"/>
+    <circle cx="32" cy="11" r="3.4" fill="url(#au)"/>
+    <circle cx="44" cy="12.5" r="3" fill="url(#au)"/>
+    <circle cx="55.5" cy="17" r="3" fill="url(#au)"/>
+    <path d="M13 37 C25 35 42.5 35 51 37 L54.5 19.2 L44 35.5 L43.5 15.5 L36.2 35 L32 14.2 L27.8 35 L20.5 15.5 L20 35.5 L9.5 19.2 L13 37 Z"/>
+    <path d="M13 37 C13 39.8 15 39.8 16.5 42.5 C17.9 44.7 17.9 44 17.2 47.5 C15 48.9 15 51 15 51 C13 53.2 15.8 54.6 15.8 54.6 C25 56 39 56 48.2 54.6 C48.2 54.6 50.3 53.2 48.2 51 C48.2 51 48.9 48.9 46.8 47.5 C46.1 44 46.1 44.7 47.5 42.5 C49 39.8 51 39.8 51 37 C39 35 25 35 13 37 Z"/>
+    <path d="M16.5 42.5 C21.5 41 42.5 41 47.5 42.5 M17.2 47.5 C25.5 46 38.5 46 46.8 47.5" fill="none" stroke="url(#au)" stroke-width="1.9"/>
   </g>
 </svg>

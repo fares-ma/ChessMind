@@ -223,6 +223,17 @@ MoveVerdict judgeOpeningMove({
       bookShare: share,
     );
   }
+  // Sound non-book alternatives within 45 cp (0.45 pawn) should not be penalized
+  // as opening mistakes or trigger Mistake Flashcard creation.
+  if (engineCpLoss != null && engineCpLoss <= 45) {
+    return MoveVerdict(
+      kind: MoveVerdictKind.book,
+      playedUci: playedUci,
+      playedSan: san,
+      cpLoss: engineCpLoss,
+      bookShare: share,
+    );
+  }
 
   int? cp = engineCpLoss;
   if (cp == null && playedStat != null && expectedStat != null) {

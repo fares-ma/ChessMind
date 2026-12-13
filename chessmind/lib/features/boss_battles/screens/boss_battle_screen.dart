@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import '../engine/boss_models.dart';
 import '../widgets/boss_board_widget.dart';
 import '../widgets/boss_briefing_sheet.dart';
 import '../widgets/boss_hud.dart';
+import '../widgets/boss_piece_art.dart';
 import '../widgets/boss_summary_dialog.dart';
 
 class BossBattleScreen extends ConsumerStatefulWidget {
@@ -39,6 +41,12 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
   /// default board) and must not be rendered.
   bool _battleReady = false;
 
+  /// Non-null (0..2) while the 3-step first-time spotlight is visible.
+  int? _spotlightStep;
+
+  String? _calloutText;
+  Timer? _calloutTimer;
+
   @override
   void initState() {
     super.initState();
@@ -59,6 +67,9 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
         oldWidget.difficulty != widget.difficulty) {
       _summaryShownForCurrentGame = false;
       _battleReady = false;
+      _spotlightStep = null;
+      _calloutTimer?.cancel();
+      _calloutText = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ref
@@ -72,15 +83,36 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _calloutTimer?.cancel();
+    super.dispose();
+  }
+
   Future<void> _maybeShowInitialBriefing() async {
     final prefs = ref.read(sharedPreferencesProvider);
     final key = 'boss_briefing_seen_${widget.stageId.wire}';
     if (prefs.getBool(key) == true) return;
-    await prefs.setBool(key, true);
     if (!mounted) return;
-    final stage = BossCatalog.byId(widget.stageId);
-    final isAr = ref.read(settingsProvider).isArabic;
-    await showBossBriefingSheet(context, stage: stage, isArabic: isAr);
+    setState(() => _spotlightStep = 0);
+  }
+
+  Future<void> _dismissSpotlight() async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final key = 'boss_briefing_seen_${widget.stageId.wire}';
+    await prefs.setBool(key, true);
+    if (mounted) {
+      setState(() => _spotlightStep = null);
+    }
+  }
+
+  void _triggerCallout(String text) {
+    _calloutTimer?.cancel();
+    setState(() => _calloutText = text);
+    _calloutTimer = Timer(const Duration(milliseconds: 1900), () {
+      if (!mounted) return;
+      setState(() => _calloutText = null);
+    });
   }
 
   @override
@@ -104,6 +136,12 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
     };
 
     ref.listen<BossBattleUiState>(bossBattleProvider, (prev, next) {
+      if (prev?.fxRevision != next.fxRevision) {
+        final callout = next.combatCallout(isAr);
+        if (callout != null && callout.isNotEmpty) {
+          _triggerCallout(callout);
+        }
+      }
       if (!next.isGameOver) {
         _summaryShownForCurrentGame = false;
       } else if (next.rewardResult != null && !_summaryShownForCurrentGame) {
@@ -142,12 +180,21 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Container(
+              width: 8,
+              height: 8,
+              margin: const EdgeInsetsDirectional.only(end: 6),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: stage.accentColor,
+              ),
+            ),
             Flexible(
               child: Text(
-                ui.character.name(isAr),
+                stage.name(isAr),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
               ),
             ),
             const SizedBox(width: 6),
@@ -179,7 +226,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
               ui.showStalemateWarning
                   ? Icons.warning_amber_rounded
                   : Icons.warning_amber_outlined,
-              color: ui.showStalemateWarning ? theme.colorScheme.primary : null,
+              color: ui.showStalemateWarning ? stage.accentColor : null,
             ),
           ),
           IconButton(
@@ -192,6 +239,8 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
             tooltip: isAr ? 'إعادة المعركة' : 'Rematch',
             onPressed: () {
               _summaryShownForCurrentGame = false;
+              _calloutTimer?.cancel();
+              _calloutText = null;
               ctrl.rematch();
             },
             icon: const Icon(Icons.replay_rounded),
@@ -199,128 +248,222 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
         ],
       ),
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 820;
-            final boardMax = isWide
-                ? math.min(
-                    constraints.maxHeight - 40,
-                    constraints.maxWidth * 0.56,
-                  )
-                : math.min(
-                    constraints.maxWidth - 20,
-                    math.max(220.0, constraints.maxHeight - 235),
-                  );
-            final boardSize = math.max(220.0, boardMax);
+        child: Stack(
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 820;
+                final boardMax = isWide
+                    ? math.min(
+                        constraints.maxHeight - 40,
+                        constraints.maxWidth * 0.56,
+                      )
+                    : math.min(
+                        constraints.maxWidth - 20,
+                        math.max(220.0, constraints.maxHeight - 235),
+                      );
+                final boardSize = math.max(220.0, boardMax);
 
-            final hud = BossHud(
-              ui: ui,
-              settings: settings,
-              onAdvanceIntro: ctrl.advanceIntro,
-              onSkipIntro: ctrl.skipIntro,
-            );
-            final dock = _ActiveAbilityDock(
-              ui: ui,
-              isArabic: isAr,
-              ctrl: ctrl,
-              onShowSummary: ui.isGameOver
-                  ? () => _openSummaryDialog(ui, stage, isAr, ctrl)
-                  : null,
-            );
+                final hud = BossHud(
+                  ui: ui,
+                  settings: settings,
+                  onAdvanceIntro: ctrl.advanceIntro,
+                  onSkipIntro: ctrl.skipIntro,
+                );
+                final showBanner =
+                    ui.targetingMode != BossTargetingMode.none ||
+                        ui.feedbackMessage != null;
+                final banner = showBanner
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                        child: _ContextualActionBanner(
+                          ui: ui,
+                          stage: stage,
+                          isArabic: isAr,
+                          ctrl: ctrl,
+                        ),
+                      )
+                    : const SizedBox.shrink();
 
-            Widget boardOf(double size) => Center(
-              child: BossBoardWidget(
-                size: size,
-                hint: ui.hint,
-                state: ui.state,
-                legalActions: ui.legalActions,
-                boardTheme: settings.boardTheme,
-                pieceSet: settings.pieceSet,
-                selectedSquare: ui.selectedSquare,
-                lastMoveFrom: ui.lastMoveFrom,
-                lastMoveTo: ui.lastMoveTo,
-                queenLeapArmed: ui.queenLeapArmed,
-                targetingMode: ui.targetingMode,
-                blastPreviewCenter: ui.blastPreviewCenter,
-                showCoordinates: settings.showCoordinates,
-                showPossibleMoves: settings.showPossibleMoves,
-                colorBlindMode: settings.colorBlindMode,
-                showStalemateWarning: ui.showStalemateWarning,
-                reduceVisualEffects: settings.reduceVisualEffects,
-                recentEvents: ui.recentEvents,
-                fxRevision: ui.fxRevision,
-                onSquareTap: ctrl.onSquareTapped,
-                onDragMove: ctrl.onDragMove,
-              ),
-            );
-            final board = boardOf(boardSize);
+                final dock = _ActiveAbilityDock(
+                  ui: ui,
+                  stage: stage,
+                  isArabic: isAr,
+                  ctrl: ctrl,
+                  onShowSummary: ui.isGameOver
+                      ? () => _openSummaryDialog(ui, stage, isAr, ctrl)
+                      : null,
+                );
 
-            if (isWide) {
-              return Row(
-                children: [
-                  Expanded(flex: 6, child: board),
-                  Expanded(
-                    flex: 4,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          hud,
-                          const SizedBox(height: 16),
-                          dock,
-                        ],
-                      ),
+                Widget boardOf(double size) => Center(
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        BossBoardWidget(
+                          size: size,
+                          hint: ui.hint,
+                          state: ui.state,
+                          legalActions: ui.legalActions,
+                          boardTheme: settings.boardTheme,
+                          pieceSet: settings.pieceSet,
+                          selectedSquare: ui.selectedSquare,
+                          lastMoveFrom: ui.lastMoveFrom,
+                          lastMoveTo: ui.lastMoveTo,
+                          queenLeapArmed: ui.queenLeapArmed,
+                          targetingMode: ui.targetingMode,
+                          blastPreviewCenter: ui.blastPreviewCenter,
+                          showCoordinates: settings.showCoordinates,
+                          showPossibleMoves: settings.showPossibleMoves,
+                          colorBlindMode: settings.colorBlindMode,
+                          showStalemateWarning: ui.showStalemateWarning,
+                          reduceVisualEffects: settings.reduceVisualEffects,
+                          recentEvents: ui.recentEvents,
+                          fxRevision: ui.fxRevision,
+                          onSquareTap: ctrl.onSquareTapped,
+                          onDragMove: ctrl.onDragMove,
+                        ),
+                        if (_calloutText != null)
+                          Positioned(
+                            top: 8,
+                            left: 12,
+                            right: 12,
+                            child: IgnorePointer(
+                              child: Center(
+                                child: AnimatedOpacity(
+                                  duration: settings.reduceVisualEffects
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 180),
+                                  opacity: _calloutText != null ? 1 : 0,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xEB141110),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: stage.accentColor,
+                                        width: 1.1,
+                                      ),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                          color: Color(0x40000000),
+                                          blurRadius: 8,
+                                          offset: Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Text(
+                                      _calloutText!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                ],
-              );
-            }
+                );
+                final board = boardOf(boardSize);
 
-            if (constraints.maxHeight < 520) {
-              return SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Column(
+                if (isWide) {
+                  return Row(
+                    children: [
+                      Expanded(flex: 6, child: board),
+                      Expanded(
+                        flex: 4,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              hud,
+                              const SizedBox(height: 10),
+                              banner,
+                              const SizedBox(height: 6),
+                              dock,
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }
+
+                if (constraints.maxHeight < 520) {
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                          child: hud,
+                        ),
+                        banner,
+                        board,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                          child: dock,
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return Column(
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
                       child: hud,
                     ),
-                    board,
+                    banner,
+                    // The board takes whatever height the HUD, banner and dock leave.
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, c) => boardOf(
+                          math.max(
+                            160.0,
+                            math.min(c.maxWidth - 20, c.maxHeight - 4),
+                          ),
+                        ),
+                      ),
+                    ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                       child: dock,
                     ),
                   ],
-                ),
-              );
-            }
-
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-                  child: hud,
-                ),
-                // The board takes whatever height the HUD and dock leave.
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, c) => boardOf(
-                      math.max(
-                        160.0,
-                        math.min(c.maxWidth - 20, c.maxHeight - 4),
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                  child: dock,
-                ),
-              ],
-            );
-          },
+                );
+              },
+            ),
+            if (_spotlightStep != null)
+              _BossSpotlightOverlay(
+                stage: stage,
+                step: _spotlightStep!,
+                isArabic: isAr,
+                onNext: () {
+                  if (_spotlightStep! >= 2) {
+                    _dismissSpotlight();
+                  } else {
+                    setState(() => _spotlightStep = _spotlightStep! + 1);
+                  }
+                },
+                onSkip: _dismissSpotlight,
+              ),
+          ],
         ),
       ),
     );
@@ -406,12 +549,14 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
 class _ActiveAbilityDock extends StatelessWidget {
   const _ActiveAbilityDock({
     required this.ui,
+    required this.stage,
     required this.isArabic,
     required this.ctrl,
     this.onShowSummary,
   });
 
   final BossBattleUiState ui;
+  final BossStageMeta stage;
   final bool isArabic;
   final BossBattleController ctrl;
   final VoidCallback? onShowSummary;
@@ -551,7 +696,13 @@ class _ActiveAbilityDock extends StatelessWidget {
               label: isArabic ? 'تقدّم' : 'Advance',
               active: false,
               enabled: canAdvance,
+              accentColor: stage.accentColor,
               onTap: ctrl.advanceWall,
+              onDisabledTap: () => ctrl.showFeedback(
+                isArabic
+                    ? 'مسار الجدار مسدود للأمام — افتح مساحة بفرسان الرمح'
+                    : 'Advance blocked — clear space ahead or push diagonally',
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -561,7 +712,13 @@ class _ActiveAbilityDock extends StatelessWidget {
               label: isArabic ? 'تراجع' : 'Retreat',
               active: false,
               enabled: canRetreat,
+              accentColor: stage.accentColor,
               onTap: ctrl.retreatWall,
+              onDisabledTap: () => ctrl.showFeedback(
+                isArabic
+                    ? 'لا يمكن التراجع بالحصن للخلف الآن'
+                    : 'Bastion cannot retreat right now',
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -575,7 +732,13 @@ class _ActiveAbilityDock extends StatelessWidget {
                       : (s.turnNumber >= 8 ? 'Summon ×2' : 'Summon')),
               active: summonArmed,
               enabled: canSummon,
+              accentColor: stage.accentColor,
               onTap: ctrl.toggleSummonSpear,
+              onDisabledTap: () => ctrl.showFeedback(
+                isArabic
+                    ? 'لا يوجد مربع فارغ متاح للاستدعاء أمام الجدار'
+                    : 'No empty summon square ahead of the Wall',
+              ),
             ),
           ),
         ],
@@ -607,7 +770,17 @@ class _ActiveAbilityDock extends StatelessWidget {
               label: isArabic ? 'تجميد (5)' : 'Frost (5)',
               active: ui.targetingMode == BossTargetingMode.frostLock,
               enabled: canFrost,
+              accentColor: stage.accentColor,
               onTap: ctrl.toggleFrostLock,
+              onDisabledTap: () => ctrl.showFeedback(
+                s.arcaneEnergy < 5
+                    ? (isArabic
+                        ? 'تحتاج 5 طاقة للتجميد — معك ${s.arcaneEnergy} حالياً'
+                        : 'Need 5 Energy for Frost Lock (${s.arcaneEnergy} now)')
+                    : (isArabic
+                        ? 'لا توجد قطعة هدف متاحة للتجميد'
+                        : 'No valid enemy target for Frost Lock'),
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -621,8 +794,18 @@ class _ActiveAbilityDock extends StatelessWidget {
                   : (isArabic ? 'انفجار (10)' : 'Blast (10)'),
               active: blastArmed,
               enabled: previewReady || canBlast,
+              accentColor: stage.accentColor,
               onTap:
                   previewReady ? ctrl.confirmArcaneBlast : ctrl.toggleArcaneBlast,
+              onDisabledTap: () => ctrl.showFeedback(
+                s.arcaneEnergy < 10
+                    ? (isArabic
+                        ? 'تحتاج 10 طاقة للانفجار — معك ${s.arcaneEnergy} حالياً'
+                        : 'Need 10 Energy for 3×3 Blast (${s.arcaneEnergy} now)')
+                    : (isArabic
+                        ? 'لا توجد أهداف خصم داخل نطاق الانفجار'
+                        : 'No enemy cluster in 3×3 blast reach'),
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -636,7 +819,17 @@ class _ActiveAbilityDock extends StatelessWidget {
                   : (isArabic ? 'درع (12)' : 'Shield (12)'),
               active: false,
               enabled: canShield,
+              accentColor: stage.accentColor,
               onTap: ctrl.castArcaneShield,
+              onDisabledTap: () => ctrl.showFeedback(
+                s.arcaneShieldHp > 0
+                    ? (isArabic
+                        ? 'درع الرون مفعّل بالفعل على الخيميائي'
+                        : 'Rune Shield is already active')
+                    : (isArabic
+                        ? 'تحتاج 12 طاقة للدرع — معك ${s.arcaneEnergy} حالياً'
+                        : 'Need 12 Energy for Shield (${s.arcaneEnergy} now)'),
+              ),
             ),
           ),
         ],
@@ -644,6 +837,11 @@ class _ActiveAbilityDock extends StatelessWidget {
     }
 
     if (s.stage == BossStageId.alienUfo) {
+      final canBeam = !ui.isBotThinking &&
+          !ui.isGameOver &&
+          ui.legalActions
+              .any((a) => a.action.kind == BossActionKind.tractorBeam);
+      final beamArmed = ui.targetingMode == BossTargetingMode.tractorBeam;
       final canSwap = !ui.isBotThinking &&
           !ui.isGameOver &&
           s.specialCd == 0 &&
@@ -653,35 +851,19 @@ class _ActiveAbilityDock extends StatelessWidget {
       return Row(
         children: [
           Expanded(
-            flex: 2,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.radar_rounded,
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? AppColors.darkTextMuted
-                        : AppColors.lightTextMuted,
-                    size: 17,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isArabic
-                          ? 'اضغط الرّاعي ثم القطعة المستهدفة (اختطاف دورين)'
-                          : 'Passive: select Shepherd to morph foe (2-turn abduct)',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).brightness == Brightness.dark
-                            ? AppColors.darkTextMuted
-                            : AppColors.lightTextMuted,
-                        height: 1.25,
-                      ),
-                    ),
-                  ),
-                ],
+            child: _AbilityMiniBtn(
+              icon: Icons.radar_rounded,
+              label: beamArmed
+                  ? (isArabic ? 'اختر قطعة' : 'Pick Foe')
+                  : (isArabic ? 'شعاع التقييد' : 'Restraint Beam'),
+              active: beamArmed,
+              enabled: canBeam,
+              accentColor: stage.accentColor,
+              onTap: ctrl.toggleTractorBeam,
+              onDisabledTap: () => ctrl.showFeedback(
+                isArabic
+                    ? 'اقترب بالراعي من قطعة خصم كبيرة لتقييدها بالشعاع'
+                    : 'Move Shepherd onto a line with a major foe to cast Restraint Beam',
               ),
             ),
           ),
@@ -696,7 +878,17 @@ class _ActiveAbilityDock extends StatelessWidget {
                       : (isArabic ? 'تبديل أبعاد' : 'Warp Swap'),
               active: swapArmed,
               enabled: canSwap,
+              accentColor: stage.accentColor,
               onTap: ctrl.toggleWarpSwap,
+              onDisabledTap: () => ctrl.showFeedback(
+                s.specialCd > 0
+                    ? (isArabic
+                        ? 'تبديل الأبعاد جاهز بعد ${s.specialCd} أدوار'
+                        : 'Warp Swap ready in ${s.specialCd} turn(s)')
+                    : (isArabic
+                        ? 'قيّد قطعة أولاً أو اقترب من الملك للتبديل'
+                        : 'Bind a piece first or free a square beside your King'),
+              ),
             ),
           ),
         ],
@@ -725,7 +917,17 @@ class _ActiveAbilityDock extends StatelessWidget {
                       : (isArabic ? 'قفزة الوزير' : 'Queen Leap'),
               active: ui.queenLeapArmed,
               enabled: leapReady,
+              accentColor: stage.accentColor,
               onTap: ctrl.toggleQueenLeap,
+              onDisabledTap: () => ctrl.showFeedback(
+                s.queenLeapCd > 0
+                    ? (isArabic
+                        ? 'قفزة الوزير جاهزة بعد ${s.queenLeapCd} أدوار'
+                        : 'Queen Leap ready in ${s.queenLeapCd} turn(s)')
+                    : (isArabic
+                        ? 'انتظر انتهاء دور الخصم'
+                        : 'Wait for opponent reply'),
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -739,7 +941,17 @@ class _ActiveAbilityDock extends StatelessWidget {
                       : (isArabic ? 'سحب / إنقاذ' : 'Pull / Guard'),
               active: pullArmed,
               enabled: canPull,
+              accentColor: stage.accentColor,
               onTap: ctrl.toggleGravityPull,
+              onDisabledTap: () => ctrl.showFeedback(
+                s.specialCd > 0
+                    ? (isArabic
+                        ? 'السحب / الإنقاذ جاهز بعد ${s.specialCd} أدوار'
+                        : 'Pull / Guard ready in ${s.specialCd} turn(s)')
+                    : (isArabic
+                        ? 'لا يوجد هدف متاح للسحب أو الإنقاذ حالياً'
+                        : 'No valid Pull or Rescue target right now'),
+              ),
             ),
           ),
         ],
@@ -765,7 +977,17 @@ class _ActiveAbilityDock extends StatelessWidget {
                 : (isArabic ? 'زحف السرب' : 'Hive March'),
             active: false,
             enabled: marchReady,
+            accentColor: stage.accentColor,
             onTap: ctrl.triggerHiveMarch,
+            onDisabledTap: () => ctrl.showFeedback(
+              s.hiveMarchCd > 0
+                  ? (isArabic
+                      ? 'زحف السرب جاهز بعد ${s.hiveMarchCd} أدوار'
+                      : 'Hive March ready in ${s.hiveMarchCd} turn(s)')
+                  : (isArabic
+                      ? 'لا يمكن تحريك السرب للأمام الآن'
+                      : 'No Locust pawn can advance right now'),
+            ),
           ),
         ),
         const SizedBox(width: 6),
@@ -779,7 +1001,17 @@ class _ActiveAbilityDock extends StatelessWidget {
                     : 'Mutate (${s.mutateCharges})'),
             active: mutateArmed,
             enabled: canMutate,
+            accentColor: stage.accentColor,
             onTap: ctrl.toggleInstantMutate,
+            onDisabledTap: () => ctrl.showFeedback(
+              s.mutateCharges <= 0
+                  ? (isArabic
+                      ? 'اجمع 3 أكلات لشحن ترقية فورية لطليعة خارقة'
+                      : 'Score 3 captures to charge Instant Mutate')
+                  : (isArabic
+                      ? 'لا يوجد بيدق جحفل متاح للترقية'
+                      : 'No Locust pawn available to mutate'),
+            ),
           ),
         ),
       ],
@@ -793,70 +1025,387 @@ class _AbilityMiniBtn extends StatelessWidget {
     required this.label,
     required this.active,
     required this.enabled,
+    required this.accentColor,
     required this.onTap,
+    this.onDisabledTap,
   });
 
   final IconData icon;
   final String label;
   final bool active;
   final bool enabled;
+  final Color accentColor;
   final VoidCallback onTap;
+  final VoidCallback? onDisabledTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
     final surface = isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurface;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final fg = active
-        ? theme.colorScheme.onPrimary
-        : theme.colorScheme.onSurface;
+    final activeFg = ThemeData.estimateBrightnessForColor(accentColor) ==
+            Brightness.dark
+        ? Colors.white
+        : const Color(0xFF141110);
+    final fg = active ? activeFg : theme.colorScheme.onSurface;
 
     return TactilePress(
       enabled: enabled,
       pressedScale: 0.94,
       child: Opacity(
-      opacity: enabled ? 1.0 : 0.45,
-      child: Material(
-        color: active ? primary : surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(
-            color: active ? primary : border.withValues(alpha: 0.8),
-            width: 0.75,
+        opacity: enabled ? 1.0 : 0.48,
+        child: Material(
+          color: active ? accentColor : surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: active ? accentColor : border.withValues(alpha: 0.8),
+              width: active ? 1.1 : 0.75,
+            ),
           ),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: enabled ? onTap : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 18,
-                  color: active ? fg : primary,
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: enabled ? onTap : onDisabledTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: active ? activeFg : accentColor,
                   ),
-                ),
-              ],
+                  const SizedBox(height: 3),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ContextualActionBanner extends StatelessWidget {
+  const _ContextualActionBanner({
+    required this.ui,
+    required this.stage,
+    required this.isArabic,
+    required this.ctrl,
+  });
+
+  final BossBattleUiState ui;
+  final BossStageMeta stage;
+  final bool isArabic;
+  final BossBattleController ctrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = stage.accentColor;
+    final isTargeting = ui.targetingMode != BossTargetingMode.none;
+
+    String text;
+    IconData icon = Icons.info_outline_rounded;
+    final showConfirmBlast = ui.targetingMode == BossTargetingMode.arcaneBlast &&
+        ui.blastPreviewCenter != null;
+
+    if (ui.feedbackMessage != null) {
+      text = ui.feedbackMessage!;
+      icon = Icons.tips_and_updates_rounded;
+    } else {
+      switch (ui.targetingMode) {
+        case BossTargetingMode.queenLeap:
+          icon = Icons.auto_awesome_rounded;
+          text = isArabic
+              ? 'اختر أي مربع قفزة وزير لتوجيه الداهية'
+              : 'Tap any highlighted square for Gambit Queen Leap';
+        case BossTargetingMode.gravityPull:
+          icon = Icons.compress_rounded;
+          text = isArabic
+              ? 'اختر قطعة خصم لسحبها وتجميدها أو أنقذ حليفاً'
+              : 'Select an enemy to pull & freeze or rescue an ally';
+        case BossTargetingMode.instantMutate:
+          icon = Icons.science_rounded;
+          text = isArabic
+              ? 'اختر بيدق جحفل لترقيته فوراً إلى طليعة خارقة'
+              : 'Select a Locust pawn to evolve immediately';
+        case BossTargetingMode.frostLock:
+          icon = Icons.ac_unit_rounded;
+          text = isArabic
+              ? 'اختر قطعة خصم لتجميدها ومنعها من الحركة'
+              : 'Select an enemy piece to freeze in place';
+        case BossTargetingMode.arcaneBlast:
+          icon = Icons.flare_rounded;
+          if (ui.blastPreviewCenter != null) {
+            final impact = ctrl.previewBlastImpact(ui.blastPreviewCenter!);
+            text = isArabic
+                ? 'سيصيب ${impact.enemiesHit} قطع ويسترد +${impact.energyRefund} طاقة'
+                : 'Hits ${impact.enemiesHit} foes · +${impact.energyRefund} Energy';
+          } else {
+            text = isArabic
+                ? 'اضغط مربعاً مظللاً لمعاينة منطقة انفجار 3×3'
+                : 'Tap a highlighted square to preview 3×3 impact';
+          }
+        case BossTargetingMode.tractorBeam:
+          icon = Icons.radar_rounded;
+          text = isArabic
+              ? 'اختر قطعة خصم لتقييدها وإقصائها خلال دورين'
+              : 'Select a highlighted enemy piece to seal in 2 turns';
+        case BossTargetingMode.warpSwap:
+          icon = Icons.swap_calls_rounded;
+          text = isArabic
+              ? 'اختر قطعة مقيّدة أو مربعاً بجوار ملكك للتبديل'
+              : 'Select a Spellbound piece or King-guard square to swap';
+        case BossTargetingMode.wallMove:
+          icon = Icons.swap_vert_rounded;
+          text = isArabic
+              ? 'اضغط الصف الأمامي لتقديم الحصن أو الخلفي للتراجع'
+              : 'Tap the rank ahead to advance or behind to retreat';
+        case BossTargetingMode.summonSpear:
+          icon = Icons.add_moderator_rounded;
+          text = isArabic
+              ? 'اختر مربعاً أمام الجدار لاستدعاء فارس الرمح'
+              : 'Tap a square ahead of the Wall to summon Spear Knight';
+        case BossTargetingMode.none:
+          text = '';
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Color.alphaBlend(
+                accent.withValues(alpha: 0.14), AppColors.darkSurfaceElevated)
+            : Color.alphaBlend(
+                accent.withValues(alpha: 0.10), AppColors.lightSurfaceElevated),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.55),
+          width: 0.9,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                height: 1.25,
+              ),
+            ),
+          ),
+          if (showConfirmBlast) ...[
+            const SizedBox(width: 6),
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                foregroundColor: accent,
+              ),
+              onPressed: ctrl.confirmArcaneBlast,
+              child: Text(isArabic ? 'تأكيد' : 'Cast'),
+            ),
+          ],
+          const SizedBox(width: 4),
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            onPressed: isTargeting ? ctrl.cancelTargeting : ctrl.clearFeedback,
+            child: Text(
+              isTargeting
+                  ? (isArabic ? 'إلغاء' : 'Cancel')
+                  : (isArabic ? 'حسناً' : 'OK'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BossSpotlightOverlay extends StatelessWidget {
+  const _BossSpotlightOverlay({
+    required this.stage,
+    required this.step,
+    required this.isArabic,
+    required this.onNext,
+    required this.onSkip,
+  });
+
+  final BossStageMeta stage;
+  final int step;
+  final bool isArabic;
+  final VoidCallback onNext;
+  final VoidCallback onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = stage.accentColor;
+    final pts = stage.briefingPoints;
+    final idx = step.clamp(0, pts.length - 1);
+    final pt = pts[idx];
+    final isLast = idx >= pts.length - 1;
+
+    return Positioned.fill(
+      child: Material(
+        color: const Color(0xA60B0A09),
+        child: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? AppColors.darkSurfaceElevated
+                        : AppColors.lightSurface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: accent.withValues(alpha: 0.72),
+                      width: 1.2,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x55000000),
+                        blurRadius: 18,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          if (stage.heroAssetPath != null)
+                            Container(
+                              width: 48,
+                              height: 48,
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: accent.withValues(alpha: 0.5),
+                                ),
+                              ),
+                              child: BossPieceArt(
+                                assetPath: stage.heroAssetPath!,
+                                size: 36,
+                              ),
+                            ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  stage.name(isArabic),
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  '${idx + 1} / ${pts.length}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: accent,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(pt.icon, color: accent, size: 22),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  pt.title(isArabic),
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  pt.body(isArabic),
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          TextButton(
+                            onPressed: onSkip,
+                            child: Text(isArabic ? 'تخطي' : 'Skip'),
+                          ),
+                          const Spacer(),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: accent,
+                              foregroundColor:
+                                  ThemeData.estimateBrightnessForColor(accent) ==
+                                          Brightness.dark
+                                      ? Colors.white
+                                      : const Color(0xFF141110),
+                            ),
+                            onPressed: onNext,
+                            child: Text(
+                              isLast
+                                  ? (isArabic ? 'ابدأ اللعب' : 'Start Playing')
+                                  : (isArabic ? 'التالي' : 'Next'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -1,24 +1,20 @@
 {
-  "version": "9.0.0",
-  "version_code": 18,
-  "updated_at": "2026-12-11",
-  "filename": "ChessMind-v9.0-Full-arm64.apk",
-  "notes_ar": "نسخة ChessMind v9.0: شريط تنقّل سفلي جديد بـ 4 تبويبات ونظام حركة موحّد، معارك زعماء بقطع Staunton كلاسيكية وألقاب موحّدة، تعليق صوتي أوفلاين بالفصحى والعامية المصرية (+18%)، موجة دروس ومحتوى Lotus، اللعب مع الأصدقاء، وإصلاح استقرار Android 8.1+ R8.",
-  "notes_en": "ChessMind v9.0: 4-tab morphing navigation & unified motion system, Classic Staunton Boss Battles with noble titles, offline Arabic MSA & Egyptian (+18%) voiced game review, Lotus content wave, Friend Play, and Android 8.1+ R8 startup fix.",
+  "version": "9.1.0",
+  "version_code": 19,
+  "updated_at": "2026-12-13",
+  "filename": "ChessMind-v9.1.0-arm64.apk",
+  "download_url": "https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk",
+  "notes_ar": "نسخة ChessMind v9.1: معارك زعماء موحّدة بتصميم Royal Obsidian وشروحات وتأثيرات قتالية متقدمة، دعم Android 16 ومحاذاة 16KB، وتنزيل سريع عبر GitHub Releases.",
+  "notes_en": "ChessMind v9.1: Unified Royal Obsidian Boss Battles with interactive coaching and High-Craft VFX, Android 16 & 16KB native alignment, and fast GitHub Releases downloads.",
   "editions": {
     "full": {
-      "filename": "ChessMind-v9.0-Full-arm64.apk",
+      "filename": "ChessMind-v9.1.0-arm64.apk",
       "abi": "arm64-v8a",
-      "download_path": "/download/chessmind-full.apk",
-      "summary_ar": "Stockfish 19 Full Big NNUE + جميع الافتتاحيات والألغاز (للأجهزة القوية)",
-      "summary_en": "Stockfish 19 Full Big NNUE + complete offline databases (for modern 64-bit phones)"
-    },
-    "lite": {
-      "filename": "ChessMind-v9.0-Lite.apk",
-      "abi": "arm64-v8a / armeabi-v7a",
-      "download_path": "/download/chessmind-lite.apk",
-      "summary_ar": "حجم خفيف بـ Stockfish Light للأجهزة والتابلت الضعيفة مع خيار تنزيل NNUE من السيرفر",
-      "summary_en": "Compact edition with Stockfish Light + optional on-demand Big NNUE download from server"
+      "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk",
+      "size_bytes": 188657302,
+      "size_mb": "179.9",
+      "summary_ar": "Stockfish 19 Full Big NNUE + جميع الافتتاحيات والألغاز والدروس أوفلاين (نسخة موحّدة)",
+      "summary_en": "Stockfish 19 Full Big NNUE + complete offline databases & Boss Battles (unified edition)"
     }
   }
 }

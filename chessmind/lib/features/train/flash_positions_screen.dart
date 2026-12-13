@@ -111,7 +111,9 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
         oppLast = setupMv;
       }
     }
-    final expectedUci = puzzle.movesUci.length >= 2 ? puzzle.movesUci[1] : puzzle.movesUci.first;
+    final expectedUci = puzzle.movesUci.length >= 2
+        ? puzzle.movesUci[1]
+        : (puzzle.movesUci.isNotEmpty ? puzzle.movesUci.first : '');
     setState(() {
       _index = idx;
       _pos = pos;
@@ -138,11 +140,13 @@ class _FlashPositionsScreenState extends ConsumerState<FlashPositionsScreen> {
     if (_answered || !_pos.isLegal(move)) return;
     _timer?.cancel();
     final norm = move is NormalMove ? _pos.normalizeMove(move) : move;
-    final ok = _expectedMove != null &&
-        isSameMove(_pos, norm.uci, _expectedMove!.uci);
+    final nextPos = _pos.playUnchecked(norm);
+    final ok = nextPos.isCheckmate ||
+        (_expectedMove != null &&
+            isSameMove(_pos, norm.uci, _expectedMove!.uci));
     if (ok) {
       setState(() {
-        _pos = _pos.play(norm);
+        _pos = nextPos;
         _lastMove = norm;
       });
     }

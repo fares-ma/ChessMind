@@ -78,7 +78,14 @@ class PlayoutAdvisor {
         final legals = makeLegalMoves(cur);
         for (final entry in legals.entries) {
           if (entry.value.isNotEmpty) {
-            mv = NormalMove(from: entry.key, to: entry.value.first);
+            final toSq = entry.value.first;
+            final isPromo = cur.board.roleAt(entry.key) == Role.pawn &&
+                (toSq.rank == Rank.first || toSq.rank == Rank.eighth);
+            mv = NormalMove(
+              from: entry.key,
+              to: toSq,
+              promotion: isPromo ? Role.queen : null,
+            );
             break;
           }
         }
@@ -185,8 +192,25 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
         );
 
     final nextCount = _userMovesCount + 1;
+    final afterEval = nextPos.isGameOver
+        ? null
+        : await ref.read(chessEngineProvider).evaluate(
+              nextPos.fen,
+              depth: 6,
+              moveTimeMs: 240,
+            );
+    if (!mounted || token != _moveToken) return;
+
+    final sign = _playerSide == Side.white ? 1 : -1;
+    final evalPlayerCp =
+        afterEval != null ? afterEval.effectiveCentipawns() * sign : 0;
     final survived25 =
-        _mode == PlayoutChallengeMode.surviveDraw25 && nextCount >= 25;
+        _mode == PlayoutChallengeMode.surviveDraw25 &&
+        nextCount >= 25 &&
+        (nextPos.isGameOver ||
+            (afterEval != null &&
+                evalPlayerCp > -400 &&
+                afterEval.mateIn == null));
     setState(() {
       _pos = nextPos;
       _lastMove = norm;
@@ -220,18 +244,18 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
       return;
     }
 
-    final afterEval = await ref.read(chessEngineProvider).evaluate(
-          nextPos.fen,
-          depth: 4,
-          moveTimeMs: 180,
-        );
-    if (!mounted || token != _moveToken) return;
-
-    final sign = _playerSide == Side.white ? 1 : -1;
-    final cpDrop =
-        (beforeEval.effectiveCentipawns() - afterEval.effectiveCentipawns()) *
-            sign;
-    if (cpDrop >= 120) {
+    final cpDrop = afterEval != null
+        ? (beforeEval.effectiveCentipawns() - afterEval.effectiveCentipawns()) *
+            sign
+        : 0;
+    final winDrop = afterEval != null
+        ? (_playerSide == Side.white
+            ? beforeEval.whiteWinProbability() - afterEval.whiteWinProbability()
+            : afterEval.whiteWinProbability() - beforeEval.whiteWinProbability())
+        : 0.0;
+    if (cpDrop >= 120 &&
+        winDrop >= 0.10 &&
+        !isSameMove(startingPos, beforeEval.bestMoveUci, norm.uci)) {
       _mistakePosForRefutation = nextPos;
       _statusText = settings.isArabic
           ? 'انتبه! فقدت ~${(cpDrop / 100).toStringAsFixed(1)} بيدق — اضغط «اعرض السبب»!'
@@ -254,21 +278,41 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
         }
       }
     }
-    replyUci ??= afterEval.bestMoveUci;
+    replyUci ??= afterEval?.bestMoveUci;
 
     if (!mounted || token != _moveToken) return;
+    Move? replyMove;
     if (replyUci != null) {
-      final rMove = Move.parse(replyUci);
-      if (rMove != null && _pos.isLegal(rMove)) {
-        final rNorm = rMove is NormalMove ? _pos.normalizeMove(rMove) : rMove;
-        final afterReply = _pos.playUnchecked(rNorm);
-        setState(() {
-          _pos = afterReply;
-          _lastMove = rNorm;
-          _thinking = false;
-        });
-        return;
+      final parsed = Move.parse(replyUci);
+      if (parsed != null && _pos.isLegal(parsed)) {
+        replyMove = parsed is NormalMove ? _pos.normalizeMove(parsed) : parsed;
       }
+    }
+    // Fallback legal reply so null/timeout never softlocks the arena.
+    if (replyMove == null && !_pos.isGameOver) {
+      final legals = makeLegalMoves(_pos);
+      for (final entry in legals.entries) {
+        if (entry.value.isNotEmpty) {
+          final toSq = entry.value.first;
+          final isPromo = _pos.board.roleAt(entry.key) == Role.pawn &&
+              (toSq.rank == Rank.first || toSq.rank == Rank.eighth);
+          replyMove = NormalMove(
+            from: entry.key,
+            to: toSq,
+            promotion: isPromo ? Role.queen : null,
+          );
+          break;
+        }
+      }
+    }
+    if (replyMove != null) {
+      final afterReply = _pos.playUnchecked(replyMove);
+      setState(() {
+        _pos = afterReply;
+        _lastMove = replyMove;
+        _thinking = false;
+      });
+      return;
     }
     setState(() => _thinking = false);
   }

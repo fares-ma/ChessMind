@@ -929,19 +929,31 @@ class GameReviewService {
       estimatedWhiteElo: estimatePerformanceElo(
         accuracy: whiteAcc,
         blunders: analyzed
-            .where((m) => m.moverSide == Side.white && m.classification == MoveClassification.blunder)
+            .where((m) =>
+                m.moverSide == Side.white &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.blunder)
             .length,
         mistakes: analyzed
-            .where((m) => m.moverSide == Side.white && m.classification == MoveClassification.mistake)
+            .where((m) =>
+                m.moverSide == Side.white &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.mistake)
             .length,
       ),
       estimatedBlackElo: estimatePerformanceElo(
         accuracy: blackAcc,
         blunders: analyzed
-            .where((m) => m.moverSide == Side.black && m.classification == MoveClassification.blunder)
+            .where((m) =>
+                m.moverSide == Side.black &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.blunder)
             .length,
         mistakes: analyzed
-            .where((m) => m.moverSide == Side.black && m.classification == MoveClassification.mistake)
+            .where((m) =>
+                m.moverSide == Side.black &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.mistake)
             .length,
       ),
       highlights: highlights,

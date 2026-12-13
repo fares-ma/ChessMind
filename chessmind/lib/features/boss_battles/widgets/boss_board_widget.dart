@@ -134,6 +134,8 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
   @override
   Widget build(BuildContext context) {
     final sqSize = widget.size / 8.0;
+    final stageMeta = BossCatalog.byId(widget.state.stage);
+    final stageAccent = stageMeta.accentColor;
     final primary = Theme.of(context).colorScheme.primary;
     final scheme = widget.colorBlindMode
         ? cg.ChessboardColorScheme.blue
@@ -180,6 +182,33 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
       for (final la in widget.legalActions) {
         if (la.action.kind == BossActionKind.warpSwap) {
           destMap[la.action.to] = la;
+        }
+      }
+    } else if (effectiveMode == BossTargetingMode.tractorBeam) {
+      for (final la in widget.legalActions) {
+        if (la.action.kind == BossActionKind.tractorBeam) {
+          destMap[la.action.to] = la;
+        }
+      }
+    } else if (effectiveMode == BossTargetingMode.wallMove) {
+      final canAdv = widget.legalActions
+          .any((a) => a.action.kind == BossActionKind.wallAdvance);
+      final canRet = widget.legalActions
+          .any((a) => a.action.kind == BossActionKind.wallRetreat);
+      if (canAdv && widget.state.wallRank < 7) {
+        final advAction = widget.legalActions
+            .firstWhere((a) => a.action.kind == BossActionKind.wallAdvance);
+        final r = widget.state.wallRank + 1;
+        for (var f = 0; f < 8; f++) {
+          destMap[r * 8 + f] = advAction;
+        }
+      }
+      if (canRet && widget.state.wallRank > 0) {
+        final retAction = widget.legalActions
+            .firstWhere((a) => a.action.kind == BossActionKind.wallRetreat);
+        final r = widget.state.wallRank - 1;
+        for (var f = 0; f < 8; f++) {
+          destMap[r * 8 + f] = retAction;
         }
       }
     } else if (activeFrom != null) {
@@ -263,6 +292,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                               sqSize: sqSize,
                               scheme: scheme,
                               primary: primary,
+                              stageAccent: stageAccent,
                               activeFrom: activeFrom,
                               effectiveMode: effectiveMode,
                               inBlastFootprint: blastFootprint
@@ -287,7 +317,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                     wallRank: widget.state.wallRank,
                     wallHp: widget.state.wallHp,
                     upgraded: widget.state.wallT5Applied,
-                    primary: primary,
+                    primary: stageAccent,
                     reduceVisualEffects: widget.reduceVisualEffects,
                   ),
                 if (widget.hint != null)
@@ -406,13 +436,13 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                                   events: widget.recentEvents,
                                   sqSize: sqSize,
                                   t: t,
-                                  primary: primary,
+                                  primary: stageAccent,
                                 ),
                               ),
                             ),
                             for (final ev in widget.recentEvents)
                               ...ev.squares.map(
-                                (sq) => _buildEventFx(ev, sq, sqSize, t, primary),
+                                (sq) => _buildEventFx(ev, sq, sqSize, t, stageAccent),
                               ),
                           ],
                         );
@@ -446,12 +476,22 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
   bool _isSideInCheck(BossSide side) =>
       BossEngineDart.isInCheck(widget.state, side);
 
+  static bool _isChampionPiece(BossSlot slot) =>
+      slot.side == BossSide.white &&
+      (slot.kind == BossPieceKind.hexKing ||
+          slot.kind == BossPieceKind.alienPawn ||
+          slot.kind == BossPieceKind.alienBeast ||
+          slot.kind == BossPieceKind.arcaneBoss ||
+          slot.kind == BossPieceKind.alienUfo ||
+          slot.kind == BossPieceKind.royalLancer);
+
   Widget _buildSquare({
     required int rank,
     required int file,
     required double sqSize,
     required cg.ChessboardColorScheme scheme,
     required Color primary,
+    required Color stageAccent,
     required int? activeFrom,
     required BossTargetingMode effectiveMode,
     required bool inBlastFootprint,
@@ -471,7 +511,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
         bg,
       );
     } else if (isSelected) {
-      bg = Color.alphaBlend(primary.withValues(alpha: 0.34), bg);
+      bg = Color.alphaBlend(stageAccent.withValues(alpha: 0.34), bg);
     } else if (isLastMove) {
       bg = Color.alphaBlend(AppColors.amber.withValues(alpha: 0.26), bg);
     }
@@ -486,6 +526,12 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
         (effectiveMode == BossTargetingMode.none ||
             (effectiveMode == BossTargetingMode.queenLeap &&
                 visibleSlot.kind == BossPieceKind.hexKing));
+    final canDragWall = isWallCell &&
+        widget.state.stage == BossStageId.theWall &&
+        widget.state.wallHp > 0 &&
+        widget.state.turn == BossSide.white &&
+        widget.state.outcome == BossOutcome.ongoing &&
+        effectiveMode == BossTargetingMode.none;
 
     final isQueenLeapTarget = destAction?.action.isQueenLeap ?? false;
     final isFrostTarget =
@@ -502,6 +548,10 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
         destAction?.action.kind == BossActionKind.instantMutate;
     final isSwapTarget =
         destAction?.action.kind == BossActionKind.warpSwap;
+    final isWallAdvanceTarget =
+        destAction?.action.kind == BossActionKind.wallAdvance;
+    final isWallRetreatTarget =
+        destAction?.action.kind == BossActionKind.wallRetreat;
     final isHexTwoStep = destAction != null &&
         !isQueenLeapTarget &&
         widget.state.board[activeFrom ?? 0]?.kind == BossPieceKind.hexKing &&
@@ -514,314 +564,415 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
         widget.showStalemateWarning && (destAction?.causesStalemate ?? false);
 
     return DragTarget<int>(
-      onWillAcceptWithDetails: (details) =>
-          details.data != sq &&
-          widget.legalActions.any(
-            (a) =>
-                (a.action.kind == BossActionKind.move ||
-                    a.action.kind == BossActionKind.tractorBeam) &&
-                (!a.action.isQueenLeap ||
-                    effectiveMode == BossTargetingMode.queenLeap) &&
-                (effectiveMode != BossTargetingMode.queenLeap ||
-                    a.action.isQueenLeap) &&
-                a.action.from == details.data &&
-                a.action.to == sq,
-          ),
+      onWillAcceptWithDetails: (details) {
+        if (details.data == sq) return false;
+        if (widget.state.stage == BossStageId.theWall &&
+            widget.state.wallHp > 0 &&
+            details.data ~/ 8 == widget.state.wallRank) {
+          final targetRank = sq ~/ 8;
+          if (targetRank == widget.state.wallRank + 1 &&
+              widget.legalActions
+                  .any((a) => a.action.kind == BossActionKind.wallAdvance)) {
+            return true;
+          }
+          if (targetRank == widget.state.wallRank - 1 &&
+              widget.legalActions
+                  .any((a) => a.action.kind == BossActionKind.wallRetreat)) {
+            return true;
+          }
+          return false;
+        }
+        return widget.legalActions.any(
+          (a) =>
+              (a.action.kind == BossActionKind.move ||
+                  a.action.kind == BossActionKind.tractorBeam) &&
+              (!a.action.isQueenLeap ||
+                  effectiveMode == BossTargetingMode.queenLeap) &&
+              (effectiveMode != BossTargetingMode.queenLeap ||
+                  a.action.isQueenLeap) &&
+              a.action.from == details.data &&
+              a.action.to == sq,
+        );
+      },
       onAcceptWithDetails: (details) {
         setState(() => _draggingFrom = null);
         widget.onDragMove(details.data, sq);
       },
       builder: (context, candidateData, _) {
         final isHovered = candidateData.isNotEmpty;
-        return Semantics(
-          button: true,
-          selected: isSelected,
-          label: _squareSemanticLabel(sq, slot),
-          child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => widget.onSquareTap(sq),
-          child: Container(
-            width: sqSize,
-            height: sqSize,
-            decoration: BoxDecoration(
-              color: isHovered
-                  ? Color.alphaBlend(primary.withValues(alpha: 0.32), bg)
-                  : bg,
-              border: isQueenLeapTarget
-                  ? Border.all(
-                      color: primary.withValues(alpha: 0.85),
-                      width: 1.8,
-                    )
-                  : isBlastCenter
-                      ? Border.all(color: AppColors.coral, width: 2.0)
-                      : null,
-            ),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (isCheckSquare)
-                  Container(
+        final isChampion = visibleSlot != null && _isChampionPiece(visibleSlot);
+        final shieldVal = visibleSlot != null
+            ? (visibleSlot.shieldHp > 0
+                ? visibleSlot.shieldHp
+                : (visibleSlot.kind == BossPieceKind.arcaneBoss
+                    ? widget.state.arcaneShieldHp
+                    : 0))
+            : 0;
+
+        Widget squareBody = Container(
+          width: sqSize,
+          height: sqSize,
+          decoration: BoxDecoration(
+            color: isHovered
+                ? Color.alphaBlend(stageAccent.withValues(alpha: 0.34), bg)
+                : bg,
+            border: isQueenLeapTarget
+                ? Border.all(
+                    color: stageAccent.withValues(alpha: 0.88),
+                    width: 1.8,
+                  )
+                : isBlastCenter
+                    ? Border.all(color: AppColors.coral, width: 2.0)
+                    : null,
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (isCheckSquare)
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      colors: [
+                        AppColors.coral.withValues(alpha: 0.78),
+                        AppColors.coral.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              if (visibleSlot != null && visibleSlot.isFrozen)
+                Container(
+                  color: const Color(0x4038BDF8),
+                ),
+              if (isChampion)
+                Center(
+                  child: Container(
+                    width: sqSize * 0.84,
+                    height: sqSize * 0.84,
                     decoration: BoxDecoration(
+                      shape: BoxShape.circle,
                       gradient: RadialGradient(
                         colors: [
-                          AppColors.coral.withValues(alpha: 0.78),
-                          AppColors.coral.withValues(alpha: 0.0),
+                          stageAccent.withValues(alpha: 0.24),
+                          stageAccent.withValues(alpha: 0.04),
                         ],
                       ),
-                    ),
-                  ),
-                if (visibleSlot != null && visibleSlot.isFrozen)
-                  Container(
-                    color: const Color(0x4038BDF8),
-                  ),
-                if (visibleSlot != null &&
-                    (visibleSlot.shieldHp > 0 ||
-                        (visibleSlot.kind == BossPieceKind.arcaneBoss &&
-                            widget.state.arcaneShieldHp > 0)))
-                  Center(
-                    child: Container(
-                      width: sqSize * 0.88,
-                      height: sqSize * 0.88,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(sqSize * 0.18),
-                        border: Border.all(
-                          color: const Color(0xFF8C6D32).withValues(alpha: 0.72),
-                          width: 1.5,
-                        ),
+                      border: Border.all(
+                        color: stageAccent.withValues(alpha: 0.65),
+                        width: 1.35,
                       ),
                     ),
                   ),
-                if (widget.showCoordinates && file == 0)
-                  Positioned(
-                    top: 2,
-                    left: 3,
-                    child: Text(
-                      '${rank + 1}',
-                      style: TextStyle(
-                        fontSize: sqSize * 0.21,
-                        fontWeight: FontWeight.w700,
-                        color:
-                            isLight ? scheme.darkSquare : scheme.lightSquare,
+                ),
+              if (shieldVal > 0)
+                Center(
+                  child: Container(
+                    width: sqSize * 0.90,
+                    height: sqSize * 0.90,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(sqSize * 0.20),
+                      border: Border.all(
+                        color: stageAccent.withValues(alpha: 0.80),
+                        width: 1.5,
                       ),
                     ),
                   ),
-                if (widget.showCoordinates && rank == 0)
-                  Positioned(
-                    bottom: 1,
-                    right: 3,
-                    child: Text(
-                      String.fromCharCode('a'.codeUnitAt(0) + file),
-                      style: TextStyle(
-                        fontSize: sqSize * 0.21,
-                        fontWeight: FontWeight.w700,
-                        color:
-                            isLight ? scheme.darkSquare : scheme.lightSquare,
-                      ),
+                ),
+              if (widget.showCoordinates && file == 0)
+                Positioned(
+                  top: 2,
+                  left: 3,
+                  child: Text(
+                    '${rank + 1}',
+                    style: TextStyle(
+                      fontSize: sqSize * 0.21,
+                      fontWeight: FontWeight.w700,
+                      color: isLight ? scheme.darkSquare : scheme.lightSquare,
                     ),
                   ),
-                if (visibleSlot != null)
-                  AnimatedBuilder(
-                    animation: _moveController,
-                    builder: (context, child) {
-                      final hideWhileGliding = !widget.reduceVisualEffects &&
-                          _moveController.isAnimating &&
-                          _moveController.value < 1.0 &&
-                          sq == _animToSq &&
-                          _animSlot != null;
-                      return hideWhileGliding
-                          ? const SizedBox.shrink()
-                          : child!;
-                    },
-                    child: Center(
-                      child: canMovePiece
-                          ? Draggable<int>(
-                              data: sq,
-                              onDragStarted: () =>
-                                  setState(() => _draggingFrom = sq),
-                              onDragEnd: (_) =>
-                                  setState(() => _draggingFrom = null),
-                              onDraggableCanceled: (_, _) =>
-                                  setState(() => _draggingFrom = null),
-                              feedback: SizedBox(
-                                width: sqSize * 1.15,
-                                height: sqSize * 1.15,
-                                child: _PieceGraphic(
-                                  slot: visibleSlot,
-                                  pieceSet: widget.pieceSet,
-                                  size: sqSize * 1.15,
-                                ),
+                ),
+              if (widget.showCoordinates && rank == 0)
+                Positioned(
+                  bottom: 1,
+                  right: 3,
+                  child: Text(
+                    String.fromCharCode('a'.codeUnitAt(0) + file),
+                    style: TextStyle(
+                      fontSize: sqSize * 0.21,
+                      fontWeight: FontWeight.w700,
+                      color: isLight ? scheme.darkSquare : scheme.lightSquare,
+                    ),
+                  ),
+                ),
+              if (visibleSlot != null)
+                AnimatedBuilder(
+                  animation: _moveController,
+                  builder: (context, child) {
+                    final hideWhileGliding = !widget.reduceVisualEffects &&
+                        _moveController.isAnimating &&
+                        _moveController.value < 1.0 &&
+                        sq == _animToSq &&
+                        _animSlot != null;
+                    return hideWhileGliding
+                        ? const SizedBox.shrink()
+                        : child!;
+                  },
+                  child: Center(
+                    child: canMovePiece
+                        ? Draggable<int>(
+                            data: sq,
+                            onDragStarted: () =>
+                                setState(() => _draggingFrom = sq),
+                            onDragEnd: (_) =>
+                                setState(() => _draggingFrom = null),
+                            onDraggableCanceled: (_, _) =>
+                                setState(() => _draggingFrom = null),
+                            feedback: SizedBox(
+                              width: sqSize * 1.15,
+                              height: sqSize * 1.15,
+                              child: _PieceGraphic(
+                                slot: visibleSlot,
+                                pieceSet: widget.pieceSet,
+                                size: sqSize * 1.15,
                               ),
-                              childWhenDragging: Opacity(
-                                opacity: 0.25,
-                                child: _PieceGraphic(
-                                  slot: visibleSlot,
-                                  pieceSet: widget.pieceSet,
-                                  size: sqSize * 0.88,
-                                ),
-                              ),
+                            ),
+                            childWhenDragging: Opacity(
+                              opacity: 0.25,
                               child: _PieceGraphic(
                                 slot: visibleSlot,
                                 pieceSet: widget.pieceSet,
                                 size: sqSize * 0.88,
                               ),
-                            )
-                          : _PieceGraphic(
+                            ),
+                            child: _PieceGraphic(
                               slot: visibleSlot,
                               pieceSet: widget.pieceSet,
                               size: sqSize * 0.88,
                             ),
-                    ),
+                          )
+                        : _PieceGraphic(
+                            slot: visibleSlot,
+                            pieceSet: widget.pieceSet,
+                            size: sqSize * 0.88,
+                          ),
                   ),
-                if (visibleSlot != null && visibleSlot.isFrozen)
-                  Positioned(
-                    top: 2,
-                    right: 2,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xE60369A1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.ac_unit_rounded,
-                            size: math.max(11, sqSize * 0.22),
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 2),
-                          Text(
-                            '${visibleSlot.frozenTurns}',
-                            style: TextStyle(
-                              fontSize: math.max(11, sqSize * 0.22),
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
+                ),
+              if (visibleSlot != null && visibleSlot.isFrozen)
+                Positioned(
+                  bottom: 2,
+                  left: 2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xEB0369A1),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.35),
+                        width: 0.7,
                       ),
                     ),
-                  ),
-                if (visibleSlot != null && visibleSlot.kind == BossPieceKind.cow)
-                  Positioned(
-                    top: 2,
-                    right: 2,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: widget.state.isUfoAlive
-                            ? const Color(0xE618181B)
-                            : const Color(0xE64B5563),
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.25),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: Text(
-                        widget.state.isUfoAlive
-                            ? '${visibleSlot.cowTurns}'
-                            : '∞',
-                        style: TextStyle(
-                          fontSize: math.max(11, sqSize * 0.23),
-                          fontWeight: FontWeight.w800,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.ac_unit_rounded,
+                          size: math.max(10, sqSize * 0.20),
                           color: Colors.white,
-                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
-                      ),
-                    ),
-                  ),
-                if (visibleSlot != null &&
-                    (visibleSlot.shieldHp > 0 ||
-                        (visibleSlot.kind == BossPieceKind.arcaneBoss &&
-                            widget.state.arcaneShieldHp > 0)))
-                  Positioned(
-                    top: 1,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1A1715),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: const Color(0xFFFAF4E8).withValues(alpha: 0.45),
-                            width: 0.8,
+                        const SizedBox(width: 2),
+                        Text(
+                          '${visibleSlot.frozenTurns}',
+                          style: TextStyle(
+                            fontSize: math.max(10, sqSize * 0.20),
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.shield_rounded,
-                              size: math.max(9, sqSize * 0.17),
-                              color: const Color(0xFFE3D5BE),
-                            ),
-                            const SizedBox(width: 2),
-                            Text(
-                              '${visibleSlot.shieldHp > 0 ? visibleSlot.shieldHp : widget.state.arcaneShieldHp}',
-                              style: TextStyle(
-                                fontSize: math.max(10, sqSize * 0.19),
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFFFAF4E8),
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
-                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (visibleSlot != null && visibleSlot.kind == BossPieceKind.cow)
+                Positioned(
+                  bottom: 2,
+                  left: 2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: widget.state.isUfoAlive
+                          ? const Color(0xEB1C1917)
+                          : const Color(0xEB4B5563),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.65),
+                        width: 0.8,
                       ),
                     ),
-                  ),
-                if (destAction != null &&
-                    (widget.showPossibleMoves ||
-                        effectiveMode != BossTargetingMode.none))
-                  Center(
-                    child: _DestinationIndicator(
-                      sqSize: sqSize,
-                      isCapture: destAction.isCapture ||
-                          isFrostTarget ||
-                          isTractorTarget ||
-                          isPullTarget,
-                      isSpecial: isQueenLeapTarget ||
-                          isHexTwoStep ||
-                          isFrostTarget ||
-                          isBlastTarget ||
-                          isTractorTarget ||
-                          isSummonTarget ||
-                          isPullTarget ||
-                          isMutateTarget ||
-                          isSwapTarget,
-                      customColor: isFrostTarget
-                          ? const Color(0xFF38BDF8)
-                          : isBlastTarget
-                              ? AppColors.coral
-                              : (isQueenLeapTarget ||
-                                      isTractorTarget ||
-                                      isMutateTarget ||
-                                      isSummonTarget ||
-                                      isPullTarget ||
-                                      isSwapTarget ||
-                                      isHexTwoStep)
-                                  ? primary
-                                  : null,
-                      warnStalemate: warnStalemate,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.hourglass_bottom_rounded,
+                          size: math.max(9, sqSize * 0.18),
+                          color: const Color(0xFFFDE68A),
+                        ),
+                        const SizedBox(width: 1.5),
+                        Text(
+                          widget.state.isUfoAlive
+                              ? '${visibleSlot.cowTurns}'
+                              : '∞',
+                          style: TextStyle(
+                            fontSize: math.max(10, sqSize * 0.20),
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-              ],
-            ),
+                ),
+              if (shieldVal > 0)
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xEB141110),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: stageAccent.withValues(alpha: 0.75),
+                        width: 0.85,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.shield_rounded,
+                          size: math.max(9, sqSize * 0.16),
+                          color: stageAccent,
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          '$shieldVal',
+                          style: TextStyle(
+                            fontSize: math.max(9.5, sqSize * 0.18),
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFFFAF4E8),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (destAction != null &&
+                  (widget.showPossibleMoves ||
+                      effectiveMode != BossTargetingMode.none))
+                Center(
+                  child: _DestinationIndicator(
+                    sqSize: sqSize,
+                    isCapture: destAction.isCapture ||
+                        isFrostTarget ||
+                        isTractorTarget ||
+                        isPullTarget,
+                    isSpecial: isQueenLeapTarget ||
+                        isHexTwoStep ||
+                        isFrostTarget ||
+                        isBlastTarget ||
+                        isTractorTarget ||
+                        isSummonTarget ||
+                        isPullTarget ||
+                        isMutateTarget ||
+                        isSwapTarget ||
+                        isWallAdvanceTarget ||
+                        isWallRetreatTarget,
+                    badgeIcon: isFrostTarget
+                        ? Icons.ac_unit_rounded
+                        : isBlastTarget
+                            ? Icons.flare_rounded
+                            : isTractorTarget
+                                ? Icons.radar_rounded
+                                : isPullTarget
+                                    ? Icons.compress_rounded
+                                    : isSwapTarget
+                                        ? Icons.swap_calls_rounded
+                                        : isSummonTarget
+                                            ? Icons.add_moderator_rounded
+                                            : isMutateTarget
+                                                ? Icons.auto_awesome_rounded
+                                                : isWallAdvanceTarget
+                                                    ? Icons.arrow_upward_rounded
+                                                    : isWallRetreatTarget
+                                                        ? Icons
+                                                            .arrow_downward_rounded
+                                                        : null,
+                    customColor: isFrostTarget
+                        ? const Color(0xFF38BDF8)
+                        : isBlastTarget
+                            ? AppColors.coral
+                            : isTractorTarget
+                                ? const Color(0xFFF59E0B)
+                                : (isQueenLeapTarget ||
+                                        isMutateTarget ||
+                                        isSummonTarget ||
+                                        isPullTarget ||
+                                        isSwapTarget ||
+                                        isWallAdvanceTarget ||
+                                        isWallRetreatTarget ||
+                                        isHexTwoStep)
+                                    ? stageAccent
+                                    : null,
+                    warnStalemate: warnStalemate,
+                  ),
+                ),
+            ],
           ),
+        );
+
+        if (canDragWall) {
+          squareBody = Draggable<int>(
+            data: sq,
+            onDragStarted: () => setState(() => _draggingFrom = sq),
+            onDragEnd: (_) => setState(() => _draggingFrom = null),
+            onDraggableCanceled: (_, _) => setState(() => _draggingFrom = null),
+            feedback: Container(
+              width: sqSize * 0.9,
+              height: sqSize * 0.9,
+              decoration: BoxDecoration(
+                color: stageAccent.withValues(alpha: 0.25),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: stageAccent, width: 1.5),
+              ),
+              child: Icon(
+                Icons.swap_vert_rounded,
+                color: Colors.white,
+                size: sqSize * 0.5,
+              ),
+            ),
+            child: squareBody,
+          );
+        }
+
+        return Semantics(
+          button: true,
+          selected: isSelected,
+          label: _squareSemanticLabel(sq, slot),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onSquareTap(sq),
+            child: squareBody,
           ),
         );
       },
@@ -856,9 +1007,11 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
     final file = sq % 8;
     final visualRow = 7 - (sq ~/ 8);
     final color = switch (ev.type) {
-      'frost_lock' || 'arcane_shield' || 'shield_break' =>
-        const Color(0xFF38BDF8),
+      'frost_lock' || 'arcane_shield' => const Color(0xFF38BDF8),
+      'shield_break' => const Color(0xFFF59E0B),
       'ui_rewind' => AppColors.lightTextMuted,
+      'hex_summon' || 'alien_evolve' || 'summon_spear' || 'lancer_promote' =>
+        const Color(0xFF10B981),
       'arcane_blast' ||
       'capture' ||
       'wall_hit' ||
@@ -867,7 +1020,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
         AppColors.coral,
       _ => primary,
     };
-    final scale = 0.65 + t * 0.70;
+    final scale = 0.60 + t * 0.75;
     final opacity = (1.0 - t).clamp(0.0, 1.0);
     return Positioned(
       left: file * sqSize,
@@ -880,9 +1033,17 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
           scale: scale,
           child: Container(
             decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: color, width: 2.4),
-              color: color.withValues(alpha: 0.12),
+              shape: ev.type == 'arcane_shield'
+                  ? BoxShape.rectangle
+                  : BoxShape.circle,
+              borderRadius: ev.type == 'arcane_shield'
+                  ? BorderRadius.circular(sqSize * 0.22)
+                  : null,
+              border: Border.all(
+                color: color,
+                width: ev.type == 'shield_break' ? 3.0 : 2.4,
+              ),
+              color: color.withValues(alpha: 0.14),
             ),
           ),
         ),
@@ -897,6 +1058,7 @@ class _DestinationIndicator extends StatelessWidget {
     required this.isCapture,
     required this.isSpecial,
     required this.warnStalemate,
+    this.badgeIcon,
     this.customColor,
   });
 
@@ -904,6 +1066,7 @@ class _DestinationIndicator extends StatelessWidget {
   final bool isCapture;
   final bool isSpecial;
   final bool warnStalemate;
+  final IconData? badgeIcon;
   final Color? customColor;
 
   @override
@@ -915,6 +1078,40 @@ class _DestinationIndicator extends StatelessWidget {
                 ? Theme.of(context).colorScheme.primary
                 : Colors.black.withValues(alpha: 0.24)));
 
+    if (badgeIcon != null) {
+      return Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: sqSize * 0.86,
+            height: sqSize * 0.86,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(sqSize * 0.22),
+              border: Border.all(
+                color: color.withValues(alpha: 0.92),
+                width: math.max(1.8, sqSize * 0.06),
+              ),
+              color: color.withValues(alpha: 0.14),
+            ),
+          ),
+          Container(
+            padding: EdgeInsets.all(sqSize * 0.07),
+            decoration: BoxDecoration(
+              color: const Color(0xCC141110),
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: 1.1),
+            ),
+            child: Icon(
+              badgeIcon,
+              size: math.max(12, sqSize * 0.28),
+              color: Colors.white,
+            ),
+          ),
+          if (warnStalemate) _StalemateBadge(sqSize: sqSize),
+        ],
+      );
+    }
+
     if (isCapture) {
       return Stack(
         alignment: Alignment.center,
@@ -925,7 +1122,7 @@ class _DestinationIndicator extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
-                color: color.withValues(alpha: isSpecial ? 0.85 : 0.35),
+                color: color.withValues(alpha: isSpecial ? 0.88 : 0.42),
                 width: sqSize * 0.085,
               ),
             ),
@@ -943,7 +1140,7 @@ class _DestinationIndicator extends StatelessWidget {
           height: sqSize * (isSpecial ? 0.34 : 0.28),
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: isSpecial ? color.withValues(alpha: 0.82) : color,
+            color: isSpecial ? color.withValues(alpha: 0.85) : color,
           ),
         ),
         if (warnStalemate) _StalemateBadge(sqSize: sqSize),
@@ -1049,7 +1246,7 @@ class _FallbackPieceGlyph extends StatelessWidget {
     final isWhite = slot.side == BossSide.white;
     final icon = switch (slot.kind) {
       BossPieceKind.alienUfo => Icons.blur_circular_rounded,
-      BossPieceKind.cow => Icons.pets_rounded,
+      BossPieceKind.cow => Icons.lock_rounded,
       BossPieceKind.wallSegment => Icons.shield_rounded,
       BossPieceKind.arcaneBoss => Icons.auto_awesome_rounded,
       _ => null,
@@ -1136,9 +1333,13 @@ class _UnifiedWallBarrier extends StatelessWidget {
   Widget build(BuildContext context) {
     final top = (7 - wallRank) * sqSize;
     final wallAccent =
-        primary.computeLuminance() < 0.25 ? Colors.white : primary;
+        primary.computeLuminance() < 0.25 ? const Color(0xFFE11D48) : primary;
     final hpDenom = upgraded ? 8.0 : 6.0;
-    return Positioned(
+    return AnimatedPositioned(
+      duration: reduceVisualEffects
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
       left: 0,
       top: top,
       width: boardSize,
@@ -1147,107 +1348,173 @@ class _UnifiedWallBarrier extends StatelessWidget {
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
           decoration: BoxDecoration(
-            color: const Color(0xEB1E242E),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: upgraded ? wallAccent : const Color(0xFF64748B),
-              width: upgraded ? 1.8 : 1.2,
-            ),
+            borderRadius: BorderRadius.circular(10),
             boxShadow: reduceVisualEffects
                 ? null
                 : const [
                     BoxShadow(
-                      color: Color(0x38000000),
-                      blurRadius: 6,
-                      offset: Offset(0, 2),
+                      color: Color(0x48000000),
+                      blurRadius: 8,
+                      offset: Offset(0, 3),
                     ),
                   ],
           ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Row(
-                textDirection: TextDirection.ltr,
-                children: [
-                  for (var f = 0; f < 8; f++)
-                    Expanded(
-                      child: Opacity(
-                        opacity: wallHp <= 3 ? 0.52 : 0.72,
-                        child: BossPieceArt(
-                          assetPath:
-                              'assets/boss_battles/svg/mega_bulldozer.svg',
-                          size: sqSize * 0.85,
-                          fallback: const SizedBox.shrink(),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              if (wallHp <= 3)
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
                 Positioned.fill(
                   child: CustomPaint(
-                    painter: _WallCrackPainter(severity: 4 - wallHp),
-                  ),
-                ),
-              Positioned(
-                bottom: 3,
-                left: 14,
-                right: 14,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: LinearProgressIndicator(
-                    value: (wallHp / hpDenom).clamp(0.0, 1.0),
-                    minHeight: 3.5,
-                    backgroundColor: const Color(0x990F172A),
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      wallHp <= 2 ? AppColors.coral : wallAccent,
+                    painter: _FortressWallPainter(
+                      accent: wallAccent,
+                      upgraded: upgraded,
+                      wallHp: wallHp,
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                top: 2,
-                right: 4,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xEB111827),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.28),
-                      width: 0.85,
+                if (wallHp <= 4)
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: _WallCrackPainter(severity: 5 - wallHp),
                     ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.shield_rounded,
-                        size: math.max(10, sqSize * 0.21),
-                        color: Colors.white,
+                Positioned(
+                  bottom: 3,
+                  left: 12,
+                  right: 12,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: (wallHp / hpDenom).clamp(0.0, 1.0),
+                      minHeight: 3.5,
+                      backgroundColor: const Color(0xB30F172A),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        wallHp <= 2 ? AppColors.coral : wallAccent,
                       ),
-                      const SizedBox(width: 3),
-                      Text(
-                        '$wallHp HP',
-                        style: TextStyle(
-                          fontSize: math.max(10, sqSize * 0.21),
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                          letterSpacing: 0.2,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 3,
+                  right: 6,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xF0111827),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: wallAccent.withValues(alpha: 0.75),
+                        width: 0.9,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.shield_rounded,
+                          size: math.max(10, sqSize * 0.21),
+                          color: wallAccent,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 3),
+                        Text(
+                          '$wallHp HP',
+                          style: TextStyle(
+                            fontSize: math.max(10, sqSize * 0.21),
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            letterSpacing: 0.2,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+class _FortressWallPainter extends CustomPainter {
+  const _FortressWallPainter({
+    required this.accent,
+    required this.upgraded,
+    required this.wallHp,
+  });
+
+  final Color accent;
+  final bool upgraded;
+  final int wallHp;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final bgPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF333945), Color(0xFF1B1F27)],
+      ).createShader(rect);
+    canvas.drawRect(rect, bgPaint);
+
+    // Top crenellated parapet strip
+    final parapetPaint = Paint()..color = const Color(0xFF475060);
+    final merlonW = size.width / 16.0;
+    for (var i = 0; i < 16; i += 2) {
+      canvas.drawRect(
+        Rect.fromLTWH(i * merlonW + 2, 0, merlonW - 3, size.height * 0.22),
+        parapetPaint,
+      );
+    }
+
+    // Steel armor band & masonry joints
+    final bandY = size.height * 0.44;
+    final bandPaint = Paint()
+      ..color = accent.withValues(alpha: upgraded ? 0.72 : 0.42);
+    canvas.drawRect(
+      Rect.fromLTWH(0, bandY, size.width, size.height * 0.16),
+      bandPaint,
+    );
+
+    final jointPaint = Paint()
+      ..color = const Color(0x660B0E14)
+      ..strokeWidth = 1.2;
+    final rivetPaint = Paint()..color = const Color(0xFFD6DCE5);
+    final segW = size.width / 8.0;
+    for (var f = 1; f < 8; f++) {
+      final x = f * segW;
+      canvas.drawLine(
+        Offset(x, size.height * 0.22),
+        Offset(x, size.height * 0.85),
+        jointPaint,
+      );
+    }
+    for (var f = 0; f < 8; f++) {
+      final cx = (f + 0.5) * segW;
+      canvas.drawCircle(Offset(cx, bandY + size.height * 0.08), 1.7, rivetPaint);
+    }
+
+    final borderPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = upgraded ? 2.0 : 1.3
+      ..color = upgraded
+          ? accent.withValues(alpha: 0.92)
+          : const Color(0xFF64748B);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect.deflate(0.8), const Radius.circular(9)),
+      borderPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _FortressWallPainter old) =>
+      old.accent != accent || old.upgraded != upgraded || old.wallHp != wallHp;
 }
 
 class _BossVfxPainter extends CustomPainter {
@@ -1274,7 +1541,6 @@ class _BossVfxPainter extends CustomPainter {
     final alpha = (1.0 - t).clamp(0.0, 1.0);
     for (final ev in events) {
       if (ev.type == 'ui_tactic' && ev.squares.length >= 2) {
-        // Stage tactic: a line from the attacker to each piece it hits.
         final from = _centerOf(ev.squares.first);
         final line = Paint()
           ..color = primary.withValues(alpha: alpha * 0.9)
@@ -1288,7 +1554,6 @@ class _BossVfxPainter extends CustomPainter {
         continue;
       }
       if (ev.type == 'ui_rewind' && ev.squares.length >= 2) {
-        // Rewind: the move runs backwards.
         final p1 = _centerOf(ev.squares[0]);
         final p2 = _centerOf(ev.squares[1]);
         final line = Paint()
@@ -1305,11 +1570,44 @@ class _BossVfxPainter extends CustomPainter {
           ev.squares.length >= 2) {
         final p1 = _centerOf(ev.squares[0]);
         final p2 = _centerOf(ev.squares[1]);
-        final stroke = Paint()
-          ..color = const Color(0xFF8C6D32).withValues(alpha: alpha * 0.82)
+        final beamColor = ev.type == 'tractor_beam'
+            ? const Color(0xFFF59E0B)
+            : primary;
+        final halo = Paint()
+          ..color = beamColor.withValues(alpha: alpha * 0.28)
+          ..strokeWidth = 8.5
+          ..strokeCap = StrokeCap.round;
+        final core = Paint()
+          ..color = beamColor.withValues(alpha: alpha * 0.92)
           ..strokeWidth = 2.8
           ..strokeCap = StrokeCap.round;
-        canvas.drawLine(p1, Offset.lerp(p1, p2, math.min(1.0, t * 1.6))!, stroke);
+        final tip = Offset.lerp(p1, p2, math.min(1.0, t * 1.7))!;
+        canvas.drawLine(p1, tip, halo);
+        canvas.drawLine(p1, tip, core);
+        final pulseCenter = Offset.lerp(p1, p2, t)!;
+        canvas.drawCircle(
+          pulseCenter,
+          sqSize * 0.16,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0
+            ..color = Colors.white.withValues(alpha: alpha * 0.85),
+        );
+      } else if (ev.type == 'frost_lock' && ev.squares.isNotEmpty) {
+        final icePaint = Paint()
+          ..color = const Color(0xFF38BDF8).withValues(alpha: alpha * 0.9)
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round;
+        for (final sq in ev.squares) {
+          final c = _centerOf(sq);
+          final r = sqSize * (0.22 + 0.22 * t);
+          for (var a = 0; a < 3; a++) {
+            final ang = a * math.pi / 3;
+            final dx = math.cos(ang) * r;
+            final dy = math.sin(ang) * r;
+            canvas.drawLine(c - Offset(dx, dy), c + Offset(dx, dy), icePaint);
+          }
+        }
       } else if (ev.type == 'arcane_blast' && ev.squares.isNotEmpty) {
         final center = ev.squares.first;
         final cf = center % 8;
@@ -1320,16 +1618,53 @@ class _BossVfxPainter extends CustomPainter {
           sqSize * 3,
           sqSize * 3,
         );
+        final centerPt = _centerOf(center);
         final fill = Paint()
-          ..color = AppColors.coral.withValues(alpha: alpha * 0.22);
+          ..color = AppColors.coral.withValues(alpha: alpha * 0.24);
         final stroke = Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..color = AppColors.coral.withValues(alpha: alpha * 0.78);
+          ..strokeWidth = 2.6
+          ..color = AppColors.coral.withValues(alpha: alpha * 0.85);
         canvas.drawRRect(
             RRect.fromRectAndRadius(rect, const Radius.circular(10)), fill);
         canvas.drawRRect(
             RRect.fromRectAndRadius(rect, const Radius.circular(10)), stroke);
+        // Expanding shockwave + radial shards
+        canvas.drawCircle(
+          centerPt,
+          sqSize * (0.3 + t * 1.35),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4
+            ..color = const Color(0xFFA78BFA).withValues(alpha: alpha * 0.85),
+        );
+        final sparkPaint = Paint()
+          ..color = const Color(0xFFFDE68A).withValues(alpha: alpha * 0.9)
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round;
+        for (var i = 0; i < 8; i++) {
+          final ang = i * math.pi / 4;
+          final r1 = sqSize * (0.2 + t * 0.8);
+          final r2 = sqSize * (0.42 + t * 1.15);
+          canvas.drawLine(
+            centerPt + Offset(math.cos(ang) * r1, math.sin(ang) * r1),
+            centerPt + Offset(math.cos(ang) * r2, math.sin(ang) * r2),
+            sparkPaint,
+          );
+        }
+      } else if ((ev.type == 'wall_hit' ||
+              ev.type == 'wall_crush' ||
+              ev.type == 'wall_collapse') &&
+          ev.squares.isNotEmpty) {
+        final c = _centerOf(ev.squares.first);
+        canvas.drawCircle(
+          c,
+          sqSize * (0.25 + 0.55 * t),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.8
+            ..color = AppColors.coral.withValues(alpha: alpha * 0.88),
+        );
       }
     }
   }

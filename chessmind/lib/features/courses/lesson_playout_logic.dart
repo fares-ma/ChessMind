@@ -207,7 +207,9 @@ class PlayoutGoal {
     if (!afterLearnerMove) return PlayoutVerdict.ongoing;
 
     final b = pos.board;
-    if (materialLead(b, learner) < minLead) {
+    // Allow tactical checks that temporarily sacrifice material (the check
+    // may force mate or material recovery on the very next move).
+    if (!pos.isCheck && materialLead(b, learner) < minLead) {
       return const PlayoutVerdict(
         PlayoutStatus.failure,
         PlayoutReason.lostMaterial,

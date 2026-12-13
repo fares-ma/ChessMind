@@ -9,7 +9,6 @@ import '../../../core/widgets/lotus_components.dart';
 import '../boss_catalog.dart';
 import '../boss_controller.dart' show bossAdaptiveLossesKey, kBossFreePlayKey;
 import '../characters/boss_character.dart';
-import '../characters/boss_character_art.dart';
 import '../engine/boss_models.dart';
 import '../widgets/boss_piece_art.dart';
 
@@ -132,8 +131,8 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                 children: [
                   Text(
                     isAr
-                        ? 'كل زعيم يقود جيشًا كاملًا، وأنت تواجهه ببطل خاص'
-                        : 'Each boss commands a full army; you face it with a special champion',
+                        ? 'اختر بطل العرش ليحمي ملكك الأبيض في مواجهة جيش العدو'
+                        : 'Pair a Royal Defender Champion with your White King against the enemy army',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -141,8 +140,8 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                   const SizedBox(height: 6),
                   Text(
                     isAr
-                        ? 'كل زعيم يعلّمك حركة تكتيكية. اهزمه على السهل لتفتح الزعيم التالي.'
-                        : 'Each boss teaches one tactic. Beat it on Easy to unlock the next boss.',
+                        ? 'كل معركة تعلّمك فكرة تكتيكية. انتصر على السهل لفتح البطل التالي.'
+                        : 'Each battle teaches one tactic. Win on Easy to unlock the next Champion.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: muted,
                       height: 1.4,
@@ -178,8 +177,8 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                       Expanded(
                         child: Text(
                           isAr
-                              ? 'وضع التجربة الحرة (فتح كل الزعماء)'
-                              : 'Free Play (Unlock all 5 stages)',
+                              ? 'وضع التجربة الحرة (فتح كل الأبطال)'
+                              : 'Free Play (Unlock all 5 champions)',
                           style: theme.textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
@@ -254,8 +253,8 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
         SnackBar(
           content: Text(
             isArabic
-                ? 'اهزم المرحلة السابقة على المستوى السهل لفتح هذا الزعيم'
-                : 'Win the previous stage on Easy to unlock this Boss',
+                ? 'انتصر في المرحلة السابقة على السهل لفتح هذا البطل'
+                : 'Win the previous stage on Easy to unlock this Champion',
           ),
         ),
       );
@@ -307,10 +306,35 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                 children: [
                   Row(
                     children: [
-                      BossCharacterAvatar(
-                        character: character,
-                        size: 64,
-                        semanticLabel: character.name(isArabic),
+                      Container(
+                        width: 66,
+                        height: 66,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            colors: [
+                              stage.accentColor.withValues(alpha: 0.24),
+                              isDark
+                                  ? AppColors.darkSurfaceElevated
+                                  : AppColors.lightSurfaceElevated,
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: stage.accentColor.withValues(alpha: 0.55),
+                            width: 1.1,
+                          ),
+                        ),
+                        child: stage.heroAssetPath != null
+                            ? BossPieceArt(
+                                assetPath: stage.heroAssetPath!,
+                                size: 48,
+                              )
+                            : Icon(
+                                Icons.shield_rounded,
+                                color: stage.accentColor,
+                                size: 32,
+                              ),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -318,12 +342,20 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${stage.order}. ${character.name(isArabic)}',
+                              '${stage.order}. ${stage.name(isArabic)}',
                               style: sheetTheme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
                             const SizedBox(height: 2),
+                            Text(
+                              '${isArabic ? 'ضد' : 'vs'} ${character.name(isArabic)} · ${stage.archetype(isArabic)}',
+                              style: sheetTheme.textTheme.labelMedium?.copyWith(
+                                color: stage.accentColor,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
                             Text(
                               character.personality(isArabic),
                               style: sheetTheme.textTheme.bodySmall?.copyWith(
@@ -341,7 +373,7 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                     leading: Icon(
                       Icons.school_outlined,
                       size: 20,
-                      color: sheetTheme.colorScheme.primary,
+                      color: stage.accentColor,
                     ),
                     title:
                         '${isArabic ? 'الدرس' : 'Lesson'}: ${character.tacticInfo.name(isArabic)}',
@@ -349,24 +381,13 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                   ),
                   const SizedBox(height: 8),
                   _SheetFactRow(
-                    leading: stage.heroAssetPath != null
-                        ? BossPieceArt(
-                            assetPath: stage.heroAssetPath!,
-                            size: 22,
-                            fallback: Icon(
-                              Icons.shield_outlined,
-                              size: 20,
-                              color: sheetTheme.colorScheme.primary,
-                            ),
-                          )
-                        : Icon(
-                            Icons.shield_outlined,
-                            size: 20,
-                            color: sheetTheme.colorScheme.primary,
-                          ),
-                    title:
-                        '${isArabic ? 'بطلك' : 'Your champion'}: ${stage.name(isArabic)}',
-                    body: stage.archetype(isArabic),
+                    leading: Icon(
+                      Icons.auto_awesome_outlined,
+                      size: 20,
+                      color: stage.accentColor,
+                    ),
+                    title: isArabic ? 'قدرات بطلك' : 'Champion Abilities',
+                    body: stage.subtitle(isArabic),
                   ),
                   const SizedBox(height: 18),
                   AnimatedSlidingPillTabs(
@@ -488,100 +509,197 @@ class _BossStageCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
-    final surfaceElevated =
+    final baseSurface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final elevated =
         isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final locked = !isUnlocked || !stage.isPlayableInCurrentBuild;
     final stars = progress.stars;
     final character = BossCharacters.forStage(stage.id);
+    final accent = stage.accentColor;
+    final tags = stage.abilityTags(isArabic);
+    final chipBg = isDark
+        ? accent.withValues(alpha: 0.16)
+        : accent.withValues(alpha: 0.12);
+    final chipText = isDark
+        ? Color.lerp(accent, Colors.white, 0.42)!
+        : Color.lerp(accent, Colors.black, 0.35)!;
 
     return Opacity(
-      opacity: locked ? 0.62 : 1.0,
-      child: LotusElevatedCard(
-        padding: const EdgeInsets.all(14),
-        radius: 18,
-        onTap: onTap,
-        child: Row(
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: surfaceElevated,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: border.withValues(alpha: 0.75),
-                  width: 0.75,
-                ),
-              ),
-              child: BossCharacterAvatar(
-                character: character,
-                size: 44,
-                semanticLabel: character.name(isArabic),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${stage.order}. ${character.name(isArabic)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (!stage.isPlayableInCurrentBuild)
-                        Text(
-                          stage.comingLabel(isArabic),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: muted,
-                          ),
-                        )
-                      else if (!isUnlocked)
-                        Icon(Icons.lock_rounded, size: 17, color: muted)
-                      else
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: List.generate(
-                            3,
-                            (i) => Icon(
-                              i < stars
-                                  ? Icons.star_rounded
-                                  : Icons.star_outline_rounded,
-                              size: 18,
-                              color: i < stars
-                                  ? AppColors.amber
-                                  : theme.disabledColor,
-                            ),
-                          ),
-                        ),
-                    ],
+      opacity: locked ? 0.60 : 1.0,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              gradient: LinearGradient(
+                begin: AlignmentDirectional.topStart,
+                end: AlignmentDirectional.bottomEnd,
+                colors: [
+                  Color.alphaBlend(
+                    accent.withValues(alpha: isDark ? 0.14 : 0.09),
+                    baseSurface,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isArabic
-                        ? 'الدرس: ${character.tacticInfo.name(true)} · بطلك: ${stage.name(true)}'
-                        : 'Lesson: ${character.tacticInfo.name(false)} · Champion: ${stage.name(false)}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: muted,
-                      height: 1.35,
-                    ),
-                  ),
+                  elevated,
                 ],
               ),
+              border: Border.all(
+                color: accent.withValues(alpha: locked ? 0.25 : 0.48),
+                width: 1.05,
+              ),
+              boxShadow: isDark
+                  ? const [
+                      BoxShadow(
+                        color: Color(0x2E000000),
+                        blurRadius: 12,
+                        offset: Offset(0, 4),
+                      ),
+                    ]
+                  : const [
+                      BoxShadow(
+                        color: Color(0x14000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
             ),
-          ],
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 68,
+                  height: 68,
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      colors: [
+                        accent.withValues(alpha: isDark ? 0.28 : 0.20),
+                        isDark
+                            ? const Color(0xFF151311)
+                            : const Color(0xFFFAF7F2),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: accent.withValues(alpha: 0.55),
+                      width: 1.1,
+                    ),
+                  ),
+                  child: stage.heroAssetPath != null
+                      ? BossPieceArt(
+                          assetPath: stage.heroAssetPath!,
+                          size: 52,
+                          fallback: Icon(
+                            Icons.shield_rounded,
+                            color: accent,
+                            size: 32,
+                          ),
+                        )
+                      : Icon(
+                          Icons.shield_rounded,
+                          color: accent,
+                          size: 32,
+                        ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${stage.order}. ${stage.name(isArabic)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (!stage.isPlayableInCurrentBuild)
+                            Text(
+                              stage.comingLabel(isArabic),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: muted,
+                              ),
+                            )
+                          else if (!isUnlocked)
+                            Icon(Icons.lock_rounded, size: 17, color: muted)
+                          else
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: List.generate(
+                                3,
+                                (i) => Icon(
+                                  i < stars
+                                      ? Icons.star_rounded
+                                      : Icons.star_outline_rounded,
+                                  size: 18,
+                                  color: i < stars
+                                      ? AppColors.amber
+                                      : theme.disabledColor,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        isArabic
+                            ? 'ضد ${character.name(true)} · تكتيك: ${character.tacticInfo.name(true)}'
+                            : 'vs ${character.name(false)} · Tactic: ${character.tacticInfo.name(false)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: muted,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (tags.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 5,
+                          children: [
+                            for (final tag in tags)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: chipBg,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: accent.withValues(alpha: 0.35),
+                                    width: 0.75,
+                                  ),
+                                ),
+                                child: Text(
+                                  tag,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: chipText,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

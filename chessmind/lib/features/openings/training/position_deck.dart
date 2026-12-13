@@ -162,13 +162,17 @@ class PositionCard {
         nextLevel = 1;
         nextDue = nowUtc.add(ConfidenceLadder.intervalFor(1)).toIso8601String();
     }
+    // Keep non-due Mistake-pile cards in the mistake pile until a scheduled due
+    // review (prevents Hint / Alternative on cooldown from bypassing mistakes).
+    final preserveMistake =
+        !due && lastResult == PositionAnswer.mistake && a != PositionAnswer.mistake;
     return copyWith(
       level: nextLevel,
       dueAtIso: nextDue,
       reviews: reviews + 1,
       correct: nextCorrect,
       lapses: nextLapses,
-      lastResult: a,
+      lastResult: preserveMistake ? lastResult : a,
       updatedAtIso: nowUtc.toIso8601String(),
     );
   }

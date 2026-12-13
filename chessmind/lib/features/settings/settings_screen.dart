@@ -345,9 +345,7 @@ class SettingsScreen extends ConsumerWidget {
     final engineBadge = engine is StockfishEngineService
         ? (engine.isNativeStockfish
             ? engine.engineDisplayName
-            : (AppEditionConfig.isLite
-                ? 'Stockfish 19 Light (Lite)'
-                : 'Stockfish 19 Full NNUE'))
+            : 'Stockfish 19 Full NNUE')
         : engine.engineDisplayName;
 
     return Scaffold(

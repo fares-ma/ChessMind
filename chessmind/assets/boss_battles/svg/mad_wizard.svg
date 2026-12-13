@@ -1,15 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">
-  <!-- Classic Staunton Queen/Bishop Alchemist with carved mantle & compass seal (الخيميائي) -->
-  <g fill="#FAF4E8" stroke="#1A1715" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
-    <!-- Pointed Staunton mitre-coronet finial -->
-    <circle cx="22.5" cy="7" r="2.2" fill="#8C6D32"/>
-    <path d="M22.5 9.2 C16.5 13 14.5 20.5 16.5 26 H28.5 C30.5 20.5 28.5 13 22.5 9.2 Z"/>
-    <!-- Royal mantle shoulders & pedestal -->
-    <path d="M13 35.5 C13.5 31 15.5 27.5 16.5 26 H28.5 C29.5 27.5 31.5 31 32 35.5 Z"/>
-    <path d="M10.5 39 H34.5 V35.5 C27.5 34.3 17.5 34.3 10.5 35.5 Z" fill="#E3D5BE"/>
-    <path d="M16 26 H29" fill="none" stroke-width="1.3"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="iv" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="60%" stop-color="#ECE4F8"/>
+      <stop offset="100%" stop-color="#C8BDE0"/>
+    </linearGradient>
+    <linearGradient id="vi" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#C4B5FD"/>
+      <stop offset="50%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#5B21B6"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#141110" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Crystal orb staff on side -->
+    <path d="M47.5 52 V19" fill="none" stroke="#5B21B6" stroke-width="2.8"/>
+    <circle cx="47.5" cy="15.5" r="4.2" fill="url(#vi)"/>
+    <circle cx="46.2" cy="14.2" r="1.2" fill="#FFFDF8" stroke="none"/>
+    <!-- Mitred Archmage silhouette -->
+    <circle cx="29" cy="9.5" r="3" fill="url(#vi)"/>
+    <path d="M29 12.5 C20 17.5 17.5 28 20.5 36.5 H37.5 C40.5 28 38 17.5 29 12.5 Z" fill="url(#iv)"/>
+    <path d="M15.5 49.5 C16.5 43 19 38.5 20.5 36.5 H37.5 C39 38.5 41.5 43 42.5 49.5 Z" fill="url(#iv)"/>
+    <!-- Engraved violet alchemical seal -->
+    <circle cx="29" cy="26.5" r="4.8" fill="none" stroke="url(#vi)" stroke-width="1.8"/>
+    <path d="M29 21 L33 29 H25 Z" fill="none" stroke="#141110" stroke-width="1.4"/>
+    <path d="M12.5 55 H46.5 V49.5 C36.5 47.8 22.5 47.8 12.5 49.5 Z" fill="url(#vi)"/>
   </g>
-  <!-- Engraved brass alchemical seal -->
-  <circle cx="22.5" cy="18.8" r="3.2" fill="none" stroke="#8C6D32" stroke-width="1.35"/>
-  <path d="M22.5 14.5 L25.3 20.5 H19.7 Z" fill="none" stroke="#1A1715" stroke-width="1.15"/>
 </svg>

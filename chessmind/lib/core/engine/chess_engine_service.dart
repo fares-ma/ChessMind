@@ -984,10 +984,10 @@ class StockfishEngineService implements ChessEngineService {
       return EngineEvaluation(
         centipawns: pos.turn == Side.black ? 10000 : -10000,
         mateIn: null,
-        depth: 0,
+        depth: 99,
       );
     }
-    return const EngineEvaluation(centipawns: 0, depth: 0);
+    return const EngineEvaluation(centipawns: 0, depth: 99);
   }
 
   @override
@@ -1041,8 +1041,9 @@ class StockfishEngineService implements ChessEngineService {
         _configureMultiPv(sf, 1);
         await _configureChess960(sf, isChess960);
         sf.stdin = 'position fen $fen';
-        final goCmd =
-            moveTimeMs != null ? 'go movetime $moveTimeMs' : 'go depth $depth';
+        final goCmd = moveTimeMs != null
+            ? 'go depth $depth movetime $moveTimeMs'
+            : 'go depth $depth';
         return await _runGo(
           sf,
           goCmd,
@@ -1771,6 +1772,52 @@ String canonicalEngineUci(
     }
   }
   return move.uci;
+}
+
+/// Converts a legal/normalized `Move` on [pos] into the `NormalMove` whose `to`
+/// square matches the visual destination on the board (mapping standard Chess
+/// king-onto-rook castling `e1h1`/`e1a1`/`e8h8`/`e8a8` to `g1`/`c1`/`g8`/`c8`).
+NormalMove? canonicalDisplayNormalMove(
+  Position pos,
+  Move? move, {
+  bool isChess960 = false,
+}) {
+  if (move is! NormalMove) return null;
+  if (!isChess960 && pos.board.roleAt(move.from) == Role.king) {
+    final target = pos.board.pieceAt(move.to);
+    final isKingRook =
+        target != null && target.color == pos.turn && target.role == Role.rook;
+    if (isKingRook ||
+        ((move.from == Square.e1 || move.from == Square.e8) &&
+            (move.to == Square.h1 ||
+                move.to == Square.a1 ||
+                move.to == Square.h8 ||
+                move.to == Square.a8))) {
+      final ks = move.to.file > move.from.file;
+      return NormalMove(
+        from: move.from,
+        to: Square.fromCoords(ks ? File.g : File.c, move.from.rank),
+      );
+    }
+  }
+  return move;
+}
+
+/// Visual destination square on [posAfter] for a played [NormalMove], mapping
+/// `e1h1`/`e1a1`/`e8h8`/`e8a8` king-onto-rook castling to `g1`/`c1`/`g8`/`c8`.
+Square landingSquareOf(Position posAfter, NormalMove move) {
+  if ((move.from == Square.e1 || move.from == Square.e8) &&
+      (move.to == Square.h1 ||
+          move.to == Square.a1 ||
+          move.to == Square.h8 ||
+          move.to == Square.a8)) {
+    final ks = move.to.file > move.from.file;
+    final kingDest = Square.fromCoords(ks ? File.g : File.c, move.from.rank);
+    if (posAfter.board.roleAt(kingDest) == Role.king) {
+      return kingDest;
+    }
+  }
+  return move.to;
 }
 
 String? _normalizeMoveForCompare(

@@ -312,8 +312,8 @@ enum BoardThemeOption {
   blue('أزرق محيطي', 'Ocean Blue', ChessboardColorScheme.blue, 'ocean_blue'),
   olive('زيتوني', 'Olive', ChessboardColorScheme.olive, 'olive'),
   marble('رمادي رخامي', 'Slate Marble', ChessboardColorScheme.blueMarble, 'marble'),
-  // Lotus Chess palettes (appended: persisted by index, never reorder).
-  lotus('رملي هادئ', 'Lotus Sand', CmBoardSchemes.lotus, 'lotus_sand'),
+  // App board palettes (appended: persisted by index, never reorder).
+  lotus('رملي هادئ', 'Warm Sand', CmBoardSchemes.lotus, 'lotus_sand'),
   coral('مرجاني', 'Coral', CmBoardSchemes.coral, 'coral'),
   purple('بنفسجي', 'Purple', ChessboardColorScheme.purple, 'purple'),
   maple('خشب القيقب', 'Maple Wood', ChessboardColorScheme.maple, 'maple');

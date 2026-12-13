@@ -12,33 +12,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Phase A — Full/Lite Edition, Update Checker & Diagnostics', () {
-    test('AppEditionConfig.parse resolves lite vs full safely', () {
-      expect(AppEditionConfig.parse('lite'), AppEdition.lite);
-      expect(AppEditionConfig.parse('LITE'), AppEdition.lite);
+  group('Phase A — Unified Full Edition, Update Checker & Diagnostics', () {
+    test('AppEditionConfig.parse always resolves to unified Full edition', () {
+      expect(AppEditionConfig.parse('lite'), AppEdition.full);
+      expect(AppEditionConfig.parse('LITE'), AppEdition.full);
       expect(AppEditionConfig.parse('full'), AppEdition.full);
       expect(AppEditionConfig.parse(''), AppEdition.full);
       expect(AppEditionConfig.parse('unknown'), AppEdition.full);
+      expect(AppEditionConfig.isFull, isTrue);
+      expect(AppEditionConfig.isLite, isFalse);
+      expect(AppEditionConfig.bundleBigNnue, isTrue);
     });
 
-    test('AppUpdateService.parseReleaseJson matches edition and version_code', () {
+    test('AppUpdateService.parseReleaseJson resolves unified full release & external URLs', () {
       const sampleJson = '''
 {
-  "version": "8.8.0",
-  "version_code": 16,
-  "updated_at": "2026-12-08",
+  "version": "9.1.0",
+  "version_code": 19,
+  "updated_at": "2026-12-13",
   "notes_ar": "تحديث تجريبي",
   "notes_en": "Test update",
   "editions": {
     "full": {
-      "filename": "ChessMind-v8.8-Full-arm64.apk",
-      "size_mb": "142.3",
-      "download_path": "/download/chessmind-full.apk"
-    },
-    "lite": {
-      "filename": "ChessMind-v8.8-Lite.apk",
-      "size_mb": "48.1",
-      "download_path": "/download/chessmind-lite.apk"
+      "filename": "ChessMind-v9.1.0-arm64.apk",
+      "size_mb": "179.9",
+      "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk"
     }
   }
 }
@@ -48,31 +46,25 @@ void main() {
         sampleJson,
         baseUrl: 'https://chess.digitbox.tech/',
         edition: AppEdition.full,
-        currentVersionCode: 15,
+        currentVersionCode: 18,
       );
       expect(fullUpd, isNotNull);
       expect(fullUpd!.hasUpdate, isTrue);
       expect(fullUpd.editionSlug, 'full');
       expect(
         fullUpd.downloadUrl,
-        'https://chess.digitbox.tech/download/chessmind-full.apk',
+        'https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk',
       );
-      expect(fullUpd.sizeMb, '142.3');
+      expect(fullUpd.sizeMb, '179.9');
 
-      final liteCurrent = AppUpdateService.parseReleaseJson(
+      final currentUpd = AppUpdateService.parseReleaseJson(
         sampleJson,
         baseUrl: 'https://chess.digitbox.tech',
-        edition: AppEdition.lite,
-        currentVersionCode: 16,
+        currentVersionCode: 19,
       );
-      expect(liteCurrent, isNotNull);
-      expect(liteCurrent!.hasUpdate, isFalse);
-      expect(liteCurrent.editionSlug, 'lite');
-      expect(
-        liteCurrent.downloadUrl,
-        'https://chess.digitbox.tech/download/chessmind-lite.apk',
-      );
-      expect(liteCurrent.filename, 'ChessMind-v8.8-Lite.apk');
+      expect(currentUpd, isNotNull);
+      expect(currentUpd!.hasUpdate, isFalse);
+      expect(currentUpd.filename, 'ChessMind-v9.1.0-arm64.apk');
     });
 
     testWidgets('AppDiagnosticsScreen renders cleanly in AR RTL and EN LTR at 393x852', (

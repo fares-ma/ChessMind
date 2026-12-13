@@ -693,7 +693,7 @@ class Database(FriendPlayMixin):
     def counts(self) -> dict[str, int]:
         now = time.monotonic()
         cached = self._counts_cache
-        if cached is not None and (now - cached[0]) < 30.0:
+        if cached is not None and (now - cached[0]) < 3600.0:
             return dict(cached[1])
         conn = self.connect()
         try:

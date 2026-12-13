@@ -9,12 +9,22 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 ARG TARGETARCH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates tar \
-    && if [ "$TARGETARCH" = "amd64" ] && grep -q avx2 /proc/cpuinfo 2>/dev/null; then \
-         curl -fsSL -o /tmp/sf.tar "https://github.com/official-stockfish/Stockfish/releases/download/sf_17/stockfish-ubuntu-x86-64-avx2.tar" \
-         && tar -xf /tmp/sf.tar -C /tmp \
-         && mv /tmp/stockfish/stockfish-ubuntu-x86-64-avx2 /usr/local/bin/stockfish \
+    && if [ "$TARGETARCH" = "amd64" ]; then \
+         curl -fsSL -o /tmp/sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz" \
+         && echo "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f  /tmp/sf.tar.gz" | sha256sum -c - \
+         && mkdir -p /tmp/sf && tar -xzf /tmp/sf.tar.gz -C /tmp/sf \
+         && SF_BIN="$(find /tmp/sf -type f -name 'stockfish*' ! -name '*.tar*' | head -n 1)" \
+         && mv "$SF_BIN" /usr/local/bin/stockfish \
          && chmod +x /usr/local/bin/stockfish \
-         && rm -rf /tmp/sf.tar /tmp/stockfish; \
+         && rm -rf /tmp/sf.tar.gz /tmp/sf; \
+       elif [ "$TARGETARCH" = "arm64" ]; then \
+         curl -fsSL -o /tmp/sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz" \
+         && echo "fe26cfd1d9db4c8af3d21e24d9ff34cacb31c1f940085a7583da11796f2bac01  /tmp/sf.tar.gz" | sha256sum -c - \
+         && mkdir -p /tmp/sf && tar -xzf /tmp/sf.tar.gz -C /tmp/sf \
+         && SF_BIN="$(find /tmp/sf -type f -name 'stockfish*' ! -name '*.tar*' | head -n 1)" \
+         && mv "$SF_BIN" /usr/local/bin/stockfish \
+         && chmod +x /usr/local/bin/stockfish \
+         && rm -rf /tmp/sf.tar.gz /tmp/sf; \
        else \
          apt-get install -y --no-install-recommends stockfish \
          && ln -sf /usr/games/stockfish /usr/local/bin/stockfish; \
