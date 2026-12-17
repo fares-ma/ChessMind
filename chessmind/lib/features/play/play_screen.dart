@@ -12,6 +12,7 @@ import '../../core/engine/chess_engine_service.dart';
 import '../../core/engine/material_balance_helper.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/services/external_ai_coach_service.dart';
+import '../../core/services/local_chess_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
@@ -25,6 +26,7 @@ import '../account/auto_blunder_service.dart';
 import '../account/guided_coach_plan.dart';
 import '../review/game_review_service.dart';
 import '../train/ai_coach_sheet.dart';
+import '../train/mistake_flashcards_service.dart';
 import 'play_controller.dart';
 import '../../core/audio/app_haptics.dart';
 
@@ -87,12 +89,23 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               mode: 'ai',
               moveCount: next.history.length,
             );
-            AutoBlunderExtractor.extractAsync(
-              [localGame],
-              usernames: const {'You'},
-              maxCards: 3,
-              maxGamesToScan: 1,
-            ).then((cards) {
+            final engine = ref.read(chessEngineProvider);
+            final Future<List<PersonalMistakeCard>> scanFuture =
+                engine.isNativeStockfish
+                    ? AutoBlunderExtractor.extractDeepWithStockfish(
+                        [localGame],
+                        usernames: const {'You', 'أنت'},
+                        engine: engine,
+                        maxGames: 1,
+                        maxCards: 3,
+                      )
+                    : AutoBlunderExtractor.extractAsync(
+                        [localGame],
+                        usernames: const {'You', 'أنت'},
+                        maxCards: 3,
+                        maxGamesToScan: 1,
+                      );
+            scanFuture.then((cards) {
               if (!mounted) return;
               final statsCtrl = ref.read(userStatsProvider.notifier);
               for (final c in cards) {
@@ -212,6 +225,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
           }
         }
       }
+      final pvSan = (play.isViewingLive && ev != null)
+          ? LocalChessCoachService.pvToSanList(displayedPos.fen, ev.pv)
+          : const <String>[];
       AiCoachSheet.show(
         context,
         positionContext: AiCoachPositionContext(
@@ -221,6 +237,8 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               : null,
           bestMoveSan: liveBestSan,
           evaluationText: evTxt,
+          pvMoves: pvSan,
+          userColor: play.playerSide == Side.white ? 'white' : 'black',
           isArabic: isAr,
         ),
       );
@@ -1505,7 +1523,7 @@ class _LiveCoachBanner extends ConsumerWidget {
           Expanded(
             child: Text(
               feedback.messageFor(ref.watch(settingsProvider)),
-              maxLines: 2,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
@@ -1535,7 +1553,7 @@ class _LiveCoachBanner extends ConsumerWidget {
               child: Text(
                 feedback.showWhyArrow
                     ? (isAr ? 'إخفاء' : 'Hide')
-                    : (isAr ? 'أرِني السبب' : 'Show Why'),
+                    : (isAr ? 'اعرض السبب' : 'Show Why'),
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800,

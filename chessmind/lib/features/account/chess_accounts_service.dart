@@ -16,6 +16,7 @@ import '../../core/services/daily_reminder_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/storage/secure_secrets_store.dart';
 import '../review/online_import_service.dart';
+import '../train/mistake_flashcards_service.dart';
 import 'auto_blunder_service.dart';
 import 'player_calibration_service.dart';
 
@@ -729,24 +730,32 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
 
         // Extract real missed tactics & blunders from new games (or initial batch)
         final scanTarget = newGames.isNotEmpty ? newGames : importedBatch;
-        List<dynamic> extractedCards = const [];
+        var extractedCards = const <PersonalMistakeCard>[];
         try {
-          final cards = await AutoBlunderExtractor.extractAsync(
-            scanTarget,
-            usernames: userHandles,
-            maxCards: 6,
-            maxGamesToScan: math.min(scanTarget.length, 10),
-          );
-          if (_disposed) return 0;
-          extractedCards = cards;
-          for (final card in cards) {
-            statsCtrl.upsertMistakeCard(card);
+          final engine = ref.read(chessEngineProvider);
+          if (engine.isNativeStockfish) {
+            _scheduleAutoDeepStockfishScan(
+              games: scanTarget,
+              usernames: userHandles,
+            );
+          } else {
+            final cards = await AutoBlunderExtractor.extractAsync(
+              scanTarget,
+              usernames: userHandles,
+              maxCards: 6,
+              maxGamesToScan: math.min(scanTarget.length, 10),
+            );
+            if (_disposed) return 0;
+            extractedCards = cards;
+            for (final card in cards) {
+              statsCtrl.upsertMistakeCard(card);
+            }
           }
 
           if (isInitialBaselineSync) {
             updatedDigest = AutoBlunderExtractor.buildStudyDigest(
               analyzedGames: importedBatch,
-              extractedCards: cards,
+              extractedCards: extractedCards,
               usernames: userHandles,
             );
             await prefs.setString(
@@ -773,12 +782,21 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
               .toList(growable: false);
           final targetForDigest =
               accumulatedGames.isNotEmpty ? accumulatedGames : newGames;
-          final cardsForDigest = await AutoBlunderExtractor.extractAsync(
-            targetForDigest,
-            usernames: userHandles,
-            maxCards: 8,
-            maxGamesToScan: targetForDigest.length,
-          );
+          final engine = ref.read(chessEngineProvider);
+          final cardsForDigest = engine.isNativeStockfish
+              ? await AutoBlunderExtractor.extractDeepWithStockfish(
+                  targetForDigest,
+                  usernames: userHandles,
+                  engine: engine,
+                  maxGames: math.min(targetForDigest.length, 3),
+                  maxCards: 8,
+                )
+              : await AutoBlunderExtractor.extractAsync(
+                  targetForDigest,
+                  usernames: userHandles,
+                  maxCards: 8,
+                  maxGamesToScan: targetForDigest.length,
+                );
           if (_disposed) return 0;
           for (final c in cardsForDigest) {
             statsCtrl.upsertMistakeCard(c);

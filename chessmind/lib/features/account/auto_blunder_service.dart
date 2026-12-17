@@ -83,23 +83,40 @@ class CoachStudyDigest {
     return 'Recommended study focus: drill your mistake flashcards, then solve 5 "$focusEn" puzzles$opPartEn.';
   }
 
+  static String _arErrors(int n) {
+    if (n == 1) return 'خطأ واحد';
+    if (n == 2) return 'خطأين';
+    if (n >= 3 && n <= 10) return '$n أخطاء';
+    return '$n خطأ';
+  }
+
+  static String _arGames(int n) {
+    if (n == 1) return 'مباراة واحدة';
+    if (n == 2) return 'مباراتين';
+    if (n >= 3 && n <= 10) return '$n مباريات';
+    return '$n مباراة';
+  }
+
   String notificationTitle(bool isArabic) => isArabic
-      ? 'تحليل مبارياتك الأخيرة جاهز 🎯'
-      : 'Your Recent Games Analysis Is Ready 🎯';
+      ? 'تحليل مبارياتك الأخيرة جاهز'
+      : 'Your Recent Games Analysis Is Ready';
 
   String notificationBody(bool isArabic) {
     final focusAr = themeLabelAr(primaryTheme);
     final focusEn = themeLabelEn(primaryTheme);
     if (isArabic) {
       if (mistakesCount > 0) {
-        return 'تصفّح تحليل أبرز $mistakesCount أخطاء في آخر $analyzedGamesCount مباريات، وركّز في تدريبك اليوم على «$focusAr».';
+        return 'تصفّح تحليل أبرز ${_arErrors(mistakesCount)} في آخر ${_arGames(analyzedGamesCount)}، وركّز في تدريبك اليوم على «$focusAr».';
       }
-      return 'أنهيت $analyzedGamesCount مباريات جديدة — راجع ملخص أدائك والافتتاحيات المقترحة لتحسين مستواك.';
+      return 'أنهيت ${_arGames(analyzedGamesCount)} — راجع ملخص أدائك والافتتاحيات المقترحة لتحسين مستواك.';
     }
     if (mistakesCount > 0) {
-      return 'See the $mistakesCount key mistakes from your last $analyzedGamesCount games and what to study ("$focusEn") to level up!';
+      final errWord = mistakesCount == 1 ? 'key mistake' : '$mistakesCount key mistakes';
+      final gameWord = analyzedGamesCount == 1 ? 'game' : '$analyzedGamesCount games';
+      return 'See the $errWord from your last $gameWord and what to study ("$focusEn") to level up.';
     }
-    return 'You finished $analyzedGamesCount new games — check your updated analysis and opening study plan!';
+    final gameWord = analyzedGamesCount == 1 ? '1 new game' : '$analyzedGamesCount new games';
+    return 'You finished $gameWord — check your updated analysis and opening study plan.';
   }
 
   Map<String, dynamic> toJson() => {
@@ -656,9 +673,9 @@ class AutoBlunderExtractor {
     if (selected.isEmpty) return const [];
 
     await engine.initialize();
-    final depth = depthOverride ?? (engine.isNativeStockfish ? 10 : 2);
+    final depth = depthOverride ?? (engine.isNativeStockfish ? 12 : 2);
     final moveTimeMs =
-        moveTimeMsOverride ?? (engine.isNativeStockfish ? 95 : null);
+        moveTimeMsOverride ?? (engine.isNativeStockfish ? 180 : null);
 
     final found = <PersonalMistakeCard>[];
     final seenKeys = <String>{};
@@ -673,6 +690,7 @@ class AutoBlunderExtractor {
         engine: engine,
         depth: depth,
         moveTimeMs: moveTimeMs,
+        priority: EnginePriority.background,
         isCancelled: isCancelled,
         onProgress: (done, total) =>
             onProgress?.call(gi, selected.length, done, total),

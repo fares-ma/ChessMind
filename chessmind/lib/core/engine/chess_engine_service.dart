@@ -213,6 +213,84 @@ const kBotLevels = <BotLevel>[
   ),
 ];
 
+enum EnginePriority { high, normal, background }
+
+class _EngineQueueItem {
+  _EngineQueueItem({
+    required this.priority,
+    required this.seq,
+    required this.run,
+  });
+
+  final EnginePriority priority;
+  final int seq;
+  final Future<void> Function() run;
+}
+
+/// Serialized engine scheduler that guarantees [EnginePriority.high] tasks
+/// (foreground bot replies and user hints) run ahead of [EnginePriority.background]
+/// tasks (auto game analysis / blunder extraction).
+@visibleForTesting
+class EnginePriorityQueue {
+  final List<_EngineQueueItem> _pending = <_EngineQueueItem>[];
+  bool _running = false;
+  int _seqCounter = 0;
+  Completer<void>? _idleCompleter;
+
+  int get pendingCount => _pending.length;
+
+  Future<void> get idle => _running
+      ? (_idleCompleter ??= Completer<void>()).future
+      : Future<void>.value();
+
+  Future<T> enqueue<T>(
+    Future<T> Function() task, {
+    EnginePriority priority = EnginePriority.normal,
+  }) {
+    final completer = Completer<T>();
+    _pending.add(
+      _EngineQueueItem(
+        priority: priority,
+        seq: _seqCounter++,
+        run: () async {
+          try {
+            completer.complete(await task());
+          } catch (e, st) {
+            completer.completeError(e, st);
+          }
+        },
+      ),
+    );
+    _pending.sort((a, b) {
+      final pCmp = a.priority.index.compareTo(b.priority.index);
+      if (pCmp != 0) return pCmp;
+      return a.seq.compareTo(b.seq);
+    });
+    if (!_running) {
+      _drain();
+    }
+    return completer.future;
+  }
+
+  Future<void> _drain() async {
+    if (_running) return;
+    _running = true;
+    try {
+      while (_pending.isNotEmpty) {
+        final next = _pending.removeAt(0);
+        await next.run();
+      }
+    } finally {
+      _running = false;
+      final c = _idleCompleter;
+      _idleCompleter = null;
+      if (c != null && !c.isCompleted) {
+        c.complete();
+      }
+    }
+  }
+}
+
 abstract class ChessEngineService {
   String get engineDisplayName;
   bool get isNativeStockfish;
@@ -245,6 +323,61 @@ abstract class ChessEngineService {
   });
 
   Future<void> dispose();
+}
+
+extension ChessEnginePriorityExt on ChessEngineService {
+  Future<EngineEvaluation> evaluateWithPriority(
+    String fen, {
+    int depth = 10,
+    int? moveTimeMs,
+    bool isChess960 = false,
+    EnginePriority priority = EnginePriority.normal,
+  }) {
+    final self = this;
+    if (self is StockfishEngineService) {
+      return self.evaluatePrioritized(
+        fen,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: priority,
+      );
+    }
+    return evaluate(
+      fen,
+      depth: depth,
+      moveTimeMs: moveTimeMs,
+      isChess960: isChess960,
+    );
+  }
+
+  Future<List<EnginePvLine>> evaluateMultiPvWithPriority(
+    String fen, {
+    int multiPv = 3,
+    int depth = 10,
+    int? moveTimeMs,
+    bool isChess960 = false,
+    EnginePriority priority = EnginePriority.normal,
+  }) {
+    final self = this;
+    if (self is StockfishEngineService) {
+      return self.evaluateMultiPvPrioritized(
+        fen,
+        multiPv: multiPv,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: priority,
+      );
+    }
+    return evaluateMultiPv(
+      fen,
+      multiPv: multiPv,
+      depth: depth,
+      moveTimeMs: moveTimeMs,
+      isChess960: isChess960,
+    );
+  }
 }
 
 void _putLru<T>(
@@ -708,9 +841,12 @@ class LocalDartEngineService implements ChessEngineService {
   }
 }
 
-/// Native Stockfish 19 NNUE engine via `multistockfish` with automatic fallback to `LocalDartEngineService`.
+/// Native Stockfish 19 NNUE engine via `multistockfish` with automatic recovery
+/// and automatic fallback to `LocalDartEngineService`.
 class StockfishEngineService implements ChessEngineService {
   static const int _maxCacheEntries = 512;
+  static const Duration _recoveryCooldown = Duration(seconds: 8);
+  static const int _maxAutoRecoveries = 3;
 
   Stockfish? _stockfish;
   final LocalDartEngineService _fallback = LocalDartEngineService();
@@ -721,7 +857,9 @@ class StockfishEngineService implements ChessEngineService {
   Future<void>? _initFuture;
   bool _useFallback = false;
   bool _isFullBigNnue = false;
-  Future<void> _serialQueue = Future.value();
+  DateTime? _nativeFailedAt;
+  int _nativeFailureCount = 0;
+  final EnginePriorityQueue _queue = EnginePriorityQueue();
 
   int? _lastSkillLevel;
   bool? _lastLimitStrength;
@@ -756,15 +894,28 @@ class StockfishEngineService implements ChessEngineService {
   }
 
   @override
-  Future<void> initialize() => _initFuture ??= _doInitialize();
+  Future<void> initialize() {
+    if (_useFallback &&
+        !kIsWeb &&
+        (isAndroidPlatform || isIosPlatform) &&
+        _nativeFailureCount < _maxAutoRecoveries &&
+        _nativeFailedAt != null &&
+        DateTime.now().difference(_nativeFailedAt!) >= _recoveryCooldown) {
+      _useFallback = false;
+      _initFuture = null;
+    }
+    return _initFuture ??= _doInitialize();
+  }
 
   @override
   Future<void> reload() async {
     try {
-      await _serialQueue;
+      await _queue.idle;
     } catch (_) {}
     await _markNativeFailedAndDispose();
     _useFallback = false;
+    _nativeFailureCount = 0;
+    _nativeFailedAt = null;
     _initFuture = null;
     _evalCache.clear();
     _multiPvCache.clear();
@@ -774,6 +925,8 @@ class StockfishEngineService implements ChessEngineService {
   Future<void> _markNativeFailedAndDispose() async {
     _useFallback = true;
     _isFullBigNnue = false;
+    _nativeFailedAt = DateTime.now();
+    _nativeFailureCount++;
     _lastSkillLevel = null;
     _lastLimitStrength = null;
     _lastElo = null;
@@ -861,6 +1014,8 @@ class StockfishEngineService implements ChessEngineService {
 
       _stockfish = sf;
       _isFullBigNnue = bigLoaded;
+      _nativeFailureCount = 0;
+      _nativeFailedAt = null;
     } catch (_) {
       await _markNativeFailedAndDispose();
     }
@@ -898,17 +1053,11 @@ class StockfishEngineService implements ChessEngineService {
     }
   }
 
-  Future<T> _enqueue<T>(Future<T> Function() task) {
-    final completer = Completer<T>();
-    _serialQueue = _serialQueue.then((_) async {
-      try {
-        completer.complete(await task());
-      } catch (e, st) {
-        completer.completeError(e, st);
-      }
-    });
-    return completer.future;
-  }
+  Future<T> _enqueue<T>(
+    Future<T> Function() task, {
+    EnginePriority priority = EnginePriority.normal,
+  }) =>
+      _queue.enqueue(task, priority: priority);
 
   Future<bool> _sendAndWait(
     String command,
@@ -996,6 +1145,21 @@ class StockfishEngineService implements ChessEngineService {
     int depth = 13,
     int? moveTimeMs,
     bool isChess960 = false,
+  }) =>
+      evaluatePrioritized(
+        fen,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: EnginePriority.normal,
+      );
+
+  Future<EngineEvaluation> evaluatePrioritized(
+    String fen, {
+    int depth = 13,
+    int? moveTimeMs,
+    bool isChess960 = false,
+    EnginePriority priority = EnginePriority.normal,
   }) async {
     final Position pos = Chess.fromSetup(Setup.parseFen(fen));
     final terminal = _terminalEval(pos);
@@ -1059,7 +1223,7 @@ class StockfishEngineService implements ChessEngineService {
           isChess960: isChess960,
         );
       }
-    });
+    }, priority: priority);
     if (res.depth > 0 || res.bestMoveUci != null || res.centipawns != null || res.mateIn != null) {
       _putLru(_evalCache, key, res, maxEntries: _maxCacheEntries);
     }
@@ -1073,6 +1237,23 @@ class StockfishEngineService implements ChessEngineService {
     int depth = 12,
     int? moveTimeMs,
     bool isChess960 = false,
+  }) =>
+      evaluateMultiPvPrioritized(
+        fen,
+        multiPv: multiPv,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: EnginePriority.normal,
+      );
+
+  Future<List<EnginePvLine>> evaluateMultiPvPrioritized(
+    String fen, {
+    int multiPv = 3,
+    int depth = 12,
+    int? moveTimeMs,
+    bool isChess960 = false,
+    EnginePriority priority = EnginePriority.normal,
   }) async {
     final Position pos = Chess.fromSetup(Setup.parseFen(fen));
     if (pos.isGameOver) {
@@ -1142,7 +1323,7 @@ class StockfishEngineService implements ChessEngineService {
           isChess960: isChess960,
         );
       }
-    });
+    }, priority: priority);
     if (res.isNotEmpty) {
       _putLru(_multiPvCache, key, res, maxEntries: _maxCacheEntries);
     }
@@ -1163,12 +1344,13 @@ class StockfishEngineService implements ChessEngineService {
       return _fallback.chooseBotMove(fen, bot, isChess960: isChess960);
     }
     if (bot.elo < 1320) {
-      final lines = await evaluateMultiPv(
+      final lines = await evaluateMultiPvPrioritized(
         fen,
         multiPv: 5,
         depth: bot.depth.clamp(2, 6),
         moveTimeMs: bot.moveTimeMs,
         isChess960: isChess960,
+        priority: EnginePriority.high,
       );
       if (lines.isEmpty) {
         return _fallback.chooseBotMove(fen, bot, isChess960: isChess960);
@@ -1213,7 +1395,7 @@ class StockfishEngineService implements ChessEngineService {
         await _markNativeFailedAndDispose();
         return _fallback.chooseBotMove(fen, bot, isChess960: isChess960);
       }
-    });
+    }, priority: EnginePriority.high);
   }
 
   Future<List<EnginePvLine>> _runGoMultiPv(
@@ -1563,7 +1745,7 @@ class StockfishEngineService implements ChessEngineService {
   @override
   Future<void> dispose() async {
     try {
-      await _serialQueue;
+      await _queue.idle;
     } catch (_) {}
     _initFuture = null;
     _evalCache.clear();

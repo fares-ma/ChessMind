@@ -1266,6 +1266,13 @@ class ChessMindApiClient {
     String? lastMove,
     String? bestMove,
     String? evalText,
+    String? fenAfter,
+    String? pvLine,
+    String? refutationLine,
+    String? userColor,
+    String dialect = 'fusha',
+    int? playerElo,
+    String? boardFacts,
     required bool isArabic,
   }) async {
     final res = await _send(
@@ -1277,6 +1284,15 @@ class ChessMindApiClient {
         if (lastMove != null && lastMove.isNotEmpty) 'last_move': lastMove,
         if (bestMove != null && bestMove.isNotEmpty) 'best_move': bestMove,
         if (evalText != null && evalText.isNotEmpty) 'eval_text': evalText,
+        if (fenAfter != null && fenAfter.isNotEmpty) 'fen_after': fenAfter,
+        if (pvLine != null && pvLine.isNotEmpty) 'pv_line': pvLine,
+        if (refutationLine != null && refutationLine.isNotEmpty)
+          'refutation_line': refutationLine,
+        if (userColor != null && userColor.isNotEmpty) 'user_color': userColor,
+        'dialect': dialect == 'egyptian' ? 'egyptian' : 'fusha',
+        'player_elo': ?playerElo,
+        if (boardFacts != null && boardFacts.isNotEmpty)
+          'board_facts': boardFacts,
         'locale': isArabic ? 'ar' : 'en',
       },
       requireAuth: true,
@@ -1314,6 +1330,13 @@ class ChessMindApiClient {
     String? lastMove,
     String? bestMove,
     String? evalText,
+    String? fenAfter,
+    String? pvLine,
+    String? refutationLine,
+    String? userColor,
+    String dialect = 'fusha',
+    int? playerElo,
+    String? boardFacts,
     required bool isArabic,
   }) async* {
     if (!hasApiKey) {
@@ -1329,7 +1352,7 @@ class ChessMindApiClient {
         ..headers['Content-Type'] = 'application/json; charset=utf-8'
         ..headers['Authorization'] = 'Bearer $_apiKey';
       if (!kIsWeb) {
-        req.headers['User-Agent'] = 'ChessMind-Flutter/9.0';
+        req.headers['User-Agent'] = 'ChessMind-Flutter/9.1';
       }
       req.body = jsonEncode({
           'fen': fen,
@@ -1337,6 +1360,15 @@ class ChessMindApiClient {
           if (lastMove != null && lastMove.isNotEmpty) 'last_move': lastMove,
           if (bestMove != null && bestMove.isNotEmpty) 'best_move': bestMove,
           if (evalText != null && evalText.isNotEmpty) 'eval_text': evalText,
+          if (fenAfter != null && fenAfter.isNotEmpty) 'fen_after': fenAfter,
+          if (pvLine != null && pvLine.isNotEmpty) 'pv_line': pvLine,
+          if (refutationLine != null && refutationLine.isNotEmpty)
+            'refutation_line': refutationLine,
+          if (userColor != null && userColor.isNotEmpty) 'user_color': userColor,
+          'dialect': dialect == 'egyptian' ? 'egyptian' : 'fusha',
+          'player_elo': ?playerElo,
+          if (boardFacts != null && boardFacts.isNotEmpty)
+            'board_facts': boardFacts,
           'locale': isArabic ? 'ar' : 'en',
         });
 

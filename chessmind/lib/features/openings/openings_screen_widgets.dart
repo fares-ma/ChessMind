@@ -362,14 +362,30 @@ class _IdeaTrapCard extends StatelessWidget {
             style: const TextStyle(fontSize: 12, height: 1.35),
           ),
           if (opening.keyTrap(isAr).isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(
-              '⚠ ${opening.keyTrap(isAr)}',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: Theme.of(context).hintColor,
-                height: 1.35,
-              ),
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.warning_amber_rounded,
+                    size: 14,
+                    color: Theme.of(context).hintColor,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    opening.keyTrap(isAr),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Theme.of(context).hintColor,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ],

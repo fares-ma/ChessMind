@@ -65,11 +65,11 @@ class MoveVerdict {
   String title(bool isAr) => switch (kind) {
         MoveVerdictKind.expected => isAr ? 'صحيح' : 'Correct',
         MoveVerdictKind.repertoire =>
-          isAr ? 'نقلة من ترسانتك' : 'Saved repertoire move',
+          isAr ? 'نقلة من افتتاحياتك' : 'Saved repertoire move',
         MoveVerdictKind.recommended => isAr ? 'نقلة موصى بها' : 'Recommended move',
         MoveVerdictKind.engineBest =>
           isAr ? 'أفضل نقلة للمحرك' : "Engine's best move",
-        MoveVerdictKind.book => isAr ? 'نقلة كتاب' : 'Book move',
+        MoveVerdictKind.book => isAr ? 'نقلة افتتاحية' : 'Book move',
         MoveVerdictKind.mistake => isAr ? 'خطأ' : 'Mistake',
       };
 
@@ -78,34 +78,34 @@ class MoveVerdict {
     switch (kind) {
       case MoveVerdictKind.expected:
         return isAr
-            ? 'أحسنت، $san هي نقلة هذا الخط.'
+            ? 'أحسنت، $san هي نقلة هذا التفريع.'
             : 'Well done, $san is the move of this line.';
       case MoveVerdictKind.repertoire:
         return isAr
-            ? '$san محفوظة في خط آخر من ترسانتك، لكن هذا الخط يكمل بنقلة مختلفة. حاول مرة أخرى.'
+            ? '$san محفوظة في تفريع آخر من افتتاحياتك، لكن هذا المسار يكمل بنقلة مختلفة. حاول مرة أخرى.'
             : '$san is saved in another line of your repertoire, but this line continues differently. Try again.';
       case MoveVerdictKind.recommended:
         return isAr
-            ? '$san هي الأعلى نتيجةً في كتاب الافتتاحيات، لكنها ليست نقلة ترسانتك. حاول مرة أخرى أو انتقل لهذا الخط.'
+            ? '$san تسجّل أعلى نتائج في الافتتاح، لكنها ليست نقلة افتتاحياتك هنا. حاول مرة أخرى أو انتقل لهذا التفريع.'
             : '$san scores best in the opening book, but it is not your repertoire move. Try again or switch to this line.';
       case MoveVerdictKind.engineBest:
         return isAr
-            ? '$san هي اختيار المحرك الأول، لكن ترسانتك تلعب نقلة أخرى. حاول مرة أخرى أو انتقل لهذا الخط.'
+            ? '$san هي اختيار المحرك الأول، لكن افتتاحياتك تلعب نقلة أخرى. حاول مرة أخرى أو انتقل لهذا التفريع.'
             : "$san is the engine's first choice, but your repertoire plays something else. Try again or switch to this line.";
       case MoveVerdictKind.book:
         return isAr
-            ? '$san نقلة كتاب صحيحة، لكنها ليست نقلة ترسانتك. حاول مرة أخرى أو انتقل لهذا الخط.'
+            ? '$san نقلة افتتاحية صحيحة، لكنها ليست نقلة مسارك هنا. حاول مرة أخرى أو انتقل لهذا التفريع.'
             : '$san is a valid book move, but not your repertoire move. Try again or switch to this line.';
       case MoveVerdictKind.mistake:
         final cp = cpLoss;
         if (cp != null && cp > 0) {
           final pawns = (cp / 100).toStringAsFixed(1);
           return isAr
-              ? '$san خطأ يخسر نحو $pawns بيدق. حاول مرة أخرى أو استخدم التلميح.'
-              : '$san is a mistake that costs about $pawns pawns. Try again or use a hint.';
+              ? '$san نقلة غير دقيقة تكلفك أفضلية واضحة (نحو $pawns). جرّب نقلة أخرى أو استخدم التلميح.'
+              : '$san is a mistake costing a clear edge (~$pawns). Try again or use a hint.';
         }
         return isAr
-            ? '$san ليست في كتاب الافتتاحيات. حاول مرة أخرى أو استخدم التلميح.'
+            ? '$san ليست ضمن النقلات الموصى بها هنا. حاول مرة أخرى أو استخدم التلميح.'
             : '$san is not a book move here. Try again or use a hint.';
     }
   }

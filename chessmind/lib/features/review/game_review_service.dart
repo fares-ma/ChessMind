@@ -21,7 +21,7 @@ import 'review_confidence.dart';
 enum MoveClassification {
   brilliant('brilliant', '!', Color(0xFF3B82F6)),
   best('best', '★', Color(0xFF22C55E)),
-  book('book', '📖', Color(0xFFFF6A00)),
+  book('book', 'B', Color(0xFFFF6A00)),
   good('good', '✓', Color(0xFF4BBA3A)),
   inaccuracy('inaccuracy', '?', Color(0xFFF59E0B)),
   mistake('mistake', '✕', Color(0xFFFB923C)),
@@ -34,7 +34,7 @@ enum MoveClassification {
   final Color color;
 
   String lotusLabel(bool isArabic) => switch (this) {
-    MoveClassification.book => isArabic ? 'نقلة نظرية' : 'Your Theory',
+    MoveClassification.book => isArabic ? 'نقلة افتتاحية' : 'Book Move',
     MoveClassification.brilliant => isArabic ? 'نقلة عبقرية' : 'Brilliant',
     MoveClassification.best => isArabic ? 'الأفضل' : 'Best Move',
     MoveClassification.good => isArabic ? 'نقلة جيدة' : 'Good Move',
@@ -708,6 +708,12 @@ class GameReviewService {
     int? opponentRating,
     Side? userSide,
     String? openingName,
+    bool enableDeepSecondPass = true,
+    bool forceDeepSecondPass = false,
+    int deepVerifyDepth = 14,
+    int deepVerifyMoveTimeMs = 360,
+    int maxDeepVerifyPlies = 14,
+    EnginePriority priority = EnginePriority.normal,
   }) async {
     final parsed = parsePgnMoves(pgn);
     if (parsed == null) {
@@ -724,12 +730,13 @@ class GameReviewService {
         throw StateError('cancelled');
       }
       final ply = parsed.plies[i];
-      final lines = await engine.evaluateMultiPv(
+      final lines = await engine.evaluateMultiPvWithPriority(
         ply.fenBefore,
         depth: depth,
         multiPv: 2,
         moveTimeMs: moveTimeMs,
         isChess960: parsed.isChess960,
+        priority: priority,
       );
       if (lines.isNotEmpty) {
         final l1 = lines.first;
@@ -752,11 +759,12 @@ class GameReviewService {
           secondUcis.add(null);
         }
       } else {
-        final ev = await engine.evaluate(
+        final ev = await engine.evaluateWithPriority(
           ply.fenBefore,
           depth: depth,
           moveTimeMs: moveTimeMs,
           isChess960: parsed.isChess960,
+          priority: priority,
         );
         evals.add(ev);
         secondGaps.add(null);
@@ -765,13 +773,84 @@ class GameReviewService {
       onProgress?.call(i, total);
     }
 
-    final finalEval = await engine.evaluate(
+    final finalEval = await engine.evaluateWithPriority(
       parsed.plies.last.fenAfter,
       depth: depth,
       moveTimeMs: moveTimeMs,
       isChess960: parsed.isChess960,
+      priority: priority,
     );
     evals.add(finalEval);
+
+    if (enableDeepSecondPass &&
+        total > 0 &&
+        (engine.isNativeStockfish || forceDeepSecondPass) &&
+        deepVerifyDepth > depth) {
+      final deepCandidates = <({int idx, int loss})>[];
+      for (var i = 0; i < total; i++) {
+        final ply = parsed.plies[i];
+        final eb = evals[i];
+        final ea = evals[i + 1];
+        final bScore = eb.effectiveCentipawns();
+        final aScore = ea.effectiveCentipawns();
+        final rawLoss = math.max(
+          0,
+          ply.side == Side.white ? (bScore - aScore) : (aScore - bScore),
+        );
+        final wDrop = math.max(
+          0.0,
+          _winPct(eb, ply.side) - _winPct(ea, ply.side),
+        );
+        final mateSwing = (eb.mateIn == null) != (ea.mateIn == null);
+        if ((rawLoss >= 65 || wDrop >= 5.0 || mateSwing) &&
+            math.min(eb.depth, ea.depth) < deepVerifyDepth) {
+          deepCandidates.add((idx: i, loss: rawLoss));
+        }
+      }
+      deepCandidates.sort((a, b) => b.loss.compareTo(a.loss));
+      for (final c in deepCandidates.take(maxDeepVerifyPlies)) {
+        if (isCancelled?.call() == true) {
+          throw StateError('cancelled');
+        }
+        final i = c.idx;
+        final ply = parsed.plies[i];
+        final deepBeforeLines = await engine.evaluateMultiPvWithPriority(
+          ply.fenBefore,
+          depth: deepVerifyDepth,
+          multiPv: 2,
+          moveTimeMs: deepVerifyMoveTimeMs,
+          isChess960: parsed.isChess960,
+          priority: priority,
+        );
+        if (deepBeforeLines.isNotEmpty) {
+          final l1 = deepBeforeLines.first;
+          evals[i] = EngineEvaluation(
+            centipawns: l1.centipawns,
+            mateIn: l1.mateIn,
+            bestMoveUci: l1.pv.isNotEmpty ? l1.pv.first : null,
+            pv: l1.pv,
+            depth: l1.depth,
+          );
+          if (deepBeforeLines.length >= 2) {
+            final sign = ply.side == Side.white ? 1 : -1;
+            final s1 = deepBeforeLines[0].effectiveCentipawns() * sign;
+            final s2 = deepBeforeLines[1].effectiveCentipawns() * sign;
+            secondGaps[i] = math.max(0, s1 - s2);
+            secondUcis[i] = deepBeforeLines[1].pv.isNotEmpty
+                ? deepBeforeLines[1].pv.first
+                : null;
+          }
+        }
+        evals[i + 1] = await engine.evaluateWithPriority(
+          ply.fenAfter,
+          depth: deepVerifyDepth,
+          moveTimeMs: deepVerifyMoveTimeMs,
+          isChess960: parsed.isChess960,
+          priority: priority,
+        );
+      }
+    }
+
     onProgress?.call(total, total);
 
     final initEval = evals.first;
@@ -1367,8 +1446,8 @@ class ReviewController extends Notifier<ReviewState> {
       final report = await GameReviewService.analyzePgn(
         pgn: pgn,
         engine: engine,
-        depth: engine.isNativeStockfish ? 9 : 2,
-        moveTimeMs: engine.isNativeStockfish ? 140 : null,
+        depth: engine.isNativeStockfish ? 10 : 2,
+        moveTimeMs: engine.isNativeStockfish ? 160 : null,
         isCancelled: () => token != _analysisToken,
         userRepertoireByFenKey: repLookup,
         userRating: userRating,

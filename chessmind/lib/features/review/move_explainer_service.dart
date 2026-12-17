@@ -441,7 +441,7 @@ class MoveExplainerService {
     final cleanOpening = openingName?.trim();
     if (cleanOpening != null && cleanOpening.isNotEmpty) {
       return isArabic
-          ? 'نقلة كتابية قياسية (${move.san}) ضمن افتتاح $cleanOpening، تساهم في الانتشار السليم والسيطرة على الوسط.'
+          ? 'نقلة افتتاحية قياسية (${move.san}) ضمن افتتاح $cleanOpening، تساهم في الانتشار السليم والسيطرة على الوسط.'
           : 'Standard book move (${move.san}) in the $cleanOpening, developing cleanly and contesting the center.';
     }
     if (isCastle) {

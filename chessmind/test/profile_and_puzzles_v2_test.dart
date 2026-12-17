@@ -257,7 +257,7 @@ void main() {
     });
 
     test('MoveClassification.lotusLabel returns Lotus AR and EN labels', () {
-      expect(MoveClassification.book.lotusLabel(false), 'Your Theory');
+      expect(MoveClassification.book.lotusLabel(false), 'Book Move');
       expect(MoveClassification.brilliant.lotusLabel(false), 'Brilliant');
       expect(MoveClassification.best.lotusLabel(false), 'Best Move');
       expect(MoveClassification.good.lotusLabel(false), 'Good Move');
@@ -265,7 +265,7 @@ void main() {
       expect(MoveClassification.mistake.lotusLabel(false), 'Mistake');
       expect(MoveClassification.blunder.lotusLabel(false), 'Blunder');
 
-      expect(MoveClassification.book.lotusLabel(true), 'نقلة نظرية');
+      expect(MoveClassification.book.lotusLabel(true), 'نقلة افتتاحية');
       expect(MoveClassification.brilliant.lotusLabel(true), 'نقلة عبقرية');
       expect(MoveClassification.best.lotusLabel(true), 'الأفضل');
       expect(MoveClassification.good.lotusLabel(true), 'نقلة جيدة');

@@ -669,13 +669,24 @@ class _LichessTourneyRadarCard extends ConsumerWidget {
                                 style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                               ),
                             ),
-                            Text(
-                              '${t.playersCount} 👤',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: Theme.of(context).hintColor,
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${t.playersCount}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: Theme.of(context).hintColor,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                                const SizedBox(width: 3),
+                                Icon(
+                                  Icons.people_outline_rounded,
+                                  size: 13,
+                                  color: Theme.of(context).hintColor,
+                                ),
+                              ],
                             ),
                           ],
                         ),

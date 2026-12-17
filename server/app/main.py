@@ -1039,25 +1039,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _build_ai_prompts(req: AiCoachRequest) -> tuple[str, str, str]:
         board = validate_board_fen(req.fen)
         norm_fen = board.fen()
+        norm_fen_after: str | None = None
+        if req.fen_after:
+            norm_fen_after = validate_board_fen(req.fen_after).fen()
         eval_norm = (req.eval_text or "").strip()
         cache_key = (
             f"{cfg.ai_model}|{req.locale}|{norm_fen}|{req.last_move or ''}|{req.best_move or ''}|"
             f"{eval_norm}|{req.question.strip().lower()}"
         )
-        sys_prompt = (
-            "أنت مدرب شطرنج دولي محترف داخل تطبيق ChessMind. "
-            "اشرح بالعربية الواضحة والمختصرة (3 إلى 5 جمل كحد أقصى) بالاعتماد حصراً على الـ FEN وتقييم Stockfish المرفقين، ولا تخترع نقلات غير قانونية."
-            if req.locale == "ar"
-            else "You are an International Master chess coach inside ChessMind. "
-            "Respond concisely (3–5 sentences max) grounded strictly in the provided FEN and Stockfish evaluation; never hallucinate illegal moves."
-        )
-        user_msg = (
-            f"FEN: {norm_fen}\n"
-            f"Last move: {req.last_move or 'N/A'}\n"
-            f"Engine best move: {req.best_move or 'N/A'}\n"
-            f"Engine eval: {eval_norm or 'N/A'}\n"
-            f"Question: {req.question}"
-        )
+        extra_parts = [
+            req.dialect if req.dialect != "fusha" else "",
+            norm_fen_after or "",
+            req.pv_line or "",
+            req.refutation_line or "",
+            req.user_color or "",
+            str(req.player_elo) if req.player_elo is not None else "",
+            req.board_facts or "",
+        ]
+        if any(extra_parts):
+            cache_key = f"{cache_key}|" + "|".join(extra_parts)
+
+        side_en = "White" if board.turn else "Black"
+        side_ar = "الأبيض" if board.turn else "الأسود"
+        if req.locale == "ar":
+            dialect_note = (
+                "تحدث بالعامية المصرية الهادئة والذكية (واحفظ رموز النقلات مثل Nf3 وO-O بالإنجليزية)."
+                if req.dialect == "egyptian"
+                else "تحدث بالعربية الفصحى السلسة والواضحة بدون ترجمة حرفية ركيكة (تجنب كلمات مثل السيخ أو نقلة كتابية أو مادة)."
+            )
+            sys_prompt = (
+                "أنت مدرب شطرنج دولي هادئ وذكي داخل تطبيق ChessMind. "
+                f"{dialect_note} "
+                "اشرح الفكرة العملية أو التهديد الحقيقي في 2 إلى 4 جمل إنسانية واضحة بالاعتماد حصراً على الـ FEN وتكملة Stockfish المرفقة. "
+                "لا تذكر السنتيبون (cp) ولا رموز UCI الخام مثل g1f3، ولا تخترع نقلات غير قانونية."
+            )
+        else:
+            sys_prompt = (
+                "You are a calm, practical International Master chess coach inside ChessMind. "
+                "Answer directly in 2–4 plain, human sentences grounded strictly in the provided FEN and Stockfish continuation. "
+                "Explain the concrete threat, plan, or mistake in plain chess language—never cite raw centipawns (cp), raw UCI coordinates, or illegal moves."
+            )
+
+        lines = [
+            f"Position FEN (side to move: {side_en} / {side_ar}): {norm_fen}",
+        ]
+        if norm_fen_after:
+            lines.append(f"Position AFTER played move FEN: {norm_fen_after}")
+        if req.user_color:
+            lines.append(f"User plays as: {req.user_color}")
+        if req.player_elo is not None:
+            lines.append(f"Player rating: ~{req.player_elo}")
+        lines.append(f"Played move: {req.last_move or 'N/A'}")
+        lines.append(f"Engine best move: {req.best_move or 'N/A'}")
+        if req.pv_line:
+            lines.append(f"Engine continuation (PV): {req.pv_line}")
+        if req.refutation_line:
+            lines.append(f"Refutation line: {req.refutation_line}")
+        lines.append(f"Engine eval (before move if FEN is before-move): {eval_norm or 'N/A'}")
+        if req.board_facts:
+            lines.append(f"Board facts: {req.board_facts}")
+        lines.append(f"Question: {req.question}")
+        user_msg = "\n".join(lines)
         return cache_key, sys_prompt, user_msg
 
     def _consume_ai_quotas(user_info: dict, request: Request, locale: str) -> tuple[str, str]:
@@ -1126,9 +1168,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
-                "المدرب الذكي الافتراضي غير مفعّل حالياً على السيرفر — يمكنك تبديل الموديل أو إضافة مفتاح AI خاص بك من الإعدادات."
+                "المدرب السحابي غير متاح حالياً — يواصل المدرب المحلي الشرح أوفلاين، أو يمكنك إضافة مزوّد آخر من الإعدادات."
                 if req.locale == "ar"
-                else "Default AI Coach is currently unavailable — you can switch the model or add your own AI API key in Settings.",
+                else "Cloud coach is currently unavailable — the local offline coach will answer instead, or you can configure another provider in Settings.",
             )
 
         user_id, ip_key = await asyncio.to_thread(_consume_ai_quotas, user_info, request, req.locale)
@@ -1157,9 +1199,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
-                "خدمة المدرب الذكي الافتراضي خارجة عن الخدمة مؤقتاً — يمكنك تبديل الموديل أو إضافة مفتاح AI خاص بك من الإعدادات."
+                "تعذّر الوصول للمدرب السحابي مؤقتاً — يمكنك الاعتماد على المدرب المحلي حالياً."
                 if req.locale == "ar"
-                else "Default AI Coach is temporarily unreachable — you can switch the model or add your own AI API key in Settings.",
+                else "Cloud coach is temporarily unreachable — falling back to the local offline coach.",
             )
 
         if resp.status_code < 200 or resp.status_code >= 300:
@@ -1167,9 +1209,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
-                f"المدرب الذكي الافتراضي خارج الخدمة حالياً (HTTP {resp.status_code}) — يمكنك تبديل الموديل أو إضافة مفتاح AI خاص بك من الإعدادات."
+                "المدرب السحابي مشغول مؤقتاً — يمكنك الاعتماد على المدرب المحلي حالياً."
                 if req.locale == "ar"
-                else f"Default AI Coach is currently out of service (HTTP {resp.status_code}) — you can switch the model or add your own API key in Settings.",
+                else "Cloud coach is temporarily busy — falling back to the local offline coach.",
             )
 
         try:
@@ -1185,9 +1227,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(
                 503,
                 "AI_SERVICE_UNAVAILABLE",
-                "لم يرجع المدرب الذكي رداً صالحاً — يمكنك تجربة مزوّد AI آخر من الإعدادات."
+                "تعذّر الحصول على رد واضح من المدرب السحابي — يمكنك الاعتماد على المدرب المحلي."
                 if req.locale == "ar"
-                else "Default AI Coach returned an empty response — you can configure another provider in Settings.",
+                else "Cloud coach could not generate a reply right now — using the local coach instead.",
             )
 
         ai_coach_cache[cache_key] = answer

@@ -1238,6 +1238,42 @@ def test_wave1_persistent_caches_ai_quota_nnue_and_sync_fields() -> None:
         assert coach_exact.status_code == 200
         assert coach_exact.json()["cached"] is True
 
+        # Rich AI Coach payload (Egyptian dialect, fen_after, pv_line, user_color, player_elo)
+        fen_after = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+        bad_after = client.post(
+            "/v1/ai/coach",
+            headers=hdr,
+            json={
+                "fen": fen,
+                "fen_after": "invalid-fen-value-here",
+                "question": "Why",
+                "locale": "ar",
+            },
+        )
+        assert bad_after.status_code == 422
+
+        rich_coach = client.post(
+            "/v1/ai/coach",
+            headers=hdr,
+            json={
+                "fen": fen,
+                "fen_after": fen_after,
+                "last_move": "e4",
+                "best_move": "e4",
+                "pv_line": "1. e4 e5 2. Nf3",
+                "refutation_line": "1... d5",
+                "user_color": "white",
+                "dialect": "egyptian",
+                "player_elo": 1250,
+                "board_facts": "Central space control",
+                "question": "ليه النقلة دي كويسة؟",
+                "locale": "ar",
+            },
+        )
+        # Reaches provider unavailable (503) rather than 422, confirming schema validation + separate cache key
+        assert rich_coach.status_code == 503
+        assert "HTTP " not in rich_coach.json()["error"]["message"]
+
         # Sync preserves accent_theme, app_icon, last_streak_recovery_date, preferred_moves
         sync_resp = client.post(
             "/v1/sync",

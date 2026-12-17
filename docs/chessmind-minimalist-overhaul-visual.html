@@ -1,0 +1,1922 @@
+<!--
+  ChessMind Minimalist UX, Design System & Performance Overhaul — v4 Complete 17-Screen Minimalist Atlas
+  Covers ALL 17 redesigned screens in Arabic (RTL) & English (LTR), Light & Dark, Phone & Tablet, and 3 Curated Themes:
+  Learn (6): 1. /train Guided Path (3 sub-tabs + tappable Emerald pickers) | 2. Lesson Player (demo + exercise/quiz) | 3. Openings Trainer | 4. Endgames Trainer | 5. Opening Explorer | 6. Onboarding & 30s Placement
+  Puzzles (3): 7. /puzzles Instant Board + 5-mode sheet | 8. Mistake Flashcards (no spoilers!) | 9. Weakness Radar
+  Play & Bosses (4): 10. /play vs Bot (+ New Game & Ask Coach) | 11. Boss Map (5 Heroic Defenders) | 12. Boss Battle Arena | 13. Online & Friends/Clubs
+  Games (2): 14. /games List (+ Lichess/Chess.com & PGN) | 15. Game Review & Post-Game Takeaway
+  Account (2): 16. Profile & Ranks (16-week heatmap + W/D/L) | 17. Settings (12 clean rows + collapsed Advanced)
+  Offline font note: ChessMind bundles Cairo and Inter TTFs in Flutter; this self-contained prototype uses system fallbacks offline.
+-->
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ChessMind — v4 Complete 17-Screen Minimalist Atlas</title>
+<style>
+  :root {
+    --bg: #F7F6F3;
+    --surface: #FFFFFF;
+    --surface-tint: #EAEDF2;
+    --border: #E5E2DA;
+    --text: #0D1117;
+    --text-muted: #545D6B;
+    --primary: #0B7857;
+    --primary-strong: #095F45;
+    --primary-text: #096449;
+    --primary-soft: rgba(11, 120, 87, 0.11);
+    --on-primary: #FFFFFF;
+    --gold: #D4A13E;
+    --gold-text: #7A540D;
+    --gold-soft: rgba(212, 161, 62, 0.18);
+    --coral: #C81E1E;
+    --coral-soft: rgba(200, 30, 30, 0.11);
+    --slate-node: #26313E;
+    --muted-node: #DFE3EA;
+    --muted-node-fg: #5D6777;
+    --board-light: #EADAC0;
+    --board-dark: #B58863;
+    --board-coord: #6D4E32;
+    --spark-fill: rgba(13, 17, 23, 0.16);
+    --font-ar: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+    --font-en: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  [data-theme="dark"] {
+    --bg: #0D1117;
+    --surface: #131922;
+    --surface-tint: #161D26;
+    --border: #232C38;
+    --text: #F0F3F7;
+    --text-muted: #9BA6B6;
+    --primary: #10B981;
+    --primary-strong: #059669;
+    --primary-text: #34D399;
+    --primary-soft: rgba(16, 185, 129, 0.14);
+    --on-primary: #05261B;
+    --gold: #E0B254;
+    --gold-text: #F4CE74;
+    --gold-soft: rgba(224, 178, 84, 0.18);
+    --coral: #F87171;
+    --coral-soft: rgba(248, 113, 113, 0.14);
+    --slate-node: #1F2A37;
+    --muted-node: #1D2531;
+    --muted-node-fg: #7D899C;
+    --board-light: #D9C8AE;
+    --board-dark: #9B714E;
+    --board-coord: #543B25;
+    --spark-fill: rgba(240, 243, 247, 0.18);
+  }
+
+  [data-palette="emerald-board"] {
+    --board-light: #EAE6DC;
+    --board-dark: #6E8F7E;
+    --board-coord: #476053;
+  }
+  [data-theme="dark"][data-palette="emerald-board"] {
+    --board-light: #CBD3CC;
+    --board-dark: #47685B;
+    --board-coord: #2F473E;
+  }
+  [data-palette="slate"] {
+    --primary: #334155;
+    --primary-strong: #1E293B;
+    --primary-text: #1E293B;
+    --primary-soft: rgba(51, 65, 85, 0.11);
+    --on-primary: #FFFFFF;
+    --board-light: #E5E7EB;
+    --board-dark: #64748B;
+    --board-coord: #334155;
+  }
+  [data-theme="dark"][data-palette="slate"] {
+    --primary: #CBD5E1;
+    --primary-strong: #94A3B8;
+    --primary-text: #E2E8F0;
+    --primary-soft: rgba(203, 213, 225, 0.14);
+    --on-primary: #0D1117;
+    --board-light: #CBD5E1;
+    --board-dark: #475569;
+    --board-coord: #1E293B;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: #14181F;
+    color: #E6EAF0;
+    font-family: var(--font-en);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 14px 28px;
+    gap: 12px;
+  }
+
+  /* =========================================================
+     Prototype Toolbar + 17-Screen Atlas Quick-Jump Bar
+     ========================================================= */
+  .proto-shell {
+    width: 100%;
+    max-width: 1180px;
+    background: #1B212B;
+    border: 1px solid #2A3241;
+    border-radius: 16px;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    font-size: 12px;
+  }
+  .proto-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .proto-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 700;
+    color: #F3F5F8;
+  }
+  .proto-dot { width: 9px; height: 9px; border-radius: 99px; background: #10B981; }
+  .proto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .proto-group {
+    display: inline-flex;
+    background: transparent;
+    border-inline-end: 1px solid #28303E;
+    padding: 0 6px 0 0;
+    gap: 2px;
+  }
+  .proto-group:last-child { border-inline-end: 0; padding: 0; }
+  .p-btn {
+    border: 0;
+    background: transparent;
+    color: #B2BDCE;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .p-btn:hover { color: #FFFFFF; background: rgba(255,255,255,0.06); }
+  .p-btn.active { background: #10B981; color: #05261B; font-weight: 700; }
+
+  .atlas-jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #262E3C;
+  }
+  .atlas-cluster {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    padding-inline-end: 8px;
+    border-inline-end: 1px solid #262E3C;
+  }
+  .atlas-cluster:last-child { border-inline-end: 0; padding-inline-end: 0; }
+  .atlas-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: #8391A6;
+    margin-inline-end: 4px;
+  }
+
+  /* =========================================================
+     Device Frame
+     ========================================================= */
+  .device-frame {
+    width: 390px;
+    height: 800px;
+    background: var(--bg);
+    color: var(--text);
+    border-radius: 38px;
+    border: 8px solid #242B37;
+    padding-bottom: 10px;
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.5);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: width 240ms var(--ease-smooth), height 240ms var(--ease-smooth), background 200ms, color 200ms;
+    font-family: var(--font-ar);
+  }
+  .device-frame[dir="ltr"] { font-family: var(--font-en); }
+  .device-frame.tablet { width: 780px; height: 630px; border-radius: 26px; }
+
+  .ios-status {
+    height: 24px;
+    padding: 5px 20px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    flex-shrink: 0;
+    direction: ltr;
+  }
+  .app-shell { flex: 1; min-height: 0; display: flex; flex-direction: row; position: relative; }
+
+  .tablet-rail {
+    display: none;
+    width: 74px;
+    flex-shrink: 0;
+    border-inline-end: 1px solid var(--border);
+    background: var(--surface);
+    padding: 16px 4px;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .device-frame.tablet .tablet-rail { display: flex; }
+  .device-frame.tablet .flat-bottom-nav { display: none; }
+  .rail-items { display: flex; flex-direction: column; gap: 6px; width: 100%; align-items: center; }
+  .rail-btn {
+    width: 62px;
+    padding: 9px 4px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text-muted);
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    font: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .rail-btn.active { color: var(--primary-text); font-weight: 700; }
+
+  .screen-viewport {
+    flex: 1; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column; position: relative; overflow: hidden;
+  }
+  .screen { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .screen.active { display: flex; }
+
+  /* Shared Minimalist Headers & Controls */
+  .bare-icon-btn {
+    width: 48px; height: 48px; border: 0; background: transparent; color: var(--text);
+    display: grid; place-items: center; cursor: pointer; flex-shrink: 0; border-radius: 999px;
+  }
+  .bare-icon-btn:hover { color: var(--primary-text); }
+  .bare-header {
+    height: 52px; padding: 0 6px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  }
+  .bare-title {
+    flex: 1; text-align: center; font-size: 16.5px; font-weight: 700; letter-spacing: -0.01em;
+    color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .scroll-pane {
+    flex: 1; overflow-y: auto; padding: 8px 20px 24px; display: flex; flex-direction: column; gap: 16px;
+  }
+
+  /* =========================================================
+     Screen 1: /train
+     ========================================================= */
+  .train-top-row {
+    height: 52px; padding: 0 10px 0 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+  }
+  .quiet-3way { display: flex; align-items: center; gap: 14px; }
+  .quiet-tab {
+    border: 0; background: transparent; padding: 8px 2px; font: inherit;
+    font-size: 13.5px; font-weight: 600; color: var(--text-muted); cursor: pointer; position: relative;
+  }
+  .quiet-tab.active { color: var(--text); font-weight: 700; }
+  .quiet-tab.active::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 99px; background: var(--primary);
+  }
+
+  .rank-card {
+    background: var(--surface); border-radius: 18px; padding: 16px 18px;
+    box-shadow: 0 6px 24px rgba(13, 17, 23, 0.06);
+    display: flex; flex-direction: column; gap: 11px;
+  }
+  [data-theme="dark"] .rank-card { box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28); }
+  .rank-labels { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; }
+  .rank-side { display: inline-flex; align-items: center; gap: 6px; }
+  .rank-side.next { color: var(--text-muted); font-weight: 600; }
+  .rank-track { height: 7px; border-radius: 99px; background: var(--surface-tint); overflow: hidden; }
+  .rank-fill { width: 64%; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--primary), var(--gold)); }
+
+  .section-banner {
+    width: 100%; border: 0; text-align: start; font: inherit;
+    background: #0B7857; color: #FFFFFF; border-radius: 18px; padding: 16px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer;
+  }
+  .section-banner:hover { background: #095F45; }
+  [data-theme="dark"] .section-banner { background: #057A55; }
+  [data-palette="slate"] .section-banner { background: #1E293B; }
+  .banner-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .banner-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: #FFFFFF; }
+  .banner-title { font-size: 18px; font-weight: 700; line-height: 1.25; color: #FFFFFF; }
+
+  .tactile-path { display: flex; flex-direction: column; align-items: center; gap: 26px; padding: 20px 0 18px; }
+  .path-node-wrap { position: relative; display: flex; align-items: center; justify-content: center; }
+  .path-node-wrap.shift-l { transform: translateX(-38px); }
+  .path-node-wrap.shift-r { transform: translateX(38px); }
+  .tactile-node {
+    width: 64px; height: 64px; border-radius: 999px; border: 0; display: grid; place-items: center;
+    cursor: pointer; position: relative; transition: transform 150ms var(--ease-smooth);
+  }
+  .tactile-node.done { background: var(--slate-node); color: #FFFFFF; box-shadow: 0 5px 0 rgba(13, 17, 23, 0.22); }
+  .tactile-node.active {
+    background: var(--gold); color: #FFFFFF;
+    box-shadow: 0 0 0 7px var(--bg), 0 0 0 10px var(--gold), 0 6px 18px rgba(0, 0, 0, 0.16);
+  }
+  .tactile-node.future { background: var(--muted-node); color: var(--muted-node-fg); cursor: default; }
+  .start-bubble {
+    position: absolute; top: -42px; background: var(--surface); color: var(--primary-text);
+    font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px;
+    box-shadow: 0 4px 14px rgba(13, 17, 23, 0.14); white-space: nowrap; pointer-events: none;
+  }
+  .start-bubble::after {
+    content: ''; position: absolute; bottom: -5px; left: 50%;
+    transform: translateX(-50%) rotate(45deg); width: 10px; height: 10px; background: var(--surface);
+  }
+
+  /* =========================================================
+     Edge-to-Edge 0px Board + Flush Tint Strip + Tablet Split
+     ========================================================= */
+  .board-screen-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  .board-stack { display: flex; flex-direction: column; width: 100%; position: relative; }
+  .board-edge {
+    width: 100%; aspect-ratio: 1 / 1; border-radius: 0; border: 0; box-shadow: none;
+    overflow: hidden; position: relative; background: var(--board-light); direction: ltr; flex-shrink: 0;
+  }
+  .board-svg { width: 100%; height: 100%; display: block; }
+  .piece-g { transition: transform 150ms var(--ease-smooth); }
+  @keyframes pulseRing {
+    0% { transform: scale(0.72); opacity: 0.88; }
+    100% { transform: scale(1.16); opacity: 0; }
+  }
+  .landing-pulse { transform-box: fill-box; transform-origin: center; animation: pulseRing 900ms var(--ease-smooth) infinite; }
+
+  .flush-strip-row {
+    width: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none;
+    background: var(--surface-tint); padding: 12px 16px;
+    display: flex; align-items: center; justify-content: center; gap: 10px; flex-shrink: 0;
+  }
+  .flush-strip-row.refute-tint { background: var(--coral-soft); }
+  .flush-strip-row.ok-tint { background: var(--primary-soft); }
+  .flush-strip-text { flex: 1; text-align: center; font-size: 13.5px; font-weight: 600; line-height: 1.42; color: var(--text); }
+  .ask-coach-edge-btn {
+    border: 0; background: transparent; color: var(--primary-text);
+    display: inline-flex; align-items: center; gap: 5px; padding: 8px 10px; border-radius: 999px;
+    font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; flex-shrink: 0; white-space: nowrap;
+  }
+  .ask-coach-edge-btn:hover { background: var(--primary-soft); }
+
+  .open-cta-area {
+    flex: 1; min-height: 58px; padding: 10px 18px 14px;
+    display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  }
+  .calm-pill-cta {
+    border: 0; background: var(--primary); color: var(--on-primary); border-radius: 999px;
+    padding: 11px 22px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  .calm-pill-cta:hover { background: var(--primary-strong); }
+  .calm-tonal-btn {
+    border: 0; background: var(--surface-tint); color: var(--text); border-radius: 999px;
+    padding: 11px 18px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+
+  .device-frame.tablet .board-screen-layout {
+    display: grid; grid-template-columns: 510px 1fr; grid-template-rows: auto 1fr;
+    grid-template-areas: "board header" "board panel"; align-items: stretch;
+  }
+  .device-frame.tablet .board-screen-layout .h-slot { grid-area: header; }
+  .device-frame.tablet .board-screen-layout .board-stack { grid-area: board; height: 100%; justify-content: center; background: var(--bg); }
+  .device-frame.tablet .board-screen-layout .board-edge { height: 100%; width: auto; max-width: 100%; margin: 0 auto; }
+  .device-frame.tablet .board-screen-layout .tablet-side-panel { grid-area: panel; display: flex; flex-direction: column; justify-content: center; }
+
+  /* Thin progress bar in Lesson Player */
+  .thin-prog { height: 4px; width: 100%; border-radius: 99px; background: var(--surface-tint); overflow: hidden; }
+  .thin-prog-fill { height: 100%; background: var(--primary); border-radius: 99px; transition: width 200ms; }
+
+  /* Lesson Quiz choices */
+  .quiz-options { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px; }
+  .quiz-choice {
+    width: 100%; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 12px; padding: 10px 14px; text-align: start; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .quiz-choice.correct { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-text); font-weight: 700; }
+
+  /* Opening Explorer horizontal bars */
+  .explorer-rows { padding: 8px 18px 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .exp-row {
+    border: 0; background: transparent; color: var(--text); font: inherit; width: 100%;
+    padding: 8px 4px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; cursor: pointer;
+  }
+  .exp-row:last-child { border-bottom: 0; }
+  .exp-san { width: 58px; font-family: var(--font-en); font-size: 13.5px; font-weight: 700; text-align: start; }
+  .exp-bar { flex: 1; height: 10px; border-radius: 99px; overflow: hidden; display: flex; background: var(--surface-tint); }
+  .exp-pct { width: 40px; font-size: 12px; font-weight: 700; color: var(--text-muted); text-align: end; }
+
+  /* Onboarding & Placement */
+  .onboard-wrap {
+    flex: 1; padding: 28px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 18px;
+  }
+  .brand-emblem-lg {
+    width: 68px; height: 68px; border-radius: 20px; background: #0B7857; color: #FFFFFF;
+    display: grid; place-items: center;
+  }
+
+  /* Puzzles & Flashcards */
+  .puzzles-header { height: 52px; padding: 0 12px 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+  .elo-bare { font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+  .elo-label { font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
+  .lv-stepper { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; }
+  .step-mini-btn {
+    width: 28px; height: 28px; border: 0; background: var(--surface-tint); color: var(--text);
+    font: inherit; font-size: 14px; font-weight: 700; border-radius: 999px; cursor: pointer; display: grid; place-items: center;
+  }
+  .mode-pill-btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 999px; padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 700;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .seg-three {
+    display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface-tint);
+    border-radius: 12px; padding: 3px; gap: 3px;
+  }
+  .seg-two {
+    display: grid; grid-template-columns: repeat(2, 1fr); background: var(--surface-tint);
+    border-radius: 12px; padding: 3px; gap: 3px;
+  }
+  .seg-choice {
+    border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 600;
+    padding: 8px 6px; border-radius: 9px; cursor: pointer;
+  }
+  .seg-choice.active { background: var(--surface); color: var(--text); font-weight: 700; }
+
+  /* Weakness Radar Bars */
+  .radar-item { padding: 12px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px; }
+  .radar-item:last-child { border-bottom: 0; }
+  .radar-top { display: flex; justify-content: space-between; font-size: 13.5px; font-weight: 700; }
+
+  /* Boss Map (5 Heroic Defenders in Royal Obsidian & Emerald) */
+  .boss-card {
+    background: #151B23;
+    color: #F0F3F7;
+    border-radius: 16px;
+    padding: 14px 16px;
+    border: 1px solid #263140;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    cursor: pointer; text-align: start; font: inherit; width: 100%;
+  }
+  .boss-card:hover { border-color: #10B981; }
+  .boss-name { font-size: 14.5px; font-weight: 700; color: #FFFFFF; }
+  .boss-sub { font-size: 11.5px; color: #B4C0D0; font-weight: 600; margin-top: 2px; }
+  .boss-diff-pill {
+    font-size: 11px; font-weight: 700; padding: 6px 10px; border-radius: 999px;
+    background: #0B7857; color: #FFFFFF; white-space: nowrap;
+  }
+
+  /* Boss Arena Compact HP / Shield / Energy Bar */
+  .arena-hud {
+    padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .hp-track { width: 92px; height: 7px; border-radius: 99px; background: var(--surface-tint); overflow: hidden; }
+  .hp-fill { height: 100%; background: var(--primary); }
+
+  /* Online & Friends */
+  .tc-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tc-pill {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 12px; padding: 10px 8px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .tc-pill.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-text); }
+  .online-dot { width: 9px; height: 9px; border-radius: 99px; background: var(--primary); display: inline-block; }
+
+  /* Games List & Review */
+  .games-action-bar {
+    height: 54px; padding: 0 14px 0 18px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border); flex-shrink: 0; gap: 8px;
+  }
+  .link-acc-pill {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px;
+    padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .link-acc-pill.connected { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-text); }
+  .game-row {
+    width: 100%; border: 0; background: transparent; color: var(--text); text-align: start; font: inherit;
+    padding: 15px 4px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer;
+  }
+  .game-row:last-child { border-bottom: 0; }
+  .res-pill { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 99px; }
+  .res-pill.win { background: var(--primary-soft); color: var(--primary-text); }
+  .res-pill.loss { background: var(--coral-soft); color: var(--coral); }
+  .res-pill.draw { background: var(--surface-tint); color: var(--text-muted); }
+
+  .rev-header {
+    padding: 4px 6px 6px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
+  }
+  .summary-toggle-chip {
+    border: 1px solid var(--border); background: transparent; color: var(--text);
+    border-radius: 999px; padding: 8px 12px; font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  .sparkline-flush { width: 100%; height: 42px; background: var(--surface); border-bottom: 1px solid var(--border); display: block; flex-shrink: 0; cursor: pointer; }
+  .accuracy-overlay {
+    display: none; position: absolute; inset: 0; background: rgba(13, 17, 23, 0.36);
+    align-items: center; justify-content: center; padding: 18px; z-index: 8;
+  }
+  .accuracy-overlay.visible { display: flex; }
+  .accuracy-card {
+    width: 100%; max-width: 288px; background: var(--surface); color: var(--text); border-radius: 20px;
+    padding: 18px; box-shadow: 0 18px 42px rgba(13, 17, 23, 0.24);
+    display: flex; flex-direction: column; gap: 11px;
+  }
+  .acc-hero { display: flex; align-items: baseline; justify-content: space-between; }
+  .acc-pct { font-size: 26px; font-weight: 700; color: var(--primary-text); line-height: 1; }
+  .acc-rows { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; }
+  .acc-row { display: flex; align-items: center; justify-content: space-between; }
+  .acc-dot { width: 8px; height: 8px; border-radius: 99px; display: inline-block; margin-inline-end: 6px; }
+
+  /* Post-Game Takeaway Banner inside Review */
+  .takeaway-panel {
+    margin: 0 16px 8px; padding: 12px 14px; border-radius: 14px; background: var(--surface);
+    border: 1px solid var(--border); display: none; flex-direction: column; gap: 8px;
+  }
+  .takeaway-panel.open { display: flex; }
+
+  /* /play Top Switcher & Quiet Tools */
+  .play-switcher-wrap { padding: 4px 10px 4px; display: flex; align-items: center; justify-content: space-between; }
+  .play-text-tabs { display: flex; align-items: center; justify-content: center; gap: 16px; flex: 1; }
+  .play-text-btn {
+    border: 0; background: transparent; color: var(--text-muted); font: inherit;
+    font-size: 13px; font-weight: 600; padding: 8px 2px; cursor: pointer; position: relative;
+  }
+  .play-text-btn.active { color: var(--text); font-weight: 700; }
+  .play-text-btn.active::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 99px; background: var(--primary);
+  }
+  .play-quiet-controls { flex: 1; display: flex; align-items: center; justify-content: space-evenly; padding: 8px 18px; }
+  .quiet-tool-btn {
+    border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 11.5px; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; padding: 8px 12px;
+  }
+  .quiet-tool-btn:hover { color: var(--primary-text); }
+
+  /* Profile 16-week Heatmap */
+  .heatmap-grid {
+    display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; padding: 6px 0;
+  }
+  .hm-cell { aspect-ratio: 1 / 1; border-radius: 3px; background: var(--surface-tint); }
+  .hm-1 { background: rgba(11, 120, 87, 0.28); }
+  .hm-2 { background: rgba(11, 120, 87, 0.56); }
+  .hm-3 { background: #0B7857; }
+  [data-theme="dark"] .hm-3 { background: #10B981; }
+
+  /* Flat Hairline Bottom Navigation */
+  .flat-bottom-nav {
+    height: 58px; background: var(--surface); border-top: 1px solid var(--border);
+    border-radius: 0; box-shadow: none; display: grid; grid-template-columns: repeat(4, 1fr); flex-shrink: 0;
+  }
+  .flat-nav-btn {
+    border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 11px; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer;
+  }
+  .flat-nav-btn.active { color: var(--primary-text); font-weight: 700; }
+
+  /* Bottom Sheets */
+  .sheet-backdrop {
+    display: none; position: absolute; inset: 0; background: rgba(13, 17, 23, 0.48);
+    z-index: 30; align-items: flex-end; justify-content: center;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .bottom-sheet {
+    width: 100%; max-height: 88%; background: var(--surface); color: var(--text);
+    border-top-left-radius: 24px; border-top-right-radius: 24px; border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sheet-grabber { width: 36px; height: 4px; border-radius: 99px; background: var(--border); margin: 9px auto 4px; flex-shrink: 0; }
+  .sheet-header {
+    padding: 6px 18px 10px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .sheet-title { font-size: 15px; font-weight: 700; }
+  .sheet-body { overflow-y: auto; padding: 12px 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .sheet-subhead { font-size: 11.5px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .sheet-row-btn {
+    width: 100%; border: 0; background: transparent; color: var(--text); text-align: start; font: inherit;
+    padding: 10px 2px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer;
+  }
+  .sheet-row-btn:last-child { border-bottom: 0; }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between; padding: 10px 2px;
+    border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 600;
+  }
+  .setting-row:last-child { border-bottom: 0; }
+  .setting-val { font-size: 12px; color: var(--primary-text); font-weight: 700; }
+  .toggle-pill { width: 36px; height: 20px; border-radius: 99px; background: var(--primary); position: relative; }
+  .toggle-pill::after {
+    content: ''; position: absolute; top: 2px; inset-inline-end: 2px;
+    width: 16px; height: 16px; border-radius: 99px; background: #FFF;
+  }
+  .adv-accordion { border-top: 1px solid var(--border); }
+  .adv-trigger {
+    width: 100%; border: 0; background: transparent; color: var(--text-muted); padding: 12px 2px;
+    font: inherit; font-size: 12.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+  }
+  .adv-content { display: none; padding: 0 2px 12px; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+  .adv-accordion.expanded .adv-content { display: block; padding-top: 4px; }
+  .style-tag { font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 99px; background: var(--surface-tint); color: var(--text); }
+  .quiet-link-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+  .quiet-link-btn { border: 0; background: transparent; color: var(--primary-text); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; padding: 8px 4px; }
+  .coach-q-chip { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .coach-q-chip.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-text); }
+  .coach-answer-box { background: var(--surface-tint); border-radius: 14px; padding: 12px 14px; font-size: 13px; line-height: 1.5; font-weight: 600; }
+</style>
+</head>
+<body>
+
+  <!-- Prototype Toolbar + 17-Screen Atlas Quick-Jump -->
+  <div class="proto-shell">
+    <div class="proto-top">
+      <div class="proto-brand">
+        <span class="proto-dot"></span>
+        <span>ChessMind · v4 Complete 17-Screen Minimalist Atlas</span>
+      </div>
+      <div class="proto-controls">
+        <div class="proto-group">
+          <button class="p-btn active" id="btn-light" onclick="setMode('light')">Light</button>
+          <button class="p-btn" id="btn-dark" onclick="setMode('dark')">Dark</button>
+        </div>
+        <div class="proto-group">
+          <button class="p-btn active" id="btn-ar" onclick="setLang('ar')">عربي RTL</button>
+          <button class="p-btn" id="btn-en" onclick="setLang('en')">English LTR</button>
+        </div>
+        <div class="proto-group">
+          <button class="p-btn active" data-pal="default" onclick="setPalette('default')">Warm Wood</button>
+          <button class="p-btn" data-pal="emerald-board" onclick="setPalette('emerald-board')">Royal Emerald</button>
+          <button class="p-btn" data-pal="slate" onclick="setPalette('slate')">Slate Mono</button>
+        </div>
+        <div class="proto-group">
+          <button class="p-btn" id="btn-tablet" onclick="toggleTablet()">Phone / Tablet</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- All 17 Screens Quick-Jump Bar -->
+    <div class="atlas-jump" id="atlas-jump">
+      <div class="atlas-cluster">
+        <span class="atlas-lbl">Learn (6):</span>
+        <button class="p-btn active" data-scr="train" onclick="setScreen('train')">1. /train</button>
+        <button class="p-btn" data-scr="lesson" onclick="setScreen('lesson')">2. Lesson</button>
+        <button class="p-btn" data-scr="openings" onclick="setScreen('openings')">3. Openings</button>
+        <button class="p-btn" data-scr="endgames" onclick="setScreen('endgames')">4. Endgames</button>
+        <button class="p-btn" data-scr="explorer" onclick="setScreen('explorer')">5. Explorer</button>
+        <button class="p-btn" data-scr="onboarding" onclick="setScreen('onboarding')">6. Onboard</button>
+      </div>
+      <div class="atlas-cluster">
+        <span class="atlas-lbl">Puzzles (3):</span>
+        <button class="p-btn" data-scr="puzzles" onclick="setScreen('puzzles')">7. /puzzles</button>
+        <button class="p-btn" data-scr="flashcards" onclick="setScreen('flashcards')">8. Flashcards</button>
+        <button class="p-btn" data-scr="radar" onclick="setScreen('radar')">9. Radar</button>
+      </div>
+      <div class="atlas-cluster">
+        <span class="atlas-lbl">Play &amp; Bosses (4):</span>
+        <button class="p-btn" data-scr="play" onclick="setScreen('play')">10. /play Bot</button>
+        <button class="p-btn" data-scr="boss-map" onclick="setScreen('boss-map')">11. Boss Map</button>
+        <button class="p-btn" data-scr="boss-arena" onclick="setScreen('boss-arena')">12. Boss Arena</button>
+        <button class="p-btn" data-scr="online" onclick="setScreen('online')">13. Online</button>
+      </div>
+      <div class="atlas-cluster">
+        <span class="atlas-lbl">Games (2):</span>
+        <button class="p-btn" data-scr="games" onclick="setScreen('games')">14. Games List</button>
+        <button class="p-btn" data-scr="review" onclick="setScreen('review')">15. Review</button>
+      </div>
+      <div class="atlas-cluster">
+        <span class="atlas-lbl">Account (2):</span>
+        <button class="p-btn" data-scr="profile" onclick="setScreen('profile')">16. Profile</button>
+        <button class="p-btn" data-scr="settings" onclick="setScreen('settings')">17. Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Phone / Tablet Device Frame -->
+  <main class="device-frame" id="device" dir="rtl" data-theme="light" data-palette="default">
+    <div class="ios-status"><span>9:41</span><span>ChessMind · 5G</span></div>
+
+    <div class="app-shell">
+      <!-- Tablet NavigationRail -->
+      <aside class="tablet-rail" aria-label="Main navigation rail">
+        <div class="rail-items">
+          <button class="rail-btn active" data-nav="train" onclick="setScreen('train')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+            <span data-i18n="navLearn">تعلّم</span>
+          </button>
+          <button class="rail-btn" data-nav="puzzles" onclick="setScreen('puzzles')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.4 14.9C20.2 14.4 21 13.5 21 12s-.8-2.4-1.6-2.9V5a2 2 0 0 0-2-2h-4.1C12.8 2.2 11.9 1.4 10.5 1.4S8.2 2.2 7.7 3H5a2 2 0 0 0-2 2v3.8c.8.5 1.6 1.4 1.6 2.8S3.8 14 3 14.5V19a2 2 0 0 0 2 2h3.8c.5-.8 1.4-1.6 2.8-1.6s2.3.8 2.8 1.6H17.4a2 2 0 0 0 2-2v-4.1z"/></svg>
+            <span data-i18n="navPuzzles">ألغاز</span>
+          </button>
+          <button class="rail-btn" data-nav="play" onclick="setScreen('play')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span data-i18n="navPlay">العب</span>
+          </button>
+          <button class="rail-btn" data-nav="games" onclick="setScreen('games')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>
+            <span data-i18n="navGames">مباريات</span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="screen-viewport">
+
+        <!-- 1. /train -->
+        <section class="screen active" id="screen-train">
+          <div class="train-top-row">
+            <div class="quiet-3way" role="tablist">
+              <button class="quiet-tab" data-rail="foundations" onclick="setRailTab('foundations')" data-i18n="tabFound">الأساسيات</button>
+              <button class="quiet-tab active" data-rail="openings" onclick="setRailTab('openings')" data-i18n="tabOpen">الافتتاحيات</button>
+              <button class="quiet-tab" data-rail="endgames" onclick="setRailTab('endgames')" data-i18n="tabEnd">النهايات</button>
+            </div>
+            <button class="bare-icon-btn" onclick="setScreen('profile')" aria-label="Account">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </button>
+          </div>
+          <div class="scroll-pane">
+            <div class="rank-card">
+              <div class="rank-labels">
+                <span class="rank-side">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="var(--primary)"><path d="M12 2l7 3v6c0 5-3 9-7 11-4-2-7-6-7-11V5l7-3z"/></svg>
+                  <span data-i18n="curRank">المستوى الحالي</span>
+                </span>
+                <span class="rank-side next">
+                  <span data-i18n="nextRank">المستوى التالي</span>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 3v6c0 5-3 9-7 11-4-2-7-6-7-11V5l7-3z"/></svg>
+                </span>
+              </div>
+              <div class="rank-track"><div class="rank-fill"></div></div>
+            </div>
+            <button class="section-banner" onclick="openCoursePicker()">
+              <span class="banner-copy">
+                <span class="banner-eyebrow" id="rail-eyebrow">الافتتاحيات · بالأبيض</span>
+                <span class="banner-title" id="rail-banner-title">الدفاع الإيطالي</span>
+              </span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="tactile-path" id="tactile-path"></div>
+          </div>
+        </section>
+
+        <!-- 2. Lesson Player -->
+        <section class="screen" id="screen-lesson">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="bare-header">
+                <button class="bare-icon-btn" onclick="setScreen('train')" aria-label="Back">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <div style="flex:1; padding:0 10px;">
+                  <div class="bare-title" style="font-size:14.5px;" data-i18n="lessonTitle">الشوكة المزدوجة بالحصان</div>
+                  <div class="thin-prog" style="margin-top:6px;"><div class="thin-prog-fill" id="lesson-prog" style="width:50%;"></div></div>
+                </div>
+                <button class="bare-icon-btn" onclick="state.lessonMode = state.lessonMode==='move'?'quiz':'move'; renderLesson();" title="Toggle Quiz/Move" aria-label="Toggle mode">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </button>
+              </header>
+            </div>
+            <div class="board-stack"><div class="board-edge" id="lesson-board-wrap"></div></div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row" id="lesson-flush-row"><div class="flush-strip-text" id="lesson-flush-strip"></div></div>
+              <div id="lesson-bottom-area"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Openings Trainer -->
+        <section class="screen" id="screen-openings">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="bare-header">
+                <button class="bare-icon-btn" onclick="setScreen('train')" aria-label="Back">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <div class="bare-title" id="open-bare-title">الدفاع الإيطالي</div>
+                <button class="bare-icon-btn" onclick="setScreen('settings')" aria-label="Settings">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </button>
+              </header>
+            </div>
+            <div class="board-stack"><div class="board-edge" id="open-board-wrap"></div></div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row" id="open-flush-row"><div class="flush-strip-text" id="open-flush-strip"></div></div>
+              <div class="open-cta-area">
+                <button class="calm-tonal-btn" id="open-show-reply" onclick="toggleOpenReply()" data-i18n="showReplyBtn">اعرض الرد</button>
+                <button class="calm-pill-cta" id="open-primary-cta" onclick="handleOpenPrimary()" data-i18n="nextMoveBtn">النقلة التالية</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Endgames Trainer -->
+        <section class="screen" id="screen-endgames">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="bare-header">
+                <button class="bare-icon-btn" onclick="setScreen('train')" aria-label="Back">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <div class="bare-title" data-i18n="endgameTitle">نهايات الرخ والبيدق · لوسينا</div>
+                <button class="bare-icon-btn" onclick="setScreen('settings')" aria-label="Settings">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </button>
+              </header>
+            </div>
+            <div class="board-stack"><div class="board-edge" id="endgame-board-wrap"></div></div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row" id="endgame-flush-row"><div class="flush-strip-text" id="endgame-flush-strip"></div></div>
+              <div class="open-cta-area">
+                <button class="calm-tonal-btn" id="endgame-reply-btn" onclick="toggleEndgameReply()" data-i18n="showReplyBtn">اعرض الرد</button>
+                <button class="calm-pill-cta" onclick="state.endgameRefuted=false;renderEndgameScreen();" data-i18n="retryBtn">حاول مجدداً</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. Opening Explorer -->
+        <section class="screen" id="screen-explorer">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="bare-header">
+                <button class="bare-icon-btn" onclick="setScreen('train')" aria-label="Back">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <div class="bare-title" data-i18n="explorerTitle">مستكشف الشجرة</div>
+                <button class="bare-icon-btn" onclick="state.expMoveIdx=0;renderExplorer();" aria-label="Reset">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                </button>
+              </header>
+            </div>
+            <div class="board-stack"><div class="board-edge" id="explorer-board-wrap"></div></div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row"><div class="flush-strip-text" id="explorer-line-name"></div></div>
+              <div class="explorer-rows" id="explorer-rows"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. Onboarding & Placement -->
+        <section class="screen" id="screen-onboarding">
+          <div class="bare-header">
+            <button class="bare-icon-btn" onclick="setScreen('train')" aria-label="Close">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <div class="bare-title" data-i18n="onboardHeader">أهلاً بك في ChessMind</div>
+            <button class="summary-toggle-chip" onclick="state.onboardPlacement=!state.onboardPlacement;renderOnboarding();" id="onboard-toggle-btn">اختبار 30 ثانية</button>
+          </div>
+          <div id="onboard-content" style="flex:1; display:flex; flex-direction:column; min-height:0;"></div>
+        </section>
+
+        <!-- 7. /puzzles -->
+        <section class="screen" id="screen-puzzles">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="puzzles-header">
+                <div class="elo-bare"><span id="puzzle-elo">1640</span><span class="elo-label">Elo</span></div>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <div class="lv-stepper">
+                    <button class="step-mini-btn" onclick="stepPuzzleLevel(-1)">−</button>
+                    <span id="puzzle-lv-label">مستوى 5</span>
+                    <button class="step-mini-btn" onclick="stepPuzzleLevel(1)">+</button>
+                  </div>
+                  <button class="mode-pill-btn" onclick="openSheet('puzzle-mode-sheet')">
+                    <span id="puzzle-mode-label">متدرجة</span><span>▾</span>
+                  </button>
+                </div>
+              </header>
+            </div>
+            <div class="board-stack"><div class="board-edge" id="puzzle-board-wrap"></div></div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row" id="puzzle-flush-row"><div class="flush-strip-text" id="puzzle-flush-strip"></div></div>
+              <div class="open-cta-area" id="puzzle-cta-area"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. Mistake Flashcards (No spoilers!) -->
+        <section class="screen" id="screen-flashcards">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="bare-header">
+                <button class="bare-icon-btn" onclick="setScreen('puzzles')" aria-label="Back">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <div class="bare-title" data-i18n="flashTitle">بطاقات أخطائك</div>
+                <span style="width:48px;"></span>
+              </header>
+              <div style="padding:0 16px 8px;">
+                <div class="seg-three" id="flash-bucket-seg">
+                  <button class="seg-choice active" onclick="setFlashBucket('due')" data-fb="due" data-i18n="fbDue">أخطاء (3)</button>
+                  <button class="seg-choice" onclick="setFlashBucket('unsure')" data-fb="unsure" data-i18n="fbUnsure">غير متأكد (2)</button>
+                  <button class="seg-choice" onclick="setFlashBucket('mastered')" data-fb="mastered" data-i18n="fbMastered">متقن (9)</button>
+                </div>
+              </div>
+            </div>
+            <div class="board-stack"><div class="board-edge" id="flash-board-wrap"></div></div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row" id="flash-flush-row"><div class="flush-strip-text" id="flash-flush-strip"></div></div>
+              <div class="open-cta-area" id="flash-cta-area"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 9. Weakness Radar -->
+        <section class="screen" id="screen-radar">
+          <header class="bare-header">
+            <button class="bare-icon-btn" onclick="setScreen('puzzles')" aria-label="Back">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <div class="bare-title" data-i18n="radarTitle">رادار نقاط الضعف</div>
+            <span style="width:48px;"></span>
+          </header>
+          <div class="scroll-pane" id="radar-body"></div>
+        </section>
+
+        <!-- 10. /play (vs Bot) -->
+        <section class="screen" id="screen-play">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <div class="play-switcher-wrap">
+                <div class="play-text-tabs">
+                  <button class="play-text-btn active" onclick="setScreen('play')" data-i18n="playBot">ضد البوت</button>
+                  <button class="play-text-btn" onclick="setScreen('boss-map')" data-i18n="playBoss">حراس الملك</button>
+                  <button class="play-text-btn" onclick="setScreen('online')" data-i18n="playOnline">أونلاين</button>
+                </div>
+                <button class="bare-icon-btn" onclick="setScreen('settings')" aria-label="Settings">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </button>
+              </div>
+              <div class="bare-title" id="play-bare-title" style="padding-bottom:8px; font-size:15.5px;">ضد Stockfish · 1200</div>
+            </div>
+            <div class="board-stack"><div class="board-edge" id="play-board-wrap"></div></div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row">
+                <div class="flush-strip-text" id="play-flush-strip"></div>
+                <button class="ask-coach-edge-btn" onclick="openAskCoach('play')">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span data-i18n="askCoach">اسأل المدرب</span>
+                </button>
+              </div>
+              <div class="play-quiet-controls">
+                <button class="quiet-tool-btn" onclick="openSheet('new-game-sheet')">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                  <span data-i18n="toolNew">جديد</span>
+                </button>
+                <button class="quiet-tool-btn" onclick="playHint()">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 1 4 12.7c-.6.5-1 1.3-1 2.3H9c0-1-.4-1.8-1-2.3A7 7 0 0 1 12 2z"/></svg>
+                  <span data-i18n="toolHint">تلميح</span>
+                </button>
+                <button class="quiet-tool-btn" onclick="playStepMove()">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+                  <span data-i18n="toolUndo">تراجع</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 11. Boss Map (5 Heroic Defenders) -->
+        <section class="screen" id="screen-boss-map">
+          <div class="play-switcher-wrap">
+            <div class="play-text-tabs">
+              <button class="play-text-btn" onclick="setScreen('play')" data-i18n="playBot">ضد البوت</button>
+              <button class="play-text-btn active" onclick="setScreen('boss-map')" data-i18n="playBoss">حراس الملك</button>
+              <button class="play-text-btn" onclick="setScreen('online')" data-i18n="playOnline">أونلاين</button>
+            </div>
+            <button class="bare-icon-btn" onclick="setScreen('settings')" aria-label="Settings">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </button>
+          </div>
+          <div class="scroll-pane" id="boss-map-list"></div>
+        </section>
+
+        <!-- 12. Boss Battle Arena -->
+        <section class="screen" id="screen-boss-arena">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="bare-header">
+                <button class="bare-icon-btn" onclick="setScreen('boss-map')" aria-label="Back">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <div class="bare-title" id="arena-boss-name">الفارس الداهية</div>
+                <button class="summary-toggle-chip" onclick="state.arenaPost=!state.arenaPost;renderBossArena();" data-i18n="arenaSummaryBtn">النتيجة</button>
+              </header>
+              <div class="arena-hud">
+                <div style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700;">
+                  <span>HP</span><div class="hp-track"><div class="hp-fill" id="arena-hp-bar" style="width:72%;"></div></div>
+                </div>
+                <span style="font-size:12px; font-weight:700; color:var(--primary-text);" id="arena-shield-lbl">Shield 2 · Energy 3</span>
+              </div>
+            </div>
+            <div class="board-stack">
+              <div class="board-edge" id="arena-board-wrap"></div>
+              <div class="accuracy-overlay" id="arena-post-overlay">
+                <div class="accuracy-card">
+                  <div class="acc-hero"><span style="font-weight:700;" data-i18n="arenaVictory">انتصار الحارس</span><span class="acc-pct">★★★</span></div>
+                  <div style="font-size:13px; color:var(--text-muted);" data-i18n="arenaPostCopy">أحسنت في كسر حصون الفارس الداهية بدون خسارة أي قطعة.</div>
+                  <button class="calm-pill-cta" style="width:100%;" onclick="state.arenaPost=false;renderBossArena();" data-i18n="continueBtn">متابعة</button>
+                </div>
+              </div>
+            </div>
+            <div class="tablet-side-panel">
+              <div class="flush-strip-row"><div class="flush-strip-text" id="arena-flush-strip"></div></div>
+              <div class="open-cta-area">
+                <button class="calm-tonal-btn" onclick="state.arenaHp=Math.max(20,state.arenaHp-25);renderBossArena();" data-i18n="arenaAbility1">ضربة الحارس (-25 HP)</button>
+                <button class="calm-pill-cta" onclick="state.arenaPost=true;renderBossArena();" data-i18n="arenaFinish">إنهاء الجولة</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 13. Online & Friends/Clubs -->
+        <section class="screen" id="screen-online">
+          <div class="play-switcher-wrap">
+            <div class="play-text-tabs">
+              <button class="play-text-btn" onclick="setScreen('play')" data-i18n="playBot">ضد البوت</button>
+              <button class="play-text-btn" onclick="setScreen('boss-map')" data-i18n="playBoss">حراس الملك</button>
+              <button class="play-text-btn active" onclick="setScreen('online')" data-i18n="playOnline">أونلاين</button>
+            </div>
+            <button class="bare-icon-btn" onclick="setScreen('settings')" aria-label="Settings">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </button>
+          </div>
+          <div style="padding:4px 18px 8px;">
+            <div class="seg-two">
+              <button class="seg-choice active" id="on-tab-quick" onclick="state.onlineSub='quick';renderOnline();" data-i18n="onQuick">مباراة سريعة</button>
+              <button class="seg-choice" id="on-tab-friends" onclick="state.onlineSub='friends';renderOnline();" data-i18n="onFriends">الأصدقاء والأندية</button>
+            </div>
+          </div>
+          <div class="scroll-pane" id="online-body"></div>
+        </section>
+
+        <!-- 14. /games List -->
+        <section class="screen" id="screen-games">
+          <div class="games-action-bar">
+            <button class="link-acc-pill" id="link-acc-btn" onclick="state.linkedAccounts=!state.linkedAccounts;renderGamesList();">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              <span id="link-acc-label">ربط Lichess / Chess.com</span>
+            </button>
+            <div style="display:flex; align-items:center;">
+              <button class="bare-icon-btn" style="width:42px;height:42px;" onclick="openGameReview(0)" aria-label="Import PGN">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <button class="bare-icon-btn" style="width:42px;height:42px;" onclick="setScreen('settings')" aria-label="Settings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="scroll-pane" style="padding-top:4px;" id="games-list-rows"></div>
+        </section>
+
+        <!-- 15. Game Review & Post-Game Takeaway -->
+        <section class="screen" id="screen-review">
+          <div class="board-screen-layout">
+            <div class="h-slot">
+              <header class="rev-header">
+                <button class="bare-icon-btn" style="width:42px;height:42px;" onclick="setScreen('games')" aria-label="Back to Games">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <div style="flex:1; min-width:0;">
+                  <div style="display:flex; align-items:center; gap:7px; font-size:14px; font-weight:700;">
+                    <span id="rev-opp-name">vs. Kingcrusher101</span>
+                    <span class="res-pill win" id="rev-res-pill">فوز</span>
+                  </div>
+                  <div style="font-size:11.5px; color:var(--text-muted); font-weight:600;"><span id="rev-opp-elo">1729</span> · <span id="rev-opp-tc">⚡ 5+0</span></div>
+                </div>
+                <div style="display:flex; align-items:center; gap:4px;">
+                  <button class="summary-toggle-chip" onclick="state.takeawayOpen=!state.takeawayOpen;renderReviewScreen();" data-i18n="takeawayChip">الخلاصة</button>
+                  <button class="summary-toggle-chip" onclick="state.accOverlayOpen=true;renderReviewScreen();" data-i18n="summaryChip">الدقة</button>
+                </div>
+              </header>
+            </div>
+            <div class="board-stack">
+              <div class="board-edge" id="rev-board-wrap"></div>
+              <div class="accuracy-overlay visible" id="accuracy-overlay">
+                <div class="accuracy-card">
+                  <div class="acc-hero"><span style="font-size:12.5px; font-weight:700; color:var(--text-muted);" data-i18n="accLabel">دقة المباراة</span><span class="acc-pct" id="rev-acc-pct">82.7%</span></div>
+                  <div class="acc-rows" id="acc-rows"></div>
+                  <button class="calm-pill-cta" style="width:100%;" onclick="startKeyMoment()" data-i18n="startKeyMoment">ابدأ بأهم لحظة</button>
+                </div>
+              </div>
+            </div>
+            <div class="tablet-side-panel">
+              <svg class="sparkline-flush" id="rev-sparkline" viewBox="0 0 390 42" preserveAspectRatio="none" onclick="nextKeyMoment()"></svg>
+              <div class="flush-strip-row" id="rev-flush-row">
+                <div class="flush-strip-text" id="rev-flush-strip"></div>
+                <button class="ask-coach-edge-btn" onclick="openAskCoach('review')">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span data-i18n="askCoach">اسأل المدرب</span>
+                </button>
+              </div>
+              <div class="takeaway-panel" id="takeaway-panel">
+                <div style="font-size:13px; font-weight:700;" data-i18n="takeawayTitle">ملخص ما بعد المباراة: حماية الوسط</div>
+                <button class="calm-pill-cta" style="width:100%;" onclick="setScreen('flashcards')" data-i18n="drillMistakesBtn">درّب أخطاء هذه المباراة</button>
+              </div>
+              <div class="open-cta-area">
+                <button class="calm-tonal-btn" id="rev-show-reply" onclick="toggleRevReply()" data-i18n="showReplyBtn">اعرض الرد</button>
+                <button class="calm-pill-cta" onclick="nextKeyMoment()" data-i18n="nextMomentBtn">اللحظة التالية</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 16. Profile & Ranks -->
+        <section class="screen" id="screen-profile">
+          <header class="bare-header">
+            <button class="bare-icon-btn" onclick="setScreen('train')" aria-label="Back">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <div class="bare-title" data-i18n="profileTitle">الملف والرتب</div>
+            <button class="bare-icon-btn" onclick="setScreen('settings')" aria-label="Settings">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+            </button>
+          </header>
+          <div class="scroll-pane" id="profile-body"></div>
+        </section>
+
+        <!-- 17. Settings (Full Screen) -->
+        <section class="screen" id="screen-settings">
+          <header class="bare-header">
+            <button class="bare-icon-btn" onclick="setScreen('train')" aria-label="Back">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <div class="bare-title" data-i18n="settingsTitle">الحساب والإعدادات</div>
+            <span style="width:48px;"></span>
+          </header>
+          <div class="scroll-pane">
+            <div id="settings-list-12"></div>
+            <div class="adv-accordion" id="adv-accordion">
+              <button class="adv-trigger" onclick="document.getElementById('adv-accordion').classList.toggle('expanded')">
+                <span data-i18n="advTitle">خيارات متقدمة</span><span>▾</span>
+              </button>
+              <div class="adv-content" data-i18n="advBody">
+                السيرفر السحابي (Cloud Server)، نموذج المدرب الذكي (AI Model)، وتشخيص محرك Stockfish / NNUE (Diagnostics).
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Flat Hairline 4-Tab Bottom Navigation -->
+        <nav class="flat-bottom-nav" id="flat-bottom-nav" aria-label="Bottom Navigation">
+          <button class="flat-nav-btn active" data-nav="train" onclick="setScreen('train')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+            <span data-i18n="navLearn">تعلّم</span>
+          </button>
+          <button class="flat-nav-btn" data-nav="puzzles" onclick="setScreen('puzzles')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19.4 14.9C20.2 14.4 21 13.5 21 12s-.8-2.4-1.6-2.9V5a2 2 0 0 0-2-2h-4.1C12.8 2.2 11.9 1.4 10.5 1.4S8.2 2.2 7.7 3H5a2 2 0 0 0-2 2v3.8c.8.5 1.6 1.4 1.6 2.8S3.8 14 3 14.5V19a2 2 0 0 0 2 2h3.8c.5-.8 1.4-1.6 2.8-1.6s2.3.8 2.8 1.6H17.4a2 2 0 0 0 2-2v-4.1z"/></svg>
+            <span data-i18n="navPuzzles">ألغاز</span>
+          </button>
+          <button class="flat-nav-btn" data-nav="play" onclick="setScreen('play')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span data-i18n="navPlay">العب</span>
+          </button>
+          <button class="flat-nav-btn" data-nav="games" onclick="setScreen('games')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>
+            <span data-i18n="navGames">مباريات</span>
+          </button>
+        </nav>
+
+        <!-- Sheets -->
+        <div class="sheet-backdrop" id="course-picker-sheet" onclick="if(event.target===this) closeSheets()">
+          <div class="bottom-sheet">
+            <div class="sheet-grabber"></div>
+            <div class="sheet-header"><span class="sheet-title" id="picker-sheet-title">اختر الافتتاح</span><button class="bare-icon-btn" style="width:34px;height:34px;" onclick="closeSheets()">✕</button></div>
+            <div class="sheet-body" id="picker-sheet-body"></div>
+          </div>
+        </div>
+
+        <div class="sheet-backdrop" id="puzzle-mode-sheet" onclick="if(event.target===this) closeSheets()">
+          <div class="bottom-sheet">
+            <div class="sheet-grabber"></div>
+            <div class="sheet-header"><span class="sheet-title" data-i18n="puzzleModeSheetTitle">نمط الألغاز</span><button class="bare-icon-btn" style="width:34px;height:34px;" onclick="closeSheets()">✕</button></div>
+            <div class="sheet-body" id="puzzle-mode-body"></div>
+          </div>
+        </div>
+
+        <div class="sheet-backdrop" id="new-game-sheet" onclick="if(event.target===this) closeSheets()">
+          <div class="bottom-sheet">
+            <div class="sheet-grabber"></div>
+            <div class="sheet-header"><span class="sheet-title" data-i18n="newGameTitle">مباراة جديدة</span><button class="bare-icon-btn" style="width:34px;height:34px;" onclick="closeSheets()">✕</button></div>
+            <div class="sheet-body">
+              <div class="sheet-subhead" data-i18n="sideLbl">الجانب</div>
+              <div class="seg-three" id="ng-side-seg">
+                <button class="seg-choice active" data-side="white" onclick="setNgSide('white')" data-i18n="sideWhite">أبيض</button>
+                <button class="seg-choice" data-side="random" onclick="setNgSide('random')" data-i18n="sideRand">عشوائي</button>
+                <button class="seg-choice" data-side="black" onclick="setNgSide('black')" data-i18n="sideBlack">أسود</button>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span class="sheet-subhead" data-i18n="botEloLbl">تقييم البوت</span>
+                <span style="font-size:13px; font-weight:700; color:var(--primary-text);" id="ng-elo-val">1200</span>
+              </div>
+              <input type="range" min="600" max="2400" step="100" value="1200" style="width:100%; accent-color:var(--primary);" oninput="document.getElementById('ng-elo-val').textContent=this.value; state.ngElo=parseInt(this.value,10);" />
+              <div class="sheet-subhead" data-i18n="timeLbl">الوقت</div>
+              <div class="seg-three" id="ng-time-seg">
+                <button class="seg-choice" data-tc="untimed" onclick="setNgTime('untimed')" data-i18n="timeOpen">مفتوح</button>
+                <button class="seg-choice" data-tc="5+0" onclick="setNgTime('5+0')">5+0</button>
+                <button class="seg-choice active" data-tc="10+0" onclick="setNgTime('10+0')">10+0</button>
+              </div>
+              <button class="calm-pill-cta" style="width:100%;" onclick="applyNewGame()" data-i18n="startMatchBtn">ابدأ المباراة</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sheet-backdrop" id="ask-coach-sheet" onclick="if(event.target===this) closeSheets()">
+          <div class="bottom-sheet">
+            <div class="sheet-grabber"></div>
+            <div class="sheet-header"><span class="sheet-title" data-i18n="askCoach">اسأل المدرب</span><button class="bare-icon-btn" style="width:34px;height:34px;" onclick="closeSheets()">✕</button></div>
+            <div class="sheet-body" id="ask-coach-body"></div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+<script>
+const state = {
+  screen: 'train', mode: 'light', lang: 'ar', palette: 'default', tablet: false,
+  railTab: 'openings', openingSide: 'white', selectedOpeningId: 'italian', selectedFoundationId: 'basics', selectedEndgameId: 'rook_pawn',
+  lessonMode: 'move', lessonDone: false, lessonQuizChoice: -1,
+  openStep: 2, openReplyShown: false,
+  endgameRefuted: false,
+  expMoveIdx: 0,
+  onboardPlacement: false, onboardDone: false,
+  puzzleLevel: 5, puzzleElo: 1640, puzzleMode: 'adaptive', puzzleStatus: 'prompt',
+  flashBucket: 'due', flashRevealed: false, flashHinted: false,
+  playStep: 0, ngSide: 'white', ngElo: 1200, ngTime: '10+0',
+  selectedBossIdx: 0, arenaHp: 75, arenaPost: false,
+  onlineSub: 'quick', onlineTc: '5+0',
+  linkedAccounts: false, selectedGameIdx: 0, revMoment: 0, revReplyShown: false, accOverlayOpen: true, takeawayOpen: false,
+  askCoachCtx: 'play', askCoachIdx: 0
+};
+
+const I18N = {
+  ar: {
+    navLearn: 'تعلّم', navPuzzles: 'ألغاز', navPlay: 'العب', navGames: 'مباريات',
+    tabFound: 'الأساسيات', tabOpen: 'الافتتاحيات', tabEnd: 'النهايات',
+    curRank: 'المستوى الحالي', nextRank: 'المستوى التالي',
+    lessonTitle: 'الشوكة المزدوجة بالحصان',
+    showReplyBtn: 'اعرض الرد', hideReplyBtn: 'أعد الوضع', nextMoveBtn: 'النقلة التالية', retryBtn: 'حاول مجدداً',
+    endgameTitle: 'نهايات الرخ والبيدق · لوسينا', explorerTitle: 'مستكشف الشجرة',
+    onboardHeader: 'أهلاً بك في ChessMind',
+    flashTitle: 'بطاقات أخطائك', fbDue: 'أخطاء (3)', fbUnsure: 'غير متأكد (2)', fbMastered: 'متقن (9)',
+    radarTitle: 'رادار نقاط الضعف',
+    playBot: 'ضد البوت', playBoss: 'حراس الملك', playOnline: 'أونلاين',
+    toolNew: 'جديد', toolHint: 'تلميح', toolUndo: 'تراجع', askCoach: 'اسأل المدرب',
+    arenaSummaryBtn: 'النتيجة', arenaVictory: 'انتصار الحارس', arenaPostCopy: 'أحسنت في كسر حصون الفارس الداهية بدون خسارة أي قطعة.',
+    continueBtn: 'متابعة', arenaAbility1: 'ضربة الحارس (-25 HP)', arenaFinish: 'إنهاء الجولة',
+    onQuick: 'مباراة سريعة', onFriends: 'الأصدقاء والأندية',
+    takeawayChip: 'الخلاصة', summaryChip: 'الدقة', accLabel: 'الدقة الكلية',
+    startKeyMoment: 'ابدأ بأهم لحظة', nextMomentBtn: 'اللحظة التالية',
+    takeawayTitle: 'ملخص ما بعد المباراة: حماية الوسط', drillMistakesBtn: 'درّب أخطاء هذه المباراة',
+    profileTitle: 'الملف والرتب', settingsTitle: 'الحساب والإعدادات',
+    advTitle: 'خيارات متقدمة', advBody: 'السيرفر السحابي (Cloud Server)، نموذج المدرب الذكي (AI Model)، وتشخيص محرك Stockfish / NNUE (Diagnostics).',
+    puzzleModeSheetTitle: 'نمط الألغاز', newGameTitle: 'مباراة جديدة', sideLbl: 'الجانب', sideWhite: 'أبيض', sideRand: 'عشوائي', sideBlack: 'أسود',
+    botEloLbl: 'تقييم البوت', timeLbl: 'الوقت', timeOpen: 'مفتوح', startMatchBtn: 'ابدأ المباراة'
+  },
+  en: {
+    navLearn: 'Learn', navPuzzles: 'Puzzles', navPlay: 'Play', navGames: 'Games',
+    tabFound: 'Foundations', tabOpen: 'Openings', tabEnd: 'Endgames',
+    curRank: 'Current Rank', nextRank: 'Next Rank',
+    lessonTitle: 'The Knight Royal Fork',
+    showReplyBtn: 'Show Reply', hideReplyBtn: 'Reset', nextMoveBtn: 'Next Move', retryBtn: 'Retry',
+    endgameTitle: 'Rook & Pawn · Lucena Bridge', explorerTitle: 'Opening Explorer',
+    onboardHeader: 'Welcome to ChessMind',
+    flashTitle: 'Mistake Flashcards', fbDue: 'Due (3)', fbUnsure: 'Unsure (2)', fbMastered: 'Mastered (9)',
+    radarTitle: 'Weakness Radar',
+    playBot: 'vs Bot', playBoss: "King's Guardians", playOnline: 'Online',
+    toolNew: 'New', toolHint: 'Hint', toolUndo: 'Undo', askCoach: 'Ask Coach',
+    arenaSummaryBtn: 'Summary', arenaVictory: 'Guardian Defeated', arenaPostCopy: 'You broke through Royal Gambit cleanly without losing material.',
+    continueBtn: 'Continue', arenaAbility1: 'Boss Strike (-25 HP)', arenaFinish: 'Finish Battle',
+    onQuick: 'Quick Match', onFriends: 'Friends & Clubs',
+    takeawayChip: 'Takeaway', summaryChip: 'Accuracy', accLabel: 'Accuracy',
+    startKeyMoment: 'Start Key Moment', nextMomentBtn: 'Next Moment',
+    takeawayTitle: 'Post-Game Takeaway: Center Defense', drillMistakesBtn: 'Drill Mistakes from This Game',
+    profileTitle: 'Profile & Ranks', settingsTitle: 'Account & Settings',
+    advTitle: 'Advanced Options', advBody: 'Cloud Server endpoint, AI Coach Model selection, and Stockfish / NNUE Diagnostics.',
+    puzzleModeSheetTitle: 'Puzzle Mode', newGameTitle: 'New Game', sideLbl: 'Side', sideWhite: 'White', sideRand: 'Random', sideBlack: 'Black',
+    botEloLbl: 'Bot Rating', timeLbl: 'Time Control', timeOpen: 'Untimed', startMatchBtn: 'Start Match'
+  }
+};
+
+/* =========================================================
+   Board Helper
+   ========================================================= */
+function pieceSvg(code, x, y, sq) {
+  const isW = code[0] === 'w', type = code[1];
+  const fill = isW ? '#FAF8F4' : '#1E232B', stroke = isW ? '#1D222A' : '#0A0C10', detail = isW ? '#1D222A' : '#D5DCE6', s = sq / 45;
+  let inner = '';
+  if (type === 'P') inner = `<circle cx="22.5" cy="14" r="5" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><path d="M16 33c1-6 3.5-9 6.5-9s5.5 3 6.5 9H16z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/><rect x="13" y="33" width="19" height="4" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  else if (type === 'R') inner = `<path d="M13 11h4v3h3.5v-3h4v3H28v-3h4v7l-2.5 2.5v11.5h-14V20.5L13 18v-7z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/><rect x="12.5" y="32" width="20" height="4.5" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  else if (type === 'N') inner = `<path d="M14 33c1-7 4-11 7-13l-3 1c-2.5.5-4.5-1-4-3 .5-2.5 4.5-6.5 9-7.5l2-2 1.5 2.5c3.5 1 6 5.5 6 11.5V33H14z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/><circle cx="19.5" cy="15.5" r="1.2" fill="${detail}"/><rect x="12.5" y="33" width="20" height="4" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  else if (type === 'B') inner = `<circle cx="22.5" cy="9.5" r="2.3" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M22.5 12c-4.8 3.5-6.5 8.5-4.5 14h9c2-5.5.3-10.5-4.5-14z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/><path d="M19.5 18.5l6 6M25.5 18.5l-6 6" stroke="${detail}" stroke-width="1.4" stroke-linecap="round"/><path d="M15 26h15l1 6H14l1-6z" fill="${fill}" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round"/><rect x="12.5" y="32.5" width="20" height="4" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  else if (type === 'Q') inner = `<circle cx="11" cy="14" r="2" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><circle cx="16.5" cy="10.5" r="2" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><circle cx="22.5" cy="9.5" r="2.1" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><circle cx="28.5" cy="10.5" r="2" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><circle cx="34" cy="14" r="2" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><path d="M12 16l4.5 9 1.5-11 4.5 10 4.5-10 1.5 11 4.5-9-2.5 16h-16L12 16z" fill="${fill}" stroke="${stroke}" stroke-width="1.7" stroke-linejoin="round"/><rect x="13" y="32.5" width="19" height="4" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  else if (type === 'K') inner = `<path d="M22.5 7v6M19.5 10h6" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/><path d="M15 28c-3-4-2.5-10 2-11.5 2.5-.8 4.5 1 5.5 2.5 1-1.5 3-3.3 5.5-2.5 4.5 1.5 5 7.5 2 11.5H15z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/><rect x="13.5" y="28.5" width="18" height="4" rx="1.2" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/><rect x="12.5" y="33" width="20" height="4" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  return `<g class="piece-g" transform="translate(${x},${y}) scale(${s})">${inner}</g>`;
+}
+function sqToXY(sqName, size) {
+  const f = sqName.charCodeAt(0) - 97, r = 8 - parseInt(sqName[1], 10), step = size / 8;
+  return { x: f * step, y: r * step, cx: (f + 0.5) * step, cy: (r + 0.5) * step, step };
+}
+function renderBoard(id, { pieces, arrows = [], highlightSquares = [], pulseSquare = null, pulseColor = 'var(--primary)' }) {
+  const el = document.getElementById(id); if (!el) return;
+  const size = 360, sq = size / 8; let rects = '';
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    const isL = (r + f) % 2 === 0, name = String.fromCharCode(97 + f) + (8 - r);
+    rects += `<rect x="${f*sq}" y="${r*sq}" width="${sq}" height="${sq}" fill="${isL ? 'var(--board-light)' : 'var(--board-dark)'}"/>`;
+    if (highlightSquares.includes(name)) rects += `<rect x="${f*sq}" y="${r*sq}" width="${sq}" height="${sq}" fill="rgba(212,161,62,0.34)"/>`;
+    if (f === 0) rects += `<text x="3" y="${r*sq + 11}" font-size="9" font-weight="700" fill="${isL ? 'var(--board-coord)' : 'rgba(255,255,255,0.78)'}">${8-r}</text>`;
+    if (r === 7) rects += `<text x="${f*sq + sq - 8}" y="${size - 4}" font-size="9" font-weight="700" fill="${isL ? 'var(--board-coord)' : 'rgba(255,255,255,0.78)'}">${String.fromCharCode(97+f)}</text>`;
+  }
+  const pulse = pulseSquare ? (() => { const p = sqToXY(pulseSquare, size); return `<circle class="landing-pulse" cx="${p.cx}" cy="${p.cy}" r="${sq*0.42}" fill="none" stroke="${pulseColor}" stroke-width="3"/>`; })() : '';
+  let piecesSvg = '';
+  for (const [pos, code] of Object.entries(pieces)) { const { x, y } = sqToXY(pos, size); piecesSvg += pieceSvg(code, x, y, sq); }
+  let arrowsSvg = '';
+  arrows.forEach((a, i) => {
+    const fr = sqToXY(a.from, size), to = sqToXY(a.to, size), c = a.color || 'var(--primary)', mid = `${id}-ah-${i}`;
+    arrowsSvg += `<defs><marker id="${mid}" markerWidth="5" markerHeight="5" refX="3.5" refY="2.5" orient="auto"><polygon points="0 0, 5 2.5, 0 5" fill="${c}" /></marker></defs><line x1="${fr.cx}" y1="${fr.cy}" x2="${to.cx}" y2="${to.cy}" stroke="${c}" stroke-width="5.2" stroke-linecap="round" opacity="0.86" marker-end="url(#${mid})" />`;
+  });
+  el.innerHTML = `<svg class="board-svg" viewBox="0 0 ${size} ${size}">${rects}${pulse}${piecesSvg}${arrowsSvg}</svg>`;
+}
+const BASE_W = { a1:'wR',b1:'wN',c1:'wB',d1:'wQ',e1:'wK',f1:'wB',g1:'wN',h1:'wR', a2:'wP',b2:'wP',c2:'wP',d2:'wP',e2:'wP',f2:'wP',g2:'wP',h2:'wP' };
+const BASE_B = { a8:'bR',b8:'bN',c8:'bB',d8:'bQ',e8:'bK',f8:'bB',g8:'bN',h8:'bR', a7:'bP',b7:'bP',c7:'bP',d7:'bP',e7:'bP',f7:'bP',g7:'bP',h7:'bP' };
+function makePos(ch) { const p = { ...BASE_W, ...BASE_B }; for (const [k, v] of Object.entries(ch)) { if (v === null) delete p[k]; else p[k] = v; } return p; }
+
+/* =========================================================
+   1. /train + Pickers
+   ========================================================= */
+const OPENINGS_CATALOG = {
+  white: {
+    yours: [{ id: 'italian', ar: 'الدفاع الإيطالي', en: 'Italian Game', pct: 72, nodes: 5 }, { id: 'london', ar: 'نظام لندن', en: 'London System', pct: 45, nodes: 4 }],
+    curated: [{ id: 'qg', ar: 'جامبيت الوزير', en: "Queen's Gambit", tagAr: 'صلب', tagEn: 'Solid', nodes: 5 }, { id: 'ruy', ar: 'روي لوبيز', en: 'Ruy Lopez', tagAr: 'تكتيكي', tagEn: 'Tactical', nodes: 5 }]
+  },
+  black: {
+    yours: [{ id: 'najdorf', ar: 'الصقلي نايدورف', en: 'Sicilian Najdorf', pct: 38, nodes: 5 }, { id: 'carokann', ar: 'دفاع كارو-كان', en: 'Caro-Kann Defense', pct: 64, nodes: 4 }],
+    curated: [{ id: 'kid', ar: 'دفاع الملك الهندي', en: "King's Indian", tagAr: 'هجومي', tagEn: 'Aggressive', nodes: 5 }, { id: 'french', ar: 'الدفاع الفرنسي', en: 'French Defense', tagAr: 'صلب', tagEn: 'Solid', nodes: 4 }]
+  }
+};
+const FOUNDATIONS_CHAPTERS = [
+  { id: 'basics', ar: 'الأساسيات', en: 'Foundations', eyebrowAr: 'المرحلة ١ · الأساسيات', eyebrowEn: 'STAGE 01 · FOUNDATIONS', nodes: 4 },
+  { id: 'tactics', ar: 'التكتيك', en: 'Tactics', eyebrowAr: 'المرحلة ٢ · التكتيك', eyebrowEn: 'STAGE 02 · TACTICS', nodes: 5 },
+  { id: 'strategy', ar: 'الاستراتيجية', en: 'Strategy', eyebrowAr: 'المرحلة ٣ · الاستراتيجية', eyebrowEn: 'STAGE 03 · STRATEGY', nodes: 4 }
+];
+const ENDGAME_CATEGORIES = [
+  { id: 'rook_pawn', ar: 'نهايات الرخ والبيدق', en: 'Rook & Pawn', nodes: 4 },
+  { id: 'king_pawn', ar: 'الملك والبيدق', en: 'King & Pawn', nodes: 4 },
+  { id: 'basic_mates', ar: 'الماتات الأساسية', en: 'Basic Mates', nodes: 3 },
+  { id: 'queen_rook', ar: 'الوزير ضد الرخ', en: 'Queen vs Rook', nodes: 4 },
+  { id: 'minor', ar: 'القطع الخفيفة', en: 'Minor Pieces', nodes: 4 }
+];
+function findOpeningMeta(id) {
+  for (const s of ['white', 'black']) for (const g of ['yours', 'curated']) { const h = OPENINGS_CATALOG[s][g].find(o => o.id === id); if (h) return { ...h, side: s }; }
+  return { id: 'italian', ar: 'الدفاع الإيطالي', en: 'Italian Game', side: 'white', nodes: 5 };
+}
+function nodeIconSvg(k) {
+  if (k === 'star') return '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+  if (k === 'trophy') return '<svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12v5a6 6 0 0 1-12 0V3zm-3 2h2v4H4a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1zm17 0h1a1 1 0 0 1 1 1v1a2 2 0 0 1-2 2h-1V5zm-9 12h2v3h4v2H7v-2h4v-3z"/></svg>';
+  return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6.5 7v10M17.5 7v10M3 9.5v5M21 9.5v5M6.5 12h11"/></svg>';
+}
+function renderTrainPath() {
+  const l = state.lang; let eb = '', ti = '', cnt = 4;
+  if (state.railTab === 'openings') {
+    const op = findOpeningMeta(state.selectedOpeningId);
+    eb = op.side === 'white' ? (l==='ar'?'الافتتاحيات · بالأبيض':'OPENINGS · WHITE') : (l==='ar'?'الافتتاحيات · بالأسود':'OPENINGS · BLACK');
+    ti = op[l]; cnt = op.nodes;
+  } else if (state.railTab === 'foundations') {
+    const ch = FOUNDATIONS_CHAPTERS.find(c => c.id === state.selectedFoundationId) || FOUNDATIONS_CHAPTERS[0];
+    eb = l==='ar'?ch.eyebrowAr:ch.eyebrowEn; ti = ch[l]; cnt = ch.nodes;
+  } else {
+    const eg = ENDGAME_CATEGORIES.find(c => c.id === state.selectedEndgameId) || ENDGAME_CATEGORIES[0];
+    eb = l==='ar'?'النهايات · تصنيف عملي':'ENDGAMES · CATEGORY'; ti = eg[l]; cnt = eg.nodes;
+  }
+  document.getElementById('rail-eyebrow').textContent = eb;
+  document.getElementById('rail-banner-title').textContent = ti;
+  const shifts = ['', 'shift-l', 'shift-r', '', 'shift-l'], icons = ['star', 'dumbbell', 'star', 'dumbbell', 'trophy'];
+  const startLbl = l==='ar'?'ابدأ':'START';
+  document.getElementById('tactile-path').innerHTML = Array.from({ length: cnt }, (_, i) => {
+    const st = i < 2 ? 'done' : i === 2 ? 'active' : 'future', ic = i === cnt - 1 ? 'trophy' : icons[i % icons.length];
+    return `<div class="path-node-wrap ${shifts[i%shifts.length]}">${st==='active'?`<div class="start-bubble">${startLbl}</div>`:''}<button class="tactile-node ${st}" ${st==='active'?'onclick="openActiveNode()"':''} aria-label="${st}">${nodeIconSvg(ic)}</button></div>`;
+  }).join('');
+}
+function openActiveNode() {
+  if (state.railTab === 'foundations') setScreen('lesson');
+  else if (state.railTab === 'endgames') setScreen('endgames');
+  else setScreen('openings');
+}
+function openCoursePicker() { renderCoursePickerBody(); openSheet('course-picker-sheet'); }
+function renderCoursePickerBody() {
+  const l = state.lang, titleEl = document.getElementById('picker-sheet-title'), bodyEl = document.getElementById('picker-sheet-body');
+  if (state.railTab === 'openings') {
+    titleEl.textContent = l==='ar'?'اختر الافتتاح':'Choose Opening';
+    const side = state.openingSide, cat = OPENINGS_CATALOG[side];
+    bodyEl.innerHTML = `
+      <div class="seg-two">
+        <button class="seg-choice ${side==='white'?'active':''}" onclick="state.openingSide='white';renderCoursePickerBody();">${l==='ar'?'بالأبيض':'White'}</button>
+        <button class="seg-choice ${side==='black'?'active':''}" onclick="state.openingSide='black';renderCoursePickerBody();">${l==='ar'?'بالأسود':'Black'}</button>
+      </div>
+      <div class="sheet-subhead">${l==='ar'?'افتتاحياتك':'Your Openings'}</div>
+      <div>${cat.yours.map(o => `<button class="sheet-row-btn" onclick="state.selectedOpeningId='${o.id}';closeSheets();renderTrainPath();"><span style="flex:1;display:flex;flex-direction:column;gap:4px;"><span style="font-size:13.5px;font-weight:700;">${o[l]}</span><span class="thin-prog"><span class="thin-prog-fill" style="width:${o.pct}%"></span></span></span><span class="setting-val">${o.pct}%</span></button>`).join('')}</div>
+      <div class="sheet-subhead">${l==='ar'?'افتتاحيات مقترحة':'Explore Curated Openings'}</div>
+      <div>${cat.curated.map(o => `<button class="sheet-row-btn" onclick="state.selectedOpeningId='${o.id}';closeSheets();renderTrainPath();"><span style="font-size:13.5px;font-weight:700;">${o[l]}</span><span class="style-tag">${l==='ar'?o.tagAr:o.tagEn}</span></button>`).join('')}</div>
+      <div class="quiet-link-row">
+        <button class="quiet-link-btn" onclick="closeSheets();setScreen('games');">${l==='ar'?'ابنِ من مبارياتك':'Build from My Games'}</button>
+        <button class="quiet-link-btn" onclick="closeSheets();setScreen('explorer');">${l==='ar'?'استكشف الشجرة':'Opening Explorer'}</button>
+      </div>`;
+  } else if (state.railTab === 'foundations') {
+    titleEl.textContent = l==='ar'?'فصول الأساسيات':'Foundations Chapters';
+    bodyEl.innerHTML = FOUNDATIONS_CHAPTERS.map(c => `<button class="sheet-row-btn" onclick="state.selectedFoundationId='${c.id}';closeSheets();renderTrainPath();"><span><div style="font-size:13.5px;font-weight:700;">${c[l]}</div><div style="font-size:11.5px;color:var(--text-muted);">${l==='ar'?c.eyebrowAr:c.eyebrowEn}</div></span>${state.selectedFoundationId===c.id?'<span class="setting-val">✓</span>':''}</button>`).join('');
+  } else {
+    titleEl.textContent = l==='ar'?'تصنيفات النهايات (٥)':'Endgame Categories (5)';
+    bodyEl.innerHTML = ENDGAME_CATEGORIES.map(c => `<button class="sheet-row-btn" onclick="state.selectedEndgameId='${c.id}';closeSheets();renderTrainPath();"><span style="font-size:13.5px;font-weight:700;">${c[l]}</span>${state.selectedEndgameId===c.id?'<span class="setting-val">✓</span>':''}</button>`).join('');
+  }
+}
+
+/* =========================================================
+   2. Lesson Player
+   ========================================================= */
+function renderLesson() {
+  const l = state.lang;
+  const row = document.getElementById('lesson-flush-row'), strip = document.getElementById('lesson-flush-strip'), area = document.getElementById('lesson-bottom-area');
+  row.classList.remove('ok-tint');
+  if (state.lessonMode === 'move') {
+    document.getElementById('lesson-prog').style.width = state.lessonDone ? '100%' : '50%';
+    if (state.lessonDone) {
+      row.classList.add('ok-tint');
+      renderBoard('lesson-board-wrap', { pieces: { g1:'wK', e7:'wN', d1:'wQ', g8:'bK', c8:'bQ', a8:'bR', f7:'bP', g7:'bP', h7:'bP' }, arrows: [{ from:'e7', to:'g8', color:'var(--primary)' }, { from:'e7', to:'c8', color:'var(--primary)' }], pulseSquare: 'e7' });
+      strip.textContent = l==='ar'?'ممتاز! الحصان هاجم الملك والوزير معاً في نقلة واحدة.':'Excellent! The knight attacked both King and Queen in one move.';
+      area.innerHTML = `<div class="open-cta-area"><button class="calm-pill-cta" onclick="state.lessonDone=false;state.lessonMode='quiz';renderLesson();">${l==='ar'?'التالي: سؤال سريع':'Next: Quick Quiz'}</button></div>`;
+    } else {
+      renderBoard('lesson-board-wrap', { pieces: { g1:'wK', d5:'wN', d1:'wQ', g8:'bK', c8:'bQ', a8:'bR', f7:'bP', g7:'bP', h7:'bP' }, arrows: [{ from:'d5', to:'e7', color:'var(--gold)' }], pulseSquare: 'd5', pulseColor: 'var(--gold)' });
+      strip.textContent = l==='ar'?'حرّك الحصان ليصنع شوكة مزدوجة على الملك والوزير.':'Move the knight to fork both the Black King and Queen.';
+      area.innerHTML = `<div class="open-cta-area"><button class="calm-pill-cta" onclick="setTimeout(()=>{state.lessonDone=true;renderLesson();},150);">${l==='ar'?'نفّذ 1. Ne7+':'Play 1. Ne7+'}</button></div>`;
+    }
+  } else {
+    document.getElementById('lesson-prog').style.width = '80%';
+    renderBoard('lesson-board-wrap', { pieces: { g1:'wK', e7:'wN', g8:'bK', c8:'bQ', f7:'bP', g7:'bP' }, arrows: [{ from:'e7', to:'g8', color:'var(--primary)' }], highlightSquares: ['e7','g8','c8'] });
+    strip.textContent = l==='ar'?'ما القطعة التي تستطيع تنفيذ هذه الشوكة فوق البيادق؟':'Which piece can jump over pawns to deliver this fork?';
+    const opts = l==='ar' ? ['الحصان (Knight)', 'الفيل (Bishop)', 'الرخ (Rook)'] : ['Knight', 'Bishop', 'Rook'];
+    area.innerHTML = `<div class="quiz-options">${opts.map((o, i) => `<button class="quiz-choice ${state.lessonQuizChoice===i&&i===0?'correct':''}" onclick="state.lessonQuizChoice=${i};renderLesson();">${o}</button>`).join('')}</div>`;
+  }
+}
+
+/* =========================================================
+   3. Openings Trainer & 4. Endgames Trainer
+   ========================================================= */
+const OPEN_STEPS = [
+  { pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP' }), arrows: [{ from:'e2', to:'e4', color:'var(--primary)' }], hl: ['e4','e5'], pulse: 'e4', copy: { ar:'سيطر على الوسط بـ e4 وافتح الطريق للفيل والوزير.', en:'Claim the center with e4 and free your bishop and queen.' } },
+  { pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, f3:'wN', b8:null, c6:'bN' }), arrows: [{ from:'f3', to:'e5', color:'var(--gold)' }], hl: ['f3','c6'], pulse: 'f3', copy: { ar:'الحصان يضغط على e5 والخصم يدافع بحصانه من c6.', en:'Your knight pressures e5 while Black defends from c6.' } },
+  { pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, f3:'wN', b8:null, c6:'bN', f1:null, c4:'wB', f8:null, c5:'bB' }), arrows: [{ from:'c4', to:'f7', color:'var(--primary)' }, { from:'d8', to:'g5', color:'var(--coral)' }], hl: ['c4','c5'], pulse: 'c4', copy: { ar:'العب النقلة التي تعلّمتها — وتجنب Ng5 لأن وزير d8 يراقبها.', en:'Play the move you learned — avoid Ng5 because the d8 queen covers it.' } },
+  { pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, f3:'wN', b8:null, c6:'bN', f1:null, c4:'wB', f8:null, c5:'bB', c2:null, c3:'wP' }), arrows: [{ from:'d2', to:'d4', color:'var(--primary)' }], hl: ['c2','c3'], pulse: 'c3', copy: { ar:'نقلة c3 الهادئة تدعم d4 وتبني مركزاً صلباً.', en:'Calm c3 prepares d4 to build a solid center.' } }
+];
+function renderOpeningsScreen() {
+  const l = state.lang, op = findOpeningMeta(state.selectedOpeningId);
+  document.getElementById('open-bare-title').textContent = op[l];
+  const s = OPEN_STEPS[state.openStep], row = document.getElementById('open-flush-row'), strip = document.getElementById('open-flush-strip'), replyBtn = document.getElementById('open-show-reply');
+  if (state.openReplyShown) {
+    row.classList.add('refute-tint');
+    renderBoard('open-board-wrap', { pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, b8:null, c6:'bN', f1:null, c4:'wB', f8:null, c5:'bB', d8:null, g5:'bQ' }), arrows: [{ from:'d8', to:'g5', color:'var(--coral)' }], highlightSquares: ['d8','g5'], pulseSquare: 'g5', pulseColor: 'var(--coral)' });
+    strip.textContent = l==='ar'?'الخصم يلتقط حصان g5 بالوزير فوراً. الأفضل اللعب بهدوء بـ c3.':'Black captures the undefended g5 knight immediately. Play c3 calmly instead.';
+    replyBtn.textContent = I18N[l].hideReplyBtn;
+  } else {
+    row.classList.remove('refute-tint');
+    renderBoard('open-board-wrap', { pieces: s.pieces, arrows: s.arrows, highlightSquares: s.hl, pulseSquare: s.pulse });
+    strip.textContent = s.copy[l]; replyBtn.textContent = I18N[l].showReplyBtn;
+  }
+  document.getElementById('open-primary-cta').textContent = state.openStep === OPEN_STEPS.length - 1 ? (l==='ar'?'جرّب في العب':'Try in Play') : I18N[l].nextMoveBtn;
+}
+function toggleOpenReply() {
+  if (state.openReplyShown) { state.openReplyShown = false; renderOpeningsScreen(); return; }
+  renderBoard('open-board-wrap', { pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, g5:'wN', b8:null, c6:'bN', f1:null, c4:'wB', f8:null, c5:'bB' }), arrows: [{ from:'f3', to:'g5', color:'var(--gold)' }], pulseSquare: 'g5', pulseColor: 'var(--gold)' });
+  setTimeout(() => { if (state.screen === 'openings') { state.openReplyShown = true; renderOpeningsScreen(); } }, 150);
+}
+function handleOpenPrimary() {
+  state.openReplyShown = false;
+  if (state.openStep < OPEN_STEPS.length - 1) { state.openStep++; renderOpeningsScreen(); } else setScreen('play');
+}
+
+function renderEndgameScreen() {
+  const l = state.lang, row = document.getElementById('endgame-flush-row'), strip = document.getElementById('endgame-flush-strip'), btn = document.getElementById('endgame-reply-btn');
+  if (state.endgameRefuted) {
+    row.classList.add('refute-tint');
+    renderBoard('endgame-board-wrap', { pieces: { e8:'wK', e7:'wP', f1:'wR', a2:'bR', f7:'bK' }, arrows: [{ from:'a2', to:'a8', color:'var(--coral)' }], pulseSquare: 'a8', pulseColor: 'var(--coral)' });
+    strip.textContent = l==='ar'?'التسرع بـ Kf7 يسمح للرخ بالكش المستمر من الخلف! اصنع الجسر بـ Rf4 أولاً.':'Rushing Kf7 allows endless checks from behind! Build the bridge with Rf4 first.';
+    btn.textContent = I18N[l].hideReplyBtn;
+  } else {
+    row.classList.remove('refute-tint');
+    renderBoard('endgame-board-wrap', { pieces: { e8:'wK', e7:'wP', f1:'wR', a2:'bR', g7:'bK' }, arrows: [{ from:'f1', to:'f4', color:'var(--primary)' }, { from:'a2', to:'a8', color:'var(--coral)' }], pulseSquare: 'f4' });
+    strip.textContent = l==='ar'?'خطة لوسينا: ضع الرخ في الصف الرابع (Rf4) ليصد كشات الخصم عند خروج الملك.':'Lucena Plan: lift the rook to the 4th rank (Rf4) to shield your king from checks.';
+    btn.textContent = I18N[l].showReplyBtn;
+  }
+}
+function toggleEndgameReply() {
+  if (state.endgameRefuted) { state.endgameRefuted = false; renderEndgameScreen(); return; }
+  setTimeout(() => { if (state.screen === 'endgames') { state.endgameRefuted = true; renderEndgameScreen(); } }, 150);
+}
+
+/* =========================================================
+   5. Opening Explorer & 6. Onboarding/Placement
+   ========================================================= */
+const EXP_CANDIDATES = [
+  { san: '3. Bc4', pct: '48%', w: 42, d: 30, l: 28, pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, f3:'wN', b8:null, c6:'bN', f1:null, c4:'wB' }), arrow: { from:'f1', to:'c4' }, line: { ar: 'الافتتاح الإيطالي · 3. Bc4', en: 'Italian Game · 3. Bc4' } },
+  { san: '3. Bb5', pct: '39%', w: 44, d: 32, l: 24, pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, f3:'wN', b8:null, c6:'bN', f1:null, b5:'wB' }), arrow: { from:'f1', to:'b5' }, line: { ar: 'روي لوبيز · 3. Bb5', en: 'Ruy Lopez · 3. Bb5' } },
+  { san: '3. d4', pct: '13%', w: 39, d: 29, l: 32, pieces: makePos({ e2:null, e4:'wP', e7:null, e5:'bP', g1:null, f3:'wN', b8:null, c6:'bN', d2:null, d4:'wP' }), arrow: { from:'d2', to:'d4' }, line: { ar: 'الافتتاح الاسكتلندي · 3. d4', en: 'Scotch Game · 3. d4' } }
+];
+function renderExplorer() {
+  const l = state.lang, cur = EXP_CANDIDATES[state.expMoveIdx];
+  renderBoard('explorer-board-wrap', { pieces: cur.pieces, arrows: [{ ...cur.arrow, color: 'var(--primary)' }], pulseSquare: cur.arrow.to });
+  document.getElementById('explorer-line-name').textContent = cur.line[l];
+  document.getElementById('explorer-rows').innerHTML = EXP_CANDIDATES.map((c, i) => `
+    <button class="exp-row" onclick="state.expMoveIdx=${i};renderExplorer();">
+      <span class="exp-san" style="${i===state.expMoveIdx?'color:var(--primary-text);':''}">${c.san}</span>
+      <span class="exp-bar">
+        <span style="width:${c.w}%;background:#0B7857;"></span>
+        <span style="width:${c.d}%;background:#9AA3B0;"></span>
+        <span style="width:${c.l}%;background:#26313E;"></span>
+      </span>
+      <span class="exp-pct">${c.pct}</span>
+    </button>`).join('');
+}
+
+function renderOnboarding() {
+  const l = state.lang, el = document.getElementById('onboard-content');
+  document.getElementById('onboard-toggle-btn').textContent = state.onboardPlacement ? (l==='ar'?'الترحيب':'Welcome') : (l==='ar'?'اختبار 30 ثانية':'30s Placement');
+  if (!state.onboardPlacement) {
+    el.innerHTML = `<div class="onboard-wrap">
+      <div class="brand-emblem-lg"><svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 4.2L12 8l-2.4-1.8L12 2zm-5 8h10l-1.5 7H8.5L7 10zm-1 9h12v2H6v-2z"/></svg></div>
+      <div style="font-size:21px;font-weight:700;">ChessMind</div>
+      <div style="font-size:13.5px;color:var(--text-muted);line-height:1.5;max-width:290px;">${l==='ar'?'تدرّب بهدوء على الافتتاحيات والألغاز ومراجعة مبارياتك مع مدرب ذكي صافي.':'Calm, board-first training for openings, tactics, and Stockfish game review.'}</div>
+      <button class="calm-pill-cta" style="width:100%;max-width:280px;" onclick="setScreen('train')">${l==='ar'?'ابدأ بدون حساب':'Continue as Guest'}</button>
+      <button class="calm-tonal-btn" style="width:100%;max-width:280px;" onclick="state.onboardPlacement=true;renderOnboarding();">${l==='ar'?'تسجيل / اختبار تحديد المستوى':'Sign In / 30s Placement'}</button>
+    </div>`;
+  } else {
+    el.innerHTML = `<div class="board-screen-layout">
+      <div class="board-stack"><div class="board-edge" id="onboard-board-wrap"></div></div>
+      <div class="tablet-side-panel">
+        <div class="flush-strip-row"><div class="flush-strip-text">${state.onboardDone?(l==='ar'?'تم ضبط مستواك: متوسط (1250 Elo)':'Calibrated: Intermediate (1250 Elo)'):(l==='ar'?'اختبار سريع (1/2): الأبيض يكسب مات في نقلة.':'Quick Placement (1/2): White mates in 1.')}</div></div>
+        <div class="open-cta-area">
+          <button class="calm-pill-cta" onclick="if(!state.onboardDone){state.onboardDone=true;renderOnboarding();}else{setScreen('train');}">${state.onboardDone?(l==='ar'?'ابدأ المسار':'Start Path'):(l==='ar'?'نفّذ Qh7#':'Play Qh7#')}</button>
+        </div>
+      </div>
+    </div>`;
+    renderBoard('onboard-board-wrap', state.onboardDone
+      ? { pieces: { g1:'wK', h7:'wQ', c4:'wB', g8:'bK', f7:'bP', g7:'bP' }, arrows: [{ from:'c4', to:'h7', color:'var(--primary)' }], pulseSquare: 'h7' }
+      : { pieces: { g1:'wK', h5:'wQ', c4:'wB', g8:'bK', f7:'bP', g7:'bP', h7:'bP' }, arrows: [], pulseSquare: 'h5', pulseColor: 'var(--gold)' });
+  }
+}
+
+/* =========================================================
+   7. /puzzles + 8. Mistake Flashcards + 9. Weakness Radar
+   ========================================================= */
+const PUZZLE_MODES = [
+  { id: 'adaptive', ar: 'ألغاز متدرجة', en: 'Adaptive', shortAr: 'متدرجة', shortEn: 'Adaptive' },
+  { id: 'daily', ar: 'لغز اليوم', en: 'Daily Puzzle', shortAr: 'لغز اليوم', shortEn: 'Daily' },
+  { id: 'flashcards', ar: 'بطاقات أخطائك', en: 'Mistake Flashcards', shortAr: 'أخطاؤك', shortEn: 'Flashcards' },
+  { id: 'rush', ar: 'اندفاع الألغاز', en: 'Puzzle Rush', shortAr: 'اندفاع', shortEn: 'Rush' },
+  { id: 'radar', ar: 'رادار نقاط الضعف', en: 'Weakness Radar', shortAr: 'رادار', shortEn: 'Radar' }
+];
+function renderPuzzlesScreen() {
+  const l = state.lang, mm = PUZZLE_MODES.find(m => m.id === state.puzzleMode) || PUZZLE_MODES[0];
+  document.getElementById('puzzle-elo').textContent = state.puzzleElo;
+  document.getElementById('puzzle-lv-label').textContent = l==='ar'?`مستوى ${state.puzzleLevel}`:`Lv ${state.puzzleLevel}`;
+  document.getElementById('puzzle-mode-label').textContent = l==='ar'?mm.shortAr:mm.shortEn;
+  const row = document.getElementById('puzzle-flush-row'), strip = document.getElementById('puzzle-flush-strip'), cta = document.getElementById('puzzle-cta-area');
+  row.classList.remove('refute-tint', 'ok-tint');
+  const pr = { c1:'wR',e1:'wR',d3:'wQ',g1:'wK',d5:'wN',a2:'wP',b2:'wP',c3:'wP',f2:'wP',g2:'wP',h2:'wP', a8:'bR',f8:'bR',c8:'bQ',g8:'bK',a7:'bP',b7:'bP',e5:'bP',f7:'bP',g7:'bP',h7:'bP' };
+  const sv = { ...pr, d5:null, e7:'wN' }, rp = { ...pr, d3:null, d4:'wQ', a8:null, d8:'bR' };
+  if (state.puzzleStatus === 'prompt') {
+    renderBoard('puzzle-board-wrap', { pieces: pr, highlightSquares: ['d5'] });
+    strip.textContent = l==='ar'?'الأبيض يلعب — ابحث عن الشوكة الحاسمة.':'White to play — find the decisive fork.';
+    cta.innerHTML = `<button class="calm-tonal-btn" onclick="state.puzzleStatus='wrong';renderPuzzlesScreen();">${l==='ar'?'جرّب خطأ':'Test Wrong'}</button><button class="calm-pill-cta" onclick="state.puzzleStatus='solved';state.puzzleElo+=14;renderPuzzlesScreen();">${l==='ar'?'نفّذ النقلة':'Play Best Move'}</button>`;
+  } else if (state.puzzleStatus === 'solved') {
+    row.classList.add('ok-tint');
+    renderBoard('puzzle-board-wrap', { pieces: sv, arrows: [{ from:'e7', to:'g8' }, { from:'e7', to:'c8' }], pulseSquare: 'e7' });
+    strip.textContent = l==='ar'?'أحسنت! 1. Ne7+ تكش الملك وتكسب الوزير (+14 Elo).':'Well played! 1. Ne7+ forks King and Queen (+14 Elo).';
+    cta.innerHTML = `<button class="calm-pill-cta" onclick="state.puzzleStatus='prompt';renderPuzzlesScreen();">${l==='ar'?'اللغز التالي':'Next Puzzle'}</button>`;
+  } else if (state.puzzleStatus === 'wrong') {
+    row.classList.add('refute-tint');
+    renderBoard('puzzle-board-wrap', { pieces: pr, arrows: [{ from:'d3', to:'d4', color:'var(--coral)' }], pulseSquare: 'd4', pulseColor: 'var(--coral)' });
+    strip.textContent = l==='ar'?'نقلة غير دقيقة. اضغط «اعرض الرد» لترى دفاع الخصم.':'Inaccurate move. Tap Show Reply to see Black’s defense.';
+    cta.innerHTML = `<button class="calm-tonal-btn" onclick="setTimeout(()=>{state.puzzleStatus='replied';renderPuzzlesScreen();},150);">${l==='ar'?'اعرض الرد':'Show Reply'}</button><button class="calm-pill-cta" onclick="state.puzzleStatus='prompt';renderPuzzlesScreen();">${l==='ar'?'حاول مجدداً':'Retry'}</button>`;
+  } else {
+    row.classList.add('refute-tint');
+    renderBoard('puzzle-board-wrap', { pieces: rp, arrows: [{ from:'a8', to:'d8', color:'var(--coral)' }], pulseSquare: 'd8', pulseColor: 'var(--coral)' });
+    strip.textContent = l==='ar'?'بعد 1. Qd4? يربط الخصم بـ ...Rd8 ويدافع عن كل شيء.':'After 1. Qd4? Black pins with ...Rd8 and defends everything.';
+    cta.innerHTML = `<button class="calm-pill-cta" onclick="state.puzzleStatus='prompt';renderPuzzlesScreen();">${l==='ar'?'حاول مجدداً':'Try Again'}</button>`;
+  }
+}
+function stepPuzzleLevel(d) { state.puzzleLevel = Math.max(1, Math.min(10, state.puzzleLevel + d)); renderPuzzlesScreen(); }
+function renderPuzzleModeSheet() {
+  const l = state.lang;
+  document.getElementById('puzzle-mode-body').innerHTML = PUZZLE_MODES.map((m, i) => `
+    <button class="sheet-row-btn" onclick="closeSheets();if('${m.id}'==='flashcards'){setScreen('flashcards');}else if('${m.id}'==='radar'){setScreen('radar');}else{state.puzzleMode='${m.id}';state.puzzleStatus='prompt';renderPuzzlesScreen();}">
+      <span style="font-size:13.5px;font-weight:700;">${i+1}. ${m[l]}</span>
+      ${state.puzzleMode===m.id?'<span class="setting-val">✓</span>':''}
+    </button>`).join('');
+}
+
+function setFlashBucket(b) { state.flashBucket = b; state.flashRevealed = false; state.flashHinted = false; document.querySelectorAll('[data-fb]').forEach(el => el.classList.toggle('active', el.dataset.fb === b)); renderFlashcards(); }
+function renderFlashcards() {
+  const l = state.lang, row = document.getElementById('flash-flush-row'), strip = document.getElementById('flash-flush-strip'), cta = document.getElementById('flash-cta-area');
+  row.classList.remove('ok-tint');
+  const baseP = { c1:'wR',e1:'wR',d3:'wQ',g1:'wK',d5:'wN',a2:'wP',b2:'wP',c3:'wP',f2:'wP',g2:'wP',h2:'wP', a8:'bR',f8:'bR',c8:'bQ',g8:'bK',a7:'bP',b7:'bP',e5:'bP',f7:'bP',g7:'bP',h7:'bP' };
+  if (state.flashRevealed) {
+    row.classList.add('ok-tint');
+    renderBoard('flash-board-wrap', { pieces: { ...baseP, d5:null, e7:'wN' }, arrows: [{ from:'d5', to:'e7' }], pulseSquare: 'e7' });
+    strip.textContent = l==='ar'?'الحل: 19. Ne7+! شوكة تكش الملك وتأخذ الوزير.':'Solution: 19. Ne7+! forks King and Queen.';
+    cta.innerHTML = `<button class="calm-pill-cta" onclick="state.flashRevealed=false;state.flashHinted=false;renderFlashcards();">${l==='ar'?'البطاقة التالية':'Next Card'}</button>`;
+  } else {
+    // NO centipawn or arrow spoilers before revealing/playing!
+    renderBoard('flash-board-wrap', { pieces: baseP, arrows: [], highlightSquares: state.flashHinted ? ['d5'] : [] });
+    strip.textContent = state.flashHinted
+      ? (l==='ar'?'تلميح: استخدم الحصان (Knight) لتهديد مربعين مهمين معاً.':'Hint: Use your Knight to threaten two key targets at once.')
+      : (l==='ar'?'من مباراتك ضد كريم (نقلة 19): العب النقلة الأفضل بدون كشف الحل.':'From your game vs Karim (Move 19): find the missed tactic.');
+    cta.innerHTML = `<button class="calm-tonal-btn" onclick="state.flashHinted=true;renderFlashcards();">${l==='ar'?'تلميح قطعة':'Piece Hint'}</button><button class="calm-pill-cta" onclick="state.flashRevealed=true;renderFlashcards();">${l==='ar'?'اكشف الحل':'Show Answer'}</button>`;
+  }
+}
+
+function renderRadar() {
+  const l = state.lang;
+  const items = [
+    { ar: 'الشوكة (Forks)', en: 'Knight Forks', pct: 48, color: 'var(--coral)' },
+    { ar: 'مات الصف الأخير (Back-Rank)', en: 'Back-Rank Mates', pct: 62, color: 'var(--gold)' },
+    { ar: 'الربط (Pins)', en: 'Absolute Pins', pct: 74, color: 'var(--primary)' }
+  ];
+  document.getElementById('radar-body').innerHTML = `
+    <div style="font-size:13px;color:var(--text-muted);font-weight:600;">${l==='ar'?'أهم ٣ أنماط تكتيكية تحتاج تدريباً بناءً على آخر ٢٠ مباراة ولغز:':'Top 3 tactical patterns needing practice from your last 20 games & puzzles:'}</div>
+    <div>${items.map(it => `<div class="radar-item"><div class="radar-top"><span>${it[l]}</span><span>${it.pct}%</span></div><div class="thin-prog"><div class="thin-prog-fill" style="width:${it.pct}%;background:${it.color};"></div></div></div>`).join('')}</div>
+    <button class="calm-pill-cta" style="width:100%;margin-top:8px;" onclick="setScreen('puzzles')">${l==='ar'?'ابدأ تدريب نقاط الضعف':'Drill Top Weakness'}</button>`;
+}
+
+/* =========================================================
+   10. /play + 11. Boss Map (5 Defenders) + 12. Boss Arena + 13. Online
+   ========================================================= */
+function renderPlayScreen() {
+  const l = state.lang, suf = ` · ${state.ngElo} (${state.ngTime==='untimed'?(l==='ar'?'مفتوح':'Untimed'):state.ngTime})`;
+  document.getElementById('play-bare-title').textContent = (l==='ar'?'ضد Stockfish':'vs Stockfish') + suf;
+  document.getElementById('play-flush-strip').textContent = l==='ar'?'ابدأ المباراة بفتح الوسط. لمسة واحدة تحرّك القطعة بـ 150ms.':'Open the center to begin. Smooth 150ms piece motion.';
+  const pieces = state.playStep===1 ? makePos({ e2:null, e4:'wP', e7:null, e5:'bP' }) : makePos({});
+  const arrows = state.playStep===1 ? [{ from:'g1', to:'f3' }] : state.playStep===2 ? [{ from:'e2', to:'e4' }] : [];
+  renderBoard('play-board-wrap', { pieces, arrows, pulseSquare: state.playStep===1?'e5':state.playStep===2?'e4':null });
+}
+function playHint() { state.playStep = 2; renderPlayScreen(); }
+function playStepMove() { state.playStep = state.playStep === 1 ? 0 : 1; renderPlayScreen(); }
+function setNgSide(s) { state.ngSide = s; document.querySelectorAll('#ng-side-seg .seg-choice').forEach(b => b.classList.toggle('active', b.dataset.side === s)); }
+function setNgTime(t) { state.ngTime = t; document.querySelectorAll('#ng-time-seg .seg-choice').forEach(b => b.classList.toggle('active', b.dataset.tc === t)); }
+function applyNewGame() { state.playStep = state.ngSide==='black'?1:0; closeSheets(); setScreen('play'); }
+
+const BOSSES = [
+  { ar: 'الفارس الداهية', en: 'Royal Gambit', diffAr: 'سهل · ★★★', diffEn: 'Easy · ★★★', mechAr: 'يركز على تضحيات الافتتاح السريعة — دافع عن f7.', mechEn: 'Focuses on sharp opening gambits — guard f7 carefully.' },
+  { ar: 'طليعة الحرس', en: 'Emerald Vanguard', diffAr: 'سهل · ★★☆', diffEn: 'Easy · ★★☆', mechAr: 'يدفع بيادق الجناح مبكراً لفتح الأعمدة.', mechEn: 'Pushes flank pawns early to open files.' },
+  { ar: 'الحكيم الخيميائي', en: 'Royal Alchemist', diffAr: 'متوسط · ★☆☆', diffEn: 'Medium · ★☆☆', mechAr: 'يحوّل الفيل إلى حصان هجومي في الوسط.', mechEn: 'Specializes in minor-piece tactical swaps.' },
+  { ar: 'الراعي الحارس', en: 'Royal Shepherd', diffAr: 'متوسط · ☆☆☆', diffEn: 'Medium · ☆☆☆', mechAr: 'يحمى الملك بسلسلة بيادق صلبة — افتح خطاً بالرخ.', mechEn: 'Protects the king with a pawn chain — open a rook file.' },
+  { ar: 'الجدار الحصين', en: 'Royal Bastion', diffAr: 'صعب · ☆☆☆', diffEn: 'Hard · ☆☆☆', mechAr: 'دفاع حديدي في النهايات — ابحث عن اختراق التضحية.', mechEn: 'Iron endgame fortress — look for a breakthrough sacrifice.' }
+];
+function renderBossMap() {
+  const l = state.lang;
+  document.getElementById('boss-map-list').innerHTML = BOSSES.map((b, i) => `
+    <button class="boss-card" onclick="state.selectedBossIdx=${i};state.arenaHp=75;state.arenaPost=false;setScreen('boss-arena');">
+      <div>
+        <div class="boss-name">${i+1}. ${b[l]}</div>
+        <div class="boss-sub">${l==='ar'?b.mechAr:b.mechEn}</div>
+      </div>
+      <span class="boss-diff-pill">${l==='ar'?b.diffAr:b.diffEn}</span>
+    </button>`).join('');
+}
+function renderBossArena() {
+  const l = state.lang, b = BOSSES[state.selectedBossIdx] || BOSSES[0];
+  document.getElementById('arena-boss-name').textContent = b[l];
+  document.getElementById('arena-hp-bar').style.width = `${state.arenaHp}%`;
+  document.getElementById('arena-shield-lbl').textContent = l==='ar'?`درع 2 · طاقة 3`:`Shield 2 · Energy 3`;
+  document.getElementById('arena-flush-strip').textContent = l==='ar'?b.mechAr:b.mechEn;
+  document.getElementById('arena-post-overlay').classList.toggle('visible', state.arenaPost);
+  renderBoard('arena-board-wrap', { pieces: makePos({ e2:null, e4:'wP', c7:null, c5:'bP', g1:null, f3:'wN' }), arrows: [{ from:'f3', to:'e5', color:'var(--primary)' }], pulseSquare: 'f3' });
+}
+
+function renderOnline() {
+  const l = state.lang;
+  document.getElementById('on-tab-quick').classList.toggle('active', state.onlineSub==='quick');
+  document.getElementById('on-tab-friends').classList.toggle('active', state.onlineSub==='friends');
+  const el = document.getElementById('online-body');
+  if (state.onlineSub === 'quick') {
+    el.innerHTML = `
+      <div class="sheet-subhead">${l==='ar'?'اختر سرعة اللعب':'Time Control'}</div>
+      <div class="tc-row">${['3+2','5+0','10+0'].map(tc => `<button class="tc-pill ${state.onlineTc===tc?'active':''}" onclick="state.onlineTc='${tc}';renderOnline();">${tc}</button>`).join('')}</div>
+      <button class="calm-pill-cta" style="width:100%;" onclick="setScreen('play')">${l==='ar'?'ابحث عن منافس متكافئ':'Find Fair Opponent'}</button>
+      <div style="border-top:1px solid var(--border); padding-top:14px; display:flex; flex-direction:column; gap:10px;">
+        <div class="sheet-subhead">${l==='ar'?'غرفة خاصة بكود':'Private Room Code'}</div>
+        <div style="display:flex; gap:8px;">
+          <input type="text" placeholder="${l==='ar'?'أدخل كود الغرفة (مثال: CM48)':'Room code (e.g. CM48)'}" style="flex:1;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit;font-size:13px;" />
+          <button class="calm-tonal-btn" onclick="setScreen('play')">${l==='ar'?'انضم':'Join'}</button>
+        </div>
+      </div>`;
+  } else {
+    el.innerHTML = `
+      <div class="sheet-subhead">${l==='ar'?'الأصدقاء المتصلون':'Friends Online'}</div>
+      <div class="sheet-row-btn"><span><span class="online-dot"></span> <b>Omar_1420</b></span><button class="calm-tonal-btn" style="padding:7px 14px;" onclick="setScreen('play')">${l==='ar'?'تحدَّ':'Challenge'}</button></div>
+      <div class="sheet-row-btn"><span><span class="online-dot"></span> <b>SalmaChess</b></span><button class="calm-tonal-btn" style="padding:7px 14px;" onclick="setScreen('boss-arena')">${l==='ar'?'تحدي حارس':'Boss Duel'}</button></div>
+      <div class="sheet-subhead" style="margin-top:8px;">${l==='ar'?'نادي الشطرنج العربي':'Cairo Chess Club'}</div>
+      <div style="font-size:13px;color:var(--text-muted);">${l==='ar'?'٢٤ عضواً نشطاً · بطولة الجمعة ٨ م':'24 active members · Friday Arena 8 PM'}</div>`;
+  }
+}
+
+/* =========================================================
+   14. /games List & 15. Review + Ask Coach
+   ========================================================= */
+const GAMES_LIST = [
+  { opp: 'vs. Kingcrusher101', res: 'win', resAr: 'فوز', resEn: 'Won', acc: '82.7%', elo: '1729', tc: '⚡ 5+0', metaAr: 'اليوم · دفاع إيطالي', metaEn: 'Today · Italian Game' },
+  { opp: 'vs. NadiaChess', res: 'loss', resAr: 'خسارة', resEn: 'Lost', acc: '68.4%', elo: '1785', tc: '⏱ 10+0', metaAr: 'أمس · صقلي نايدورف', metaEn: 'Yesterday · Sicilian Najdorf' },
+  { opp: 'vs. Tariq_99', res: 'win', resAr: 'فوز', resEn: 'Won', acc: '91.2%', elo: '1690', tc: '⚡ 3+2', metaAr: 'قبل يومين · نظام لندن', metaEn: '2 days ago · London System' },
+  { opp: 'vs. AlexeiBot', res: 'draw', resAr: 'تعادل', resEn: 'Draw', acc: '76.5%', elo: '1800', tc: '⏱ 15+10', metaAr: 'الأسبوع الماضي · نهايات الرخ', metaEn: 'Last week · Rook Endgame' }
+];
+const ACC_CATS = [
+  { color: '#7C6CF6', ar: 'كتاب', en: 'Book', count: 4 },
+  { color: '#38BDF8', ar: 'وحيدة', en: 'Only Move', count: 1 },
+  { color: '#0B7857', ar: 'الأفضل', en: 'Best', count: 9 },
+  { color: '#6EE7B7', ar: 'جيدة', en: 'Good', count: 6 },
+  { color: '#D4A13E', ar: 'غير دقيقة', en: 'Inaccuracy', count: 2 },
+  { color: '#F97316', ar: 'خطأ', en: 'Mistake', count: 1 },
+  { color: '#C81E1E', ar: 'خطأ فادح', en: 'Blunder', count: 1 }
+];
+const KEY_MOMENTS = [
+  { type: 'blunder', sparkX: 168, piecesInitial: { a1:'wR',d1:'wQ',e1:'wR',g1:'wK',c4:'wB',g5:'wB',f3:'wN',a2:'wP',b2:'wP',c2:'wP',d4:'wP',f2:'wP',g2:'wP',h2:'wP', a8:'bR',d8:'bR',g8:'bK',b6:'bQ',c6:'bN',g4:'bB',a7:'bP',b7:'bP',e5:'bP',f7:'bP',g7:'bP',h7:'bP' }, arrowsInitial: [{ from:'g4', to:'f3', color:'var(--coral)' }, { from:'c1', to:'e3' }], pulseInitial: 'g5', piecesReply: { a1:'wR',d1:'wQ',e1:'wR',g1:'wK',c4:'wB',g5:'wB',f3:'bB',a2:'wP',b2:'wP',c2:'wP',d4:'wP',f2:'wP',g2:'wP',h2:'wP', a8:'bR',d8:'bR',g8:'bK',b6:'bQ',c6:'bN',a7:'bP',b7:'bP',e5:'bP',f7:'bP',g7:'bP',h7:'bP' }, arrowsReply: [{ from:'g4', to:'f3', color:'var(--coral)' }], pulseReply: 'f3', copyInitial: { ar:'هنا نقلة 14. Bg5?? تترك الحصان وبيدق d4 تحت الضغط.', en:'Here 14. Bg5?? leaves your knight and d4 pawn under fire.' }, copyReply: { ar:'14...Bxf3! يكسر حماية الملك أو يسقط d4. الأفضل 14. Be3.', en:'14...Bxf3! shatters king shelter or drops d4. 14. Be3 was solid.' } },
+  { type: 'missed', sparkX: 256, piecesInitial: { c1:'wR',e1:'wR',d3:'wQ',g1:'wK',d5:'wN',a2:'wP',b2:'wP',c3:'wP',f2:'wP',g2:'wP',h2:'wP', a8:'bR',f8:'bR',c8:'bQ',g8:'bK',a7:'bP',b7:'bP',e5:'bP',f7:'bP',g7:'bP',h7:'bP' }, arrowsInitial: [{ from:'d5', to:'e7' }], pulseInitial: 'e7', piecesReply: { c1:'wR',e1:'wR',d3:'wQ',g1:'wK',e7:'wN',a2:'wP',b2:'wP',c3:'wP',f2:'wP',g2:'wP',h2:'wP', a8:'bR',f8:'bR',c8:'bQ',g8:'bK',a7:'bP',b7:'bP',e5:'bP',f7:'bP',g7:'bP',h7:'bP' }, arrowsReply: [{ from:'e7', to:'g8' }, { from:'e7', to:'c8' }], pulseReply: 'e7', copyInitial: { ar:'فرصة ضائعة: حصانك على d5 يملك شوكة ملكية في e7.', en:'Missed win: your d5 knight had a royal fork on e7.' }, copyReply: { ar:'19. Ne7+! يكش الملك في g8 ويلتقط الوزير على c8.', en:'19. Ne7+! forks the g8 king and wins the c8 queen.' } }
+];
+function renderGamesList() {
+  const l = state.lang;
+  document.getElementById('link-acc-btn').classList.toggle('connected', state.linkedAccounts);
+  document.getElementById('link-acc-label').textContent = state.linkedAccounts ? (l==='ar'?'@Fares_CM متصل':'@Fares_CM Linked') : (l==='ar'?'ربط Lichess / Chess.com':'Link Lichess / Chess.com');
+  document.getElementById('games-list-rows').innerHTML = GAMES_LIST.map((g, i) => `
+    <button class="game-row" onclick="openGameReview(${i})">
+      <span style="display:flex;flex-direction:column;gap:3px;">
+        <span style="font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:8px;"><span>${g.opp}</span><span class="res-pill ${g.res}">${l==='ar'?g.resAr:g.resEn}</span></span>
+        <span style="font-size:12px;color:var(--text-muted);font-weight:600;">${g.tc} · ${l==='ar'?g.metaAr:g.metaEn}</span>
+      </span>
+      <span class="setting-val">${g.acc}</span>
+    </button>`).join('');
+}
+function openGameReview(i) { state.selectedGameIdx = i; state.accOverlayOpen = true; state.revMoment = 0; state.revReplyShown = false; state.takeawayOpen = false; setScreen('review'); }
+function renderReviewScreen() {
+  const l = state.lang, g = GAMES_LIST[state.selectedGameIdx] || GAMES_LIST[0];
+  document.getElementById('rev-opp-name').textContent = g.opp;
+  const pill = document.getElementById('rev-res-pill'); pill.className = `res-pill ${g.res}`; pill.textContent = l==='ar'?g.resAr:g.resEn;
+  document.getElementById('rev-opp-elo').textContent = g.elo; document.getElementById('rev-opp-tc').textContent = g.tc; document.getElementById('rev-acc-pct').textContent = g.acc;
+  document.getElementById('acc-rows').innerHTML = ACC_CATS.map(c => `<div class="acc-row"><span><span class="acc-dot" style="background:${c.color}"></span>${c[l]}</span><span>${c.count}</span></div>`).join('');
+  document.getElementById('accuracy-overlay').classList.toggle('visible', state.accOverlayOpen);
+  document.getElementById('takeaway-panel').classList.toggle('open', state.takeawayOpen);
+  const m = KEY_MOMENTS[state.revMoment];
+  document.getElementById('rev-sparkline').innerHTML = `<line x1="0" y1="21" x2="390" y2="21" stroke="var(--border)" stroke-width="1"/><path d="M135,21 L152,32 L168,37 L190,33 L212,21 Z" fill="var(--spark-fill)"/><path d="M0,21 L38,18 L74,14 L108,17 L135,21 L152,32 L168,37 L190,33 L212,21 L256,9 L304,12 L348,4 L390,4" fill="none" stroke="var(--primary)" stroke-width="2.2" stroke-linejoin="round"/><line x1="${m.sparkX}" y1="0" x2="${m.sparkX}" y2="42" stroke="var(--gold)" stroke-width="1.6" stroke-dasharray="3 2"/><circle cx="${m.sparkX}" cy="${state.revMoment===0?37:9}" r="4.2" fill="var(--gold)"/>`;
+  const row = document.getElementById('rev-flush-row'), strip = document.getElementById('rev-flush-strip'), btn = document.getElementById('rev-show-reply');
+  if (state.revReplyShown) {
+    row.classList.toggle('refute-tint', m.type==='blunder');
+    renderBoard('rev-board-wrap', { pieces: m.piecesReply, arrows: m.arrowsReply, pulseSquare: m.pulseReply, pulseColor: m.type==='blunder'?'var(--coral)':'var(--primary)' });
+    strip.textContent = m.copyReply[l]; btn.textContent = I18N[l].hideReplyBtn;
+  } else {
+    row.classList.remove('refute-tint');
+    renderBoard('rev-board-wrap', { pieces: m.piecesInitial, arrows: m.arrowsInitial, pulseSquare: m.pulseInitial, pulseColor: m.type==='blunder'?'var(--coral)':'var(--primary)' });
+    strip.textContent = m.copyInitial[l]; btn.textContent = I18N[l].showReplyBtn;
+  }
+}
+function startKeyMoment() { state.accOverlayOpen = false; state.revMoment = 0; state.revReplyShown = false; renderReviewScreen(); }
+function toggleRevReply() { if (state.revReplyShown) { state.revReplyShown = false; renderReviewScreen(); return; } setTimeout(() => { if (state.screen==='review') { state.revReplyShown = true; renderReviewScreen(); } }, 150); }
+function nextKeyMoment() { state.accOverlayOpen = false; state.revMoment = (state.revMoment + 1) % KEY_MOMENTS.length; state.revReplyShown = false; renderReviewScreen(); }
+
+const COACH_QA = {
+  play: [
+    { q: { ar: 'ما خطتي الآن؟', en: 'What is my plan?' }, a: { ar: 'طوّر الحصان إلى f3 ثم الفيل إلى c4 واضغط على الوسط قبل التبييت.', en: 'Develop Nf3 and Bc4 to pressure the center before castling.' } },
+    { q: { ar: 'هل هناك تهديد؟', en: 'Any threat?' }, a: { ar: 'موقفك آمن تماماً حالياً. ركّز على إخراج القطع الخفيفة.', en: 'Your position is completely safe. Focus on piece development.' } }
+  ],
+  review: [
+    { q: { ar: 'لماذا 14. Bg5 خطأ؟', en: 'Why 14. Bg5?' }, a: { ar: 'تركت حصان f3 وبيدق d4 بدون حماية أمام 14...Bxf3!', en: 'It left f3 and d4 underdefended against 14...Bxf3!' } },
+    { q: { ar: 'ما النقلة الأفضل؟', en: 'Better move?' }, a: { ar: '14. Be3 تحمي الوسط وتمنع ضغط الوزير من b6 بصلابة.', en: '14. Be3 solidly defends d4 and blocks the b6 queen pressure.' } }
+  ]
+};
+function openAskCoach(ctx) { state.askCoachCtx = ctx; state.askCoachIdx = 0; renderAskCoachBody(); openSheet('ask-coach-sheet'); }
+function renderAskCoachBody() {
+  const l = state.lang, list = COACH_QA[state.askCoachCtx] || COACH_QA.play;
+  document.getElementById('ask-coach-body').innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">${list.map((it, i) => `<button class="coach-q-chip ${i===state.askCoachIdx?'active':''}" onclick="state.askCoachIdx=${i};renderAskCoachBody();">${it.q[l]}</button>`).join('')}</div>
+    <div class="coach-answer-box">${list[state.askCoachIdx].a[l]}</div>`;
+}
+
+/* =========================================================
+   16. Profile & 17. Settings
+   ========================================================= */
+function renderProfile() {
+  const l = state.lang;
+  const cells = Array.from({ length: 64 }, (_, i) => {
+    const lvl = (i * 7 + 3) % 4;
+    return `<span class="hm-cell ${lvl>0?'hm-'+lvl:''}"></span>`;
+  }).join('');
+  document.getElementById('profile-body').innerHTML = `
+    <div class="rank-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <div><div style="font-size:17px;font-weight:700;">@Fares_CM</div><div style="font-size:12px;color:var(--text-muted);font-weight:600;">${l==='ar'?'رتبة الفارس الفضي · ١٤٢٠':'Silver Knight Rank · 1420'}</div></div>
+        <span class="style-tag" style="background:var(--gold-soft);color:var(--gold-text);">${l==='ar'?'٧ أيام متتالية':'7-Day Streak'}</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);text-align:center;padding-top:6px;border-top:1px solid var(--border);font-size:12.5px;font-weight:700;">
+        <div><div style="color:var(--primary-text);font-size:16px;">38</div><div style="color:var(--text-muted);font-size:11px;">${l==='ar'?'فوز':'Wins'}</div></div>
+        <div><div style="font-size:16px;">14</div><div style="color:var(--text-muted);font-size:11px;">${l==='ar'?'تعادل':'Draws'}</div></div>
+        <div><div style="color:var(--coral);font-size:16px;">19</div><div style="color:var(--text-muted);font-size:11px;">${l==='ar'?'خسارة':'Losses'}</div></div>
+      </div>
+    </div>
+    <div>
+      <div class="sheet-subhead" style="margin-bottom:6px;">${l==='ar'?'نشاط التدريب (١٦ أسبوعاً)':'16-Week Activity Heatmap'}</div>
+      <div class="heatmap-grid">${cells}</div>
+    </div>`;
+}
+
+function renderSettings12() {
+  const l = state.lang;
+  const rows = [
+    [l==='ar'?'1. لغة التطبيق':'1. App Language', l==='ar'?'العربية':'English', 'val'],
+    [l==='ar'?'2. لهجة المدرب':'2. Coach Dialect', l==='ar'?'هادئة ومبسطة':'Calm Plain', 'val'],
+    [l==='ar'?'3. الثيم (3 معتمدة)':'3. Curated Theme', state.palette==='default'?'Warm Wood':state.palette==='emerald-board'?'Royal Emerald':'Slate Mono', 'val'],
+    [l==='ar'?'4. المظهر':'4. Appearance', state.mode==='light'?(l==='ar'?'فاتح':'Light'):(l==='ar'?'داكن':'Dark'), 'val'],
+    [l==='ar'?'5. شكل القطع والرقعة':'5. Board & Pieces', 'Staunton Vector', 'val'],
+    [l==='ar'?'6. أصوات النقلات':'6. Move Sounds', '', 'toggle'],
+    [l==='ar'?'7. المدرب الصوتي':'7. Voice Coach', '', 'toggle'],
+    [l==='ar'?'8. الاهتزاز':'8. Haptic Feedback', '', 'toggle'],
+    [l==='ar'?'9. حركة القطع (150ms)':'9. Piece Motion (150ms)', '', 'toggle'],
+    [l==='ar'?'10. إحداثيات الرقعة':'10. Board Coordinates', '', 'toggle'],
+    [l==='ar'?'11. تحليل Stockfish التلقائي':'11. Auto-Analyze Last 3', '', 'toggle'],
+    [l==='ar'?'12. الحسابات المرتبطة':'12. Linked Accounts', state.linkedAccounts?'@Fares_CM':'Chess.com · Lichess', 'val']
+  ];
+  document.getElementById('settings-list-12').innerHTML = rows.map(([k, v, kind]) => `<div class="setting-row"><span>${k}</span>${kind==='toggle'?'<span class="toggle-pill"></span>':`<span class="setting-val">${v}</span>`}</div>`).join('');
+}
+
+/* =========================================================
+   Router & Global State
+   ========================================================= */
+function closeSheets() { document.querySelectorAll('.sheet-backdrop').forEach(el => el.classList.remove('open')); }
+function openSheet(id) {
+  closeSheets();
+  if (id === 'puzzle-mode-sheet') renderPuzzleModeSheet();
+  document.getElementById(id).classList.add('open');
+}
+function setRailTab(tab) { state.railTab = tab; document.querySelectorAll('.quiet-tab[data-rail]').forEach(b => b.classList.toggle('active', b.dataset.rail === tab)); renderTrainPath(); }
+
+const NAV_OWNER = { train:'train', lesson:'train', openings:'train', endgames:'train', explorer:'train', onboarding:'train', puzzles:'puzzles', flashcards:'puzzles', radar:'puzzles', play:'play', 'boss-map':'play', 'boss-arena':'play', online:'play', games:'games', review:'games', profile:'train', settings:'train' };
+const HIDE_DOCK = new Set(['lesson', 'openings', 'endgames', 'explorer', 'onboarding', 'boss-arena', 'review', 'settings']);
+
+function setScreen(scr) {
+  closeSheets();
+  state.screen = scr;
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(`screen-${scr}`).classList.add('active');
+  document.querySelectorAll('[data-scr]').forEach(b => b.classList.toggle('active', b.dataset.scr === scr));
+
+  document.getElementById('flat-bottom-nav').style.display = HIDE_DOCK.has(scr) ? 'none' : 'grid';
+  const owner = NAV_OWNER[scr] || 'train';
+  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === owner));
+
+  if (scr === 'train') renderTrainPath();
+  if (scr === 'lesson') renderLesson();
+  if (scr === 'openings') renderOpeningsScreen();
+  if (scr === 'endgames') renderEndgameScreen();
+  if (scr === 'explorer') renderExplorer();
+  if (scr === 'onboarding') renderOnboarding();
+  if (scr === 'puzzles') renderPuzzlesScreen();
+  if (scr === 'flashcards') renderFlashcards();
+  if (scr === 'radar') renderRadar();
+  if (scr === 'play') renderPlayScreen();
+  if (scr === 'boss-map') renderBossMap();
+  if (scr === 'boss-arena') renderBossArena();
+  if (scr === 'online') renderOnline();
+  if (scr === 'games') renderGamesList();
+  if (scr === 'review') renderReviewScreen();
+  if (scr === 'profile') renderProfile();
+  if (scr === 'settings') renderSettings12();
+}
+
+function setMode(m) { state.mode = m; document.getElementById('device').setAttribute('data-theme', m); document.getElementById('btn-light').classList.toggle('active', m==='light'); document.getElementById('btn-dark').classList.toggle('active', m==='dark'); }
+function setLang(l) {
+  state.lang = l; document.getElementById('device').setAttribute('dir', l==='ar'?'rtl':'ltr');
+  document.getElementById('btn-ar').classList.toggle('active', l==='ar'); document.getElementById('btn-en').classList.toggle('active', l==='en');
+  document.querySelectorAll('[data-i18n]').forEach(el => { const k = el.getAttribute('data-i18n'); if (I18N[l][k]) el.textContent = I18N[l][k]; });
+  setScreen(state.screen);
+}
+function setPalette(p) { state.palette = p; document.getElementById('device').setAttribute('data-palette', p); document.querySelectorAll('[data-pal]').forEach(b => b.classList.toggle('active', b.dataset.pal === p)); }
+function toggleTablet() { state.tablet = !state.tablet; document.getElementById('device').classList.toggle('tablet', state.tablet); document.getElementById('btn-tablet').classList.toggle('active', state.tablet); }
+
+setScreen('train');
+</script>
+</body>
+</html>

@@ -88,18 +88,30 @@ class ExternalAiReply {
 class AiCoachPositionContext {
   const AiCoachPositionContext({
     required this.fen,
+    this.fenAfter,
     this.playedSan,
     this.bestMoveSan,
     this.evaluationText,
     this.pvMoves = const [],
+    this.refutationMoves = const [],
+    this.userColor,
+    this.dialect,
+    this.playerElo,
+    this.boardFacts,
     required this.isArabic,
   });
 
   final String fen;
+  final String? fenAfter;
   final String? playedSan;
   final String? bestMoveSan;
   final String? evaluationText;
   final List<String> pvMoves;
+  final List<String> refutationMoves;
+  final String? userColor;
+  final String? dialect;
+  final int? playerElo;
+  final String? boardFacts;
   final bool isArabic;
 }
 
@@ -131,11 +143,23 @@ class ExternalAiCoachService {
         ? model.trim()
         : provider.defaultModel;
 
+    final isEgyptian = context.isArabic && context.dialect == 'egyptian';
     final systemPrompt = context.isArabic
-        ? 'أنت مدرب شطرنج خبير داخل تطبيق ChessMind. اشرح الفكرة بالعربية الواضحة المختصرة بناءً فقط على معطيات المحرك والوضعية المرفقة.'
-        : 'You are an expert chess coach inside ChessMind. Explain clearly and concisely grounded strictly in the provided engine data and FEN.';
+        ? (isEgyptian
+            ? 'أنت مدرب شطرنج دولي هادئ وذكي داخل تطبيق ChessMind. جاوب بالعامية المصرية المهذبة في 2 إلى 4 جمل إنسانية واضحة (مع إبقاء رموز النقلات بالإنجليزية مثل Nf3)، واشرح التهديد أو الفكرة العملية اعتماداً فقط على الـ FEN ومعطيات المحرك بدون ذكر سنتيبون أو نقلات غير قانونية.'
+            : 'أنت مدرب شطرنج دولي هادئ وذكي داخل تطبيق ChessMind. اشرح الفكرة العملية أو التهديد الحقيقي بالعربية السلسة في 2 إلى 4 جمل واضحة اعتماداً فقط على الـ FEN ومعطيات المحرك المرفقة، بدون ذكر سنتيبون أو رموز UCI أو اختراع نقلات غير قانونية.')
+        : 'You are a calm, practical International Master chess coach inside ChessMind. Explain the concrete threat or plan in 2–4 plain human sentences grounded strictly in the provided FEN and engine data—no centipawn jargon or illegal moves.';
 
     final promptBuf = StringBuffer()..writeln('FEN: ${context.fen}');
+    if (context.fenAfter != null && context.fenAfter!.isNotEmpty) {
+      promptBuf.writeln('FEN After Played Move: ${context.fenAfter}');
+    }
+    if (context.userColor != null && context.userColor!.isNotEmpty) {
+      promptBuf.writeln('User plays as: ${context.userColor}');
+    }
+    if (context.playerElo != null) {
+      promptBuf.writeln('Player rating: ~${context.playerElo}');
+    }
     if (context.playedSan != null && context.playedSan!.isNotEmpty) {
       promptBuf.writeln('Played Move: ${context.playedSan}');
     }
@@ -146,7 +170,13 @@ class ExternalAiCoachService {
       promptBuf.writeln('Engine Evaluation: ${context.evaluationText}');
     }
     if (context.pvMoves.isNotEmpty) {
-      promptBuf.writeln('PV (UCI): ${context.pvMoves.take(6).join(' ')}');
+      promptBuf.writeln('Engine Continuation: ${context.pvMoves.take(6).join(' ')}');
+    }
+    if (context.refutationMoves.isNotEmpty) {
+      promptBuf.writeln('Refutation Line: ${context.refutationMoves.take(6).join(' ')}');
+    }
+    if (context.boardFacts != null && context.boardFacts!.isNotEmpty) {
+      promptBuf.writeln('Board Facts: ${context.boardFacts}');
     }
     promptBuf.writeln('Question: $question');
     final userPrompt = promptBuf.toString();

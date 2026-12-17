@@ -18,6 +18,7 @@ import '../../core/engine/cloud_eval_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/services/external_ai_coach_service.dart';
+import '../../core/services/local_chess_coach_service.dart';
 import '../../core/services/share_card_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
@@ -1474,8 +1475,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   Expanded(
                                     child: Text(
                                       isAr
-                                          ? 'انحراف عن نظريتك في النقلة #${rep.firstTheoryDeviationPly}${rep.theoryDeviationExpectedSan != null ? ' (المسار: ${rep.theoryDeviationExpectedSan})' : ''}'
-                                          : 'Left Your Theory on ply #${rep.firstTheoryDeviationPly}${rep.theoryDeviationExpectedSan != null ? ' (repertoire: ${rep.theoryDeviationExpectedSan})' : ''}',
+                                          ? 'انحراف عن مسارك الافتتاحي في النقلة ${(rep.firstTheoryDeviationPly! + 1) ~/ 2}${rep.theoryDeviationExpectedSan != null ? ' (المسار: ${rep.theoryDeviationExpectedSan})' : ''}'
+                                          : 'Left Your Theory on move ${(rep.firstTheoryDeviationPly! + 1) ~/ 2}${rep.firstTheoryDeviationPly!.isEven ? '...' : '.'}${rep.theoryDeviationExpectedSan != null ? ' (repertoire: ${rep.theoryDeviationExpectedSan})' : ''}',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -1543,7 +1544,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                               ),
                                             ),
                                             Text(
-                                              '#${h.ply} ${h.san}',
+                                              '${(h.ply + 1) ~/ 2}${h.moverSide == Side.white ? '.' : '...'} ${h.san}',
                                               style: TextStyle(
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.w700,
@@ -1647,21 +1648,43 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                       Expanded(
                         child: TextButton.icon(
                           onPressed: () {
-                            final ev = review.currentEval;
+                            final targetFen = currentMove?.fenBefore ?? curPos.fen;
+                            final ev = currentMove != null
+                                ? currentMove.evalBefore
+                                : review.currentEval;
                             final evTxt = ev.mateIn != null
                                 ? '#${ev.mateIn}'
                                 : (ev.centipawns != null
                                     ? (ev.centipawns! / 100.0).toStringAsFixed(1)
                                     : null);
+                            final pvSan = LocalChessCoachService.pvToSanList(
+                              targetFen,
+                              ev.pv,
+                            );
+                            final refSan = (currentMove != null &&
+                                    currentMove.isError)
+                                ? LocalChessCoachService.pvToSanList(
+                                    currentMove.fenAfter,
+                                    currentMove.evalAfter.pv,
+                                  )
+                                : const <String>[];
                             AiCoachSheet.show(
                               context,
                               positionContext: AiCoachPositionContext(
-                                fen: currentMove?.fenBefore ?? curPos.fen,
+                                fen: targetFen,
+                                fenAfter: currentMove?.fenAfter,
                                 playedSan: currentMove?.san,
                                 bestMoveSan: currentMove != null
                                     ? MoveExplainerService.bestSanOf(currentMove)
                                     : null,
                                 evaluationText: evTxt,
+                                pvMoves: pvSan,
+                                refutationMoves: refSan,
+                                userColor: currentMove?.moverSide == Side.white
+                                    ? 'white'
+                                    : (currentMove?.moverSide == Side.black
+                                        ? 'black'
+                                        : null),
                                 isArabic: isAr,
                               ),
                             );

@@ -679,13 +679,13 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       if (engine.isNativeStockfish) {
         final evBefore = await engine.evaluate(
           prevPos.fen,
-          depth: 10,
-          moveTimeMs: 280,
+          depth: 16,
+          moveTimeMs: 650,
         );
         final evAfter = await engine.evaluate(
           nextPos.fen,
-          depth: 10,
-          moveTimeMs: 280,
+          depth: 16,
+          moveTimeMs: 650,
         );
         if (!mounted || token != _sessionToken) return;
         final bCp = evBefore.effectiveCentipawns();

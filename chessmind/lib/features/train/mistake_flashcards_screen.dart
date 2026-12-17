@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/coach/coach_phrases.dart';
 import '../../core/coach/coach_text.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
@@ -282,7 +283,9 @@ class _MistakeFlashcardsScreenState
                                     .min(c.maxWidth - 24, c.maxHeight * 0.5)
                                     .clamp(200.0, 420.0);
                             final shapes = <Shape>{};
-                            if ((_showHint || _revealed) && !_completed) {
+                            if ((_showHint || _revealed) &&
+                                !_completed &&
+                                card.bestMoveUci.length >= 4) {
                               final best = canonicalDisplayNormalMove(
                                 _pos,
                                 Move.parse(card.bestMoveUci),
@@ -354,10 +357,22 @@ class _MistakeFlashcardsScreenState
                                     const SizedBox(height: 10),
                                     Builder(
                                       builder: (_) {
-                                        final best = Move.parse(card.bestMoveUci);
+                                        final best = card.bestMoveUci.length >= 4
+                                            ? Move.parse(card.bestMoveUci)
+                                            : null;
                                         final fromSq = best is NormalMove
-                                            ? best.from.name.toUpperCase()
-                                            : '';
+                                            ? best.from
+                                            : null;
+                                        final fromRole = fromSq != null
+                                            ? _pos.board.roleAt(fromSq)
+                                            : null;
+                                        final hintText = fromRole != null
+                                            ? (isAr
+                                                ? 'تلميح: جرّب تحريك ${pieceName(fromRole, reg)} في ${fromSq!.name}'
+                                                : 'Hint: Try moving your ${pieceName(fromRole, CoachRegister.english)} on ${fromSq!.name}')
+                                            : (isAr
+                                                ? 'تلميح: ابحث عن أقوى نقلة تكتيكية في الموقف.'
+                                                : 'Hint: Look for the strongest tactical move.');
                                         return Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 12,
@@ -379,13 +394,7 @@ class _MistakeFlashcardsScreenState
                                               const SizedBox(width: 8),
                                               Expanded(
                                                 child: Text(
-                                                  isAr
-                                                      ? (fromSq.isNotEmpty
-                                                          ? 'تلميح: ابدأ بالقطعة الموجودة في المربع $fromSq'
-                                                          : 'تلميح: ابحث عن أقوى نقلة تكتيكية في الموقف.')
-                                                      : (fromSq.isNotEmpty
-                                                          ? 'Hint: Move the piece on square $fromSq'
-                                                          : 'Hint: Look for the strongest tactical move.'),
+                                                  hintText,
                                                   style: const TextStyle(
                                                     fontSize: 13,
                                                     fontWeight: FontWeight.w600,
@@ -454,15 +463,19 @@ class _MistakeFlashcardsScreenState
                                         children: [
                                           Text(
                                             isAr
-                                                ? '${card.sourceTitle} • خسارة ${card.centipawnLoss} سنتيبون'
-                                                : '${card.sourceTitle} • -${card.centipawnLoss} cp',
+                                                ? '${card.sourceTitle} • ${card.centipawnLoss >= 200 ? 'خطأ مؤثر' : 'فرصة أدق'}'
+                                                : '${card.sourceTitle} • ${card.centipawnLoss >= 200 ? 'Major mistake' : 'Key improvement'}',
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w800,
                                             ),
                                           ),
                                           const SizedBox(height: 4),
                                           Text(
-                                            card.explanation(isAr),
+                                            (_completed || _revealed)
+                                                ? card.explanation(isAr)
+                                                : (isAr
+                                                    ? 'ابحث عن النقلة الأفضل في هذا الموقف.'
+                                                    : 'Find the strongest move in this position.'),
                                             style: TextStyle(
                                               color:
                                                   Theme.of(context).hintColor,

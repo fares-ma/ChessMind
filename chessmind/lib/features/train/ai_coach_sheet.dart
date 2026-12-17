@@ -69,6 +69,23 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
   Future<void> _ask(String question) async {
     final settings = ref.read(settingsProvider);
     final isAr = settings.isArabic;
+    final dialect = settings.coachEgyptian ? 'egyptian' : 'fusha';
+    final effectiveElo =
+        widget.positionContext.playerElo ?? ref.read(userStatsProvider).puzzleElo;
+    final ctx = AiCoachPositionContext(
+      fen: widget.positionContext.fen,
+      fenAfter: widget.positionContext.fenAfter,
+      playedSan: widget.positionContext.playedSan,
+      bestMoveSan: widget.positionContext.bestMoveSan,
+      evaluationText: widget.positionContext.evaluationText,
+      pvMoves: widget.positionContext.pvMoves,
+      refutationMoves: widget.positionContext.refutationMoves,
+      userColor: widget.positionContext.userColor,
+      dialect: widget.positionContext.dialect ?? dialect,
+      playerElo: effectiveElo,
+      boardFacts: widget.positionContext.boardFacts,
+      isArabic: isAr,
+    );
     final hasPersonalByok = settings.aiProvider != ExternalAiProvider.none &&
         settings.aiApiKey.trim().isNotEmpty;
 
@@ -87,7 +104,7 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
                 apiKey: settings.aiApiKey,
                 model: settings.aiModel,
                 customEndpoint: settings.aiCustomEndpoint,
-                context: widget.positionContext,
+                context: ctx,
                 question: question,
               );
           if (!mounted) return;
@@ -122,12 +139,21 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
           var streamQuotaHit = false;
           var streamServerError = false;
 
+          final pvLine = ctx.pvMoves.take(6).join(' ');
+          final refLine = ctx.refutationMoves.take(6).join(' ');
           await for (final chunk in api.askAiCoachStream(
-            fen: widget.positionContext.fen,
+            fen: ctx.fen,
             question: question,
-            lastMove: widget.positionContext.playedSan,
-            bestMove: widget.positionContext.bestMoveSan,
-            evalText: widget.positionContext.evaluationText,
+            lastMove: ctx.playedSan,
+            bestMove: ctx.bestMoveSan,
+            evalText: ctx.evaluationText,
+            fenAfter: ctx.fenAfter,
+            pvLine: pvLine.isEmpty ? null : pvLine,
+            refutationLine: refLine.isEmpty ? null : refLine,
+            userColor: ctx.userColor,
+            dialect: ctx.dialect ?? dialect,
+            playerElo: ctx.playerElo,
+            boardFacts: ctx.boardFacts,
             isArabic: isAr,
           )) {
             if (!mounted) return;
@@ -159,11 +185,18 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
 
           if (!streamQuotaHit && !streamServerError) {
             final res = await api.askAiCoach(
-              fen: widget.positionContext.fen,
+              fen: ctx.fen,
               question: question,
-              lastMove: widget.positionContext.playedSan,
-              bestMove: widget.positionContext.bestMoveSan,
-              evalText: widget.positionContext.evaluationText,
+              lastMove: ctx.playedSan,
+              bestMove: ctx.bestMoveSan,
+              evalText: ctx.evaluationText,
+              fenAfter: ctx.fenAfter,
+              pvLine: pvLine.isEmpty ? null : pvLine,
+              refutationLine: refLine.isEmpty ? null : refLine,
+              userColor: ctx.userColor,
+              dialect: ctx.dialect ?? dialect,
+              playerElo: ctx.playerElo,
+              boardFacts: ctx.boardFacts,
               isArabic: isAr,
             );
             if (!mounted) return;
@@ -194,9 +227,10 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
 
       // 100% Local Offline Coach powered by native Stockfish Multi-PV + Rust bitboard motifs
       final localReply = await ref.read(localChessCoachProvider).askOffline(
-            context: widget.positionContext,
+            context: ctx,
             question: question,
             isArabic: isAr,
+            isEgyptian: settings.coachEgyptian,
           );
       if (!mounted) return;
       setState(() {
@@ -407,8 +441,8 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
                           Expanded(
                             child: Text(
                               isAr
-                                  ? 'الخدمة الافتراضية غير متاحة حالياً'
-                                  : 'Default AI Service Out of Service',
+                                  ? 'المدرب السحابي غير متاح حالياً'
+                                  : 'Cloud coach temporarily unavailable',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                               ),

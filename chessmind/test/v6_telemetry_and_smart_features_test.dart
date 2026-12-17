@@ -735,7 +735,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('Back-rank mate with Ra8#!'), findsOneWidget);
+        expect(find.textContaining('Back-Rank Blunder'), findsOneWidget);
+        expect(find.textContaining('Back-rank mate with Ra8#!'), findsNothing);
 
         // Play the winning move a1a8 directly via ChessBoardWrapper.onMove
         final wrapper = tester.widget<ChessBoardWrapper>(
@@ -749,6 +750,7 @@ void main() {
           container.read(userStatsProvider).mistakeCards[key]?.bucket,
           MistakeBucket.unsure,
         );
+        expect(find.textContaining('Back-Rank Blunder'), findsOneWidget);
         expect(find.textContaining('Back-rank mate with Ra8#!'), findsOneWidget);
         expect(find.textContaining('Correct!'), findsOneWidget);
 

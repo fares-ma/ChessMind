@@ -339,6 +339,13 @@ class AiCoachRequest(StrictModel):
     best_move: str | None = Field(default=None, max_length=32)
     eval_text: str | None = Field(default=None, max_length=32)
     locale: Literal["ar", "en"] = "ar"
+    fen_after: str | None = Field(default=None, min_length=15, max_length=128)
+    pv_line: str | None = Field(default=None, max_length=160)
+    refutation_line: str | None = Field(default=None, max_length=160)
+    user_color: Literal["white", "black"] | None = None
+    dialect: Literal["fusha", "egyptian"] = "fusha"
+    player_elo: int | None = Field(default=None, ge=100, le=3500)
+    board_facts: str | None = Field(default=None, max_length=320)
 
     @field_validator("last_move", "best_move", "eval_text", mode="before")
     @classmethod
@@ -353,6 +360,16 @@ class AiCoachRequest(StrictModel):
         if not _SAFE_SHORT_TOKEN_RE.match(cleaned):
             raise ValueError("Invalid characters in chess move/eval field.")
         return cleaned
+
+    @field_validator("pv_line", "refutation_line", "board_facts", mode="before")
+    @classmethod
+    def sanitize_coach_context_line(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Expected string value.")
+        cleaned = " ".join(value.replace("\x00", "").strip().split())
+        return cleaned or None
 
     @field_validator("question", mode="before")
     @classmethod

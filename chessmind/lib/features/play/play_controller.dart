@@ -718,31 +718,62 @@ class PlayController extends Notifier<PlayState> {
     final token = _sessionToken;
     try {
       final engine = ref.read(chessEngineProvider);
-      final before = evalBefore ??
+      final initDepth = engine.isNativeStockfish ? 11 : 4;
+      final initTimeMs = engine.isNativeStockfish ? 280 : 220;
+      var before = evalBefore ??
           await engine.evaluate(
             fenBefore,
-            depth: 8,
-            moveTimeMs: 220,
+            depth: initDepth,
+            moveTimeMs: initTimeMs,
             isChess960: state.isChess960,
           );
-      final after = await engine.evaluate(
+      var after = await engine.evaluate(
         fenAfter,
-        depth: 8,
-        moveTimeMs: 240,
+        depth: initDepth,
+        moveTimeMs: initTimeMs,
         isChess960: state.isChess960,
       );
       if (token != _sessionToken) return;
 
-      final beforeCp = before.effectiveCentipawns();
-      final afterCp = after.effectiveCentipawns();
-      final cpLoss = moverSide == Side.white
+      var beforeCp = before.effectiveCentipawns();
+      var afterCp = after.effectiveCentipawns();
+      var cpLoss = moverSide == Side.white
           ? math.max(0, beforeCp - afterCp)
           : math.max(0, afterCp - beforeCp);
-      final beforeWin = before.whiteWinProbability();
-      final afterWin = after.whiteWinProbability();
-      final winDrop = moverSide == Side.white
+      var beforeWin = before.whiteWinProbability();
+      var afterWin = after.whiteWinProbability();
+      var winDrop = moverSide == Side.white
           ? math.max(0.0, beforeWin - afterWin)
           : math.max(0.0, afterWin - beforeWin);
+
+      // Re-verify potential mistakes/blunders at higher depth so horizon noise
+      // never causes false Live Coach warnings on sound tactical moves.
+      if (engine.isNativeStockfish && (cpLoss >= 80 || winDrop >= 0.08)) {
+        before = await engine.evaluate(
+          fenBefore,
+          depth: 13,
+          moveTimeMs: 360,
+          isChess960: state.isChess960,
+        );
+        after = await engine.evaluate(
+          fenAfter,
+          depth: 13,
+          moveTimeMs: 360,
+          isChess960: state.isChess960,
+        );
+        if (token != _sessionToken) return;
+        beforeCp = before.effectiveCentipawns();
+        afterCp = after.effectiveCentipawns();
+        cpLoss = moverSide == Side.white
+            ? math.max(0, beforeCp - afterCp)
+            : math.max(0, afterCp - beforeCp);
+        beforeWin = before.whiteWinProbability();
+        afterWin = after.whiteWinProbability();
+        winDrop = moverSide == Side.white
+            ? math.max(0.0, beforeWin - afterWin)
+            : math.max(0.0, afterWin - beforeWin);
+      }
+
       final shallowEval =
           math.min(before.depth, after.depth) < 6 &&
           before.mateIn == null &&
@@ -784,18 +815,53 @@ class PlayController extends Notifier<PlayState> {
         classification = winDrop < 0.04 ? 'good' : 'inaccuracy';
       }
       final motif = rust?.primaryMotif ?? 'positional';
-      // Dart fallback lines only state what the engine measured (the loss),
-      // never an advantage that may not exist.
+      final posBefore = Chess.fromSetup(Setup.parseFen(fenBefore));
+      String? bestSan;
+      final bestUciRaw = before.bestMoveUci ?? '';
+      if (bestUciRaw.isNotEmpty) {
+        final parsedBest = Move.parse(bestUciRaw);
+        if (parsedBest != null) {
+          final normBest = parsedBest is NormalMove
+              ? posBefore.normalizeMove(parsedBest)
+              : parsedBest;
+          if (posBefore.isLegal(normBest)) {
+            bestSan = posBefore.makeSan(normBest).$2;
+          }
+        }
+      }
+
+      String cleanHeadline(String raw) => raw
+          .replaceAll(RegExp(r'\s*\((?:\?\?|\?\!|\?|!!|!|★|✓|Book)\)'), '')
+          .replaceAll('تكتيك السيخ القاتل!', 'اختراق خطي قوي')
+          .replaceAll('Deadly Skewer!', 'Strong Skewer')
+          .replaceAll('نقلة نظرية', 'نقلة افتتاحية')
+          .trim();
+
+      String cleanReason(String raw) {
+        var s = raw;
+        if (bestUciRaw.isNotEmpty && bestSan != null && bestSan.isNotEmpty) {
+          s = s.replaceAll(bestUciRaw, bestSan);
+        }
+        return s
+            .replaceAll('(أرني لماذا)', '«اعرض السبب»')
+            .replaceAll('أرني لماذا', 'اعرض السبب')
+            .trim();
+      }
+
       final fallback = cpLoss <= 20
           ? CoachPhrases.liveAccurate(playedSan)
           : CoachPhrases.liveLostSome(playedSan);
       final useRustAr = rust != null && rust.reasonAr.isNotEmpty;
       final msgAr = useRustAr
-          ? '${rust.headlineAr} — ${rust.reasonAr}'
+          ? '${cleanHeadline(rust.headlineAr)} — ${cleanReason(rust.reasonAr)}'
           : fallback.fusha;
-      final msgEgy = useRustAr ? null : fallback.egy;
+      final msgEgy = useRustAr
+          ? cleanReason(rust.reasonAr)
+              .replaceAll('الرخ', 'الطابية')
+              .replaceAll('البيدق', 'العسكري')
+          : fallback.egy;
       final msgEn = rust != null && rust.reasonEn.isNotEmpty
-          ? '${rust.headlineEn} — ${rust.reasonEn}'
+          ? '${cleanHeadline(rust.headlineEn)} — ${cleanReason(rust.reasonEn)}'
           : fallback.en;
       final voiceClip = rust?.voiceClipKey ?? classification;
 
@@ -806,8 +872,6 @@ class PlayController extends Notifier<PlayState> {
       final effectiveClip = isPromotion && voiceClip == 'good'
           ? 'promotion'
           : voiceClip;
-
-      final posBefore = Chess.fromSetup(Setup.parseFen(fenBefore));
 
       if (token != _sessionToken || state.history.length > ply + 1) return;
       final shouldUpdateEval = state.history.length == ply;

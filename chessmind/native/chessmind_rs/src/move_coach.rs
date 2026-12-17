@@ -48,14 +48,14 @@ impl PieceKind {
         }
     }
 
-    fn name_en(self) -> &'static str {
+    fn name_en_title(self) -> &'static str {
         match self {
-            PieceKind::Pawn => "pawn",
-            PieceKind::Knight => "knight",
-            PieceKind::Bishop => "bishop",
-            PieceKind::Rook => "rook",
-            PieceKind::Queen => "queen",
-            PieceKind::King => "king",
+            PieceKind::Pawn => "Pawn",
+            PieceKind::Knight => "Knight",
+            PieceKind::Bishop => "Bishop",
+            PieceKind::Rook => "Rook",
+            PieceKind::Queen => "Queen",
+            PieceKind::King => "King",
         }
     }
 }
@@ -759,8 +759,8 @@ fn build_bilingual_copy(
     if let Some(hsq) = hanging_sq {
         if matches!(cls, "blunder" | "mistake") {
             return (
-                if cls == "blunder" { "خطأ فادح (??)".into() } else { "خطأ تكتيكي (?)".into() },
-                if cls == "blunder" { "Blunder (??)".into() } else { "Mistake (?)".into() },
+                if cls == "blunder" { "خطأ مؤثر".into() } else { "خطأ تكتيكي".into() },
+                if cls == "blunder" { "Blunder".into() } else { "Mistake".into() },
                 format!(
                     "تترك قطعة غير محمية على {} — كانت النقلة {} أكثر أماناً.",
                     hsq,
@@ -774,48 +774,50 @@ fn build_bilingual_copy(
             );
         }
     }
+    let piece_cap = piece.name_en_title();
+    let piece_lower = piece_cap.to_ascii_lowercase();
     match motif {
         "checkmate" => (
-            "كش مات حاسم!".into(),
-            "Decisive Checkmate!".into(),
-            format!("{} ينهي المباراة بضربة قاضية على {}.", piece.name_ar(), to_sq),
-            format!("The {} delivers checkmate on {}.", piece.name_en(), to_sq),
+            "كش مات حاسم".into(),
+            "Decisive Checkmate".into(),
+            format!("{} ينهي المباراة على {}.", piece.name_ar(), to_sq),
+            format!("The {} delivers checkmate on {}.", piece_lower, to_sq),
         ),
         "fork" if matches!(cls, "brilliant" | "great" | "best" | "good") => (
-            "شوكة تكتيكية رائعة!".into(),
-            "Sharp Tactical Fork!".into(),
+            "شوكة تكتيكية".into(),
+            "Tactical Fork".into(),
             format!("{} على {} يهاجم هدفين ثمينين في وقت واحد.", piece.name_ar(), to_sq),
-            format!("{} on {} attacks two valuable targets simultaneously.", piece.name_en(), to_sq),
+            format!("{} on {} attacks two valuable targets simultaneously.", piece_cap, to_sq),
         ),
         "pin" if matches!(cls, "brilliant" | "great" | "best" | "good") => (
-            "تثبيت قوي على الخط!".into(),
-            "Crushing Tactical Pin!".into(),
+            "تثبيت قوي على الخط".into(),
+            "Tactical Pin".into(),
             format!("{} على {} يثبّت قطعة الخصم أمام هدف أثمن خلفها.", piece.name_ar(), to_sq),
-            format!("{} on {} pins the enemy piece to a higher-value target behind it.", piece.name_en(), to_sq),
+            format!("{} on {} pins the enemy piece to a higher-value target behind it.", piece_cap, to_sq),
         ),
         "skewer" if matches!(cls, "brilliant" | "great" | "best" | "good") => (
-            "تكتيك السيخ القاتل!".into(),
-            "Deadly Skewer!".into(),
+            "اختراق خطي قوي".into(),
+            "Strong Skewer".into(),
             format!("{} على {} يجبر القطعة الأمامية على الابتعاد لكسب ما خلفها.", piece.name_ar(), to_sq),
-            format!("{} on {} forces the front piece away to win material behind it.", piece.name_en(), to_sq),
+            format!("{} on {} forces the front piece away to win material behind it.", piece_cap, to_sq),
         ),
         "sacrifice" if matches!(cls, "brilliant" | "great" | "best") => (
-            "نقلة عبقرية بتضحية (!!)".into(),
-            "Brilliant Sacrifice (!!)".into(),
-            format!("تضحية جريئة بـ{} على {} تفتح خطوطاً حاسمة للهجوم!", piece.name_ar(), to_sq),
-            format!("Bold {} sacrifice on {} breaks open decisive attacking lines!", piece.name_en(), to_sq),
+            "تضحية ذكية".into(),
+            "Sharp Sacrifice".into(),
+            format!("تضحية مدروسة بـ{} على {} تفتح خطوطاً حاسمة للهجوم.", piece.name_ar(), to_sq),
+            format!("Calculated {} sacrifice on {} opens decisive attacking lines.", piece_lower, to_sq),
         ),
         "back_rank" => (
-            "ضربة على الصف الخلفي!".into(),
-            "Back-Rank Strike!".into(),
+            "ضربة على الصف الخلفي".into(),
+            "Back-Rank Strike".into(),
             format!("{} يقتحم الصف الخلفي {} ويحاصر الملك.", piece.name_ar(), to_sq),
-            format!("The {} invades the back rank on {} trapping the king.", piece.name_en(), to_sq),
+            format!("The {} invades the back rank on {} trapping the king.", piece_lower, to_sq),
         ),
         "promotion" => (
-            "ترقية حاسمة!".into(),
-            "Winning Promotion!".into(),
-            format!("ترقية البيدق على {} تمنح تفوقاً مادياً كاسحاً.", to_sq),
-            format!("Promoting on {} converts a decisive material advantage.", to_sq),
+            "ترقية حاسمة".into(),
+            "Winning Promotion".into(),
+            format!("ترقية البيدق على {} تمنح أفضلية حاسمة.", to_sq),
+            format!("Promoting on {} converts a decisive advantage.", to_sq),
         ),
         "castle" => (
             "تبييت وحماية الملك".into(),
@@ -825,51 +827,51 @@ fn build_bilingual_copy(
         ),
         _ => match cls {
             "book" => (
-                "نقلة نظرية (Book)".into(),
+                "نقلة افتتاحية".into(),
                 "Opening Book Move".into(),
                 "نقلة قياسية معتمدة في نظرية الافتتاحيات.".into(),
                 "Standard main-line opening theory.".into(),
             ),
             "brilliant" => (
-                "نقلة عبقرية (!!)".into(),
-                "Brilliant Move (!!)".into(),
-                "فكرة استثنائية تكتسب أفضلية حاسمة!".into(),
-                "Exceptional tactical idea seizing a decisive advantage!".into(),
+                "نقلة عبقرية".into(),
+                "Brilliant Move".into(),
+                "فكرة استثنائية تمنحك أفضلية حاسمة.".into(),
+                "Exceptional tactical idea seizing a decisive advantage.".into(),
             ),
             "great" => (
-                "نقلة رائعة (!)".into(),
-                "Great Move (!)".into(),
+                "نقلة رائعة".into(),
+                "Great Move".into(),
                 "التقطت النقلة الوحيدة الحاسمة في الموقف.".into(),
                 "Found the critical winning continuation.".into(),
             ),
             "best" => (
-                "أفضل نقلة (★)".into(),
-                "Best Move (★)".into(),
-                format!("{} إلى {} هي الخيار الأدق في هذا الموقف.", piece.name_ar(), to_sq),
-                format!("{} to {} is the most accurate choice here.", piece.name_en(), to_sq),
+                "أفضل نقلة".into(),
+                "Best Move".into(),
+                format!("نقلة {} إلى {} هي الخيار الأدق في هذا الموقف.", piece.name_ar(), to_sq),
+                format!("{} to {} is the most accurate choice here.", piece_cap, to_sq),
             ),
             "good" => (
-                "نقلة جيدة (✓)".into(),
-                "Good Move (✓)".into(),
+                "نقلة جيدة".into(),
+                "Good Move".into(),
                 "نقلة متماسكة تحافظ على توازن الموقف.".into(),
                 "Solid move maintaining good piece coordination.".into(),
             ),
             "inaccuracy" => (
-                "عدم دقة (?!)".into(),
-                "Inaccuracy (?!)".into(),
-                format!("كان هناك خيار أنشط عبر {} — اضغط (أرني لماذا).", if best_uci.is_empty() { "النقلة المثلى" } else { best_uci }),
+                "عدم دقة".into(),
+                "Inaccuracy".into(),
+                format!("كان هناك خيار أنشط عبر {} — اضغط «اعرض السبب».", if best_uci.is_empty() { "النقلة المثلى" } else { best_uci }),
                 format!("A more active choice was {} — tap Show Why.", if best_uci.is_empty() { "the top engine line" } else { best_uci }),
             ),
             "mistake" => (
-                "خطأ تكتيكي (?)".into(),
-                "Mistake (?)".into(),
+                "خطأ تكتيكي".into(),
+                "Mistake".into(),
                 format!("تسمح للخصم بمبادرة قوية؛ الأفضل كان {}.", if best_uci.is_empty() { "الدفاع الأدق" } else { best_uci }),
                 format!("Gives the opponent strong counterplay; {} was better.", if best_uci.is_empty() { "the engine line" } else { best_uci }),
             ),
             _ => (
-                "خطأ فادح (??)".into(),
-                "Blunder (??)".into(),
-                format!("تفقد أفضلية كبيرة؛ راجع النقلة {} عبر (أرني لماذا).", if best_uci.is_empty() { "الأفضل" } else { best_uci }),
+                "خطأ مؤثر".into(),
+                "Blunder".into(),
+                format!("تفقد أفضلية كبيرة؛ راجع النقلة {} عبر «اعرض السبب».", if best_uci.is_empty() { "الأفضل" } else { best_uci }),
                 format!("Drops major advantage; inspect {} with Show Why.", if best_uci.is_empty() { "the best move" } else { best_uci }),
             ),
         },
