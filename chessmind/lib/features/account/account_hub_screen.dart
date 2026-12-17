@@ -54,6 +54,9 @@ class AccountHubScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: theme.scaffoldBackgroundColor,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
         leading: const LotusBackOrHomeButton(),
         title: Text(
           isAr ? 'الملف الشخصي' : 'Profile',

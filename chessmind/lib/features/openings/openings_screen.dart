@@ -1501,7 +1501,8 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         }
 
         final cappedW = math.min(constraints.maxWidth, 680.0);
-        final boardSize = cappedW.clamp(220.0, 480.0);
+        final maxHBoard = (constraints.maxHeight - 280).clamp(210.0, 440.0);
+        final boardSize = math.min(cappedW, maxHBoard).clamp(210.0, 440.0);
 
         return Align(
           alignment: Alignment.topCenter,

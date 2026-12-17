@@ -160,16 +160,12 @@ void main() {
         'assets/audio/sfx/',
         'assets/audio/voice/ar/',
         'assets/audio/voice/en/',
+        'assets/audio/review_voice/en/',
         'assets/audio/review_voice/ar/',
         'assets/audio/review_voice/ar_eg/',
       ]) {
         expect(pubspec, contains('- $dir'), reason: '$dir not bundled');
       }
-      expect(
-        pubspec,
-        isNot(contains('assets/audio/review_voice/en/')),
-        reason: 'bloat EN review voice pack should not be bundled',
-      );
     });
   });
 

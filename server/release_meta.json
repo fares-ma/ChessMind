@@ -1,20 +1,20 @@
 {
-  "version": "9.2.0",
-  "version_code": 20,
+  "version": "9.2.1",
+  "version_code": 21,
   "updated_at": "2026-12-17",
-  "filename": "ChessMind-v9.2.0-arm64.apk",
-  "download_url": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.0/ChessMind-v9.2.0-arm64.apk",
-  "notes_ar": "نسخة ChessMind v9.2.0: واجهة Royal Slate & Emerald المينيماليست، منتقي الافتتاحيات (3,864) والنهايات (+268)، تسريع الإقلاع والنهايات، توحيد المدرب الذكي مع حقائق الرقعة، تقليل حجم التطبيق بأكثر من 122 ميجا مع تحميل Big NNUE عند الطلب، ودعم كامل لمتطلبات Google Play (API 36 + 16KB).",
-  "notes_en": "ChessMind v9.2.0: Minimalist Royal Slate & Emerald UI, Pro Openings (3,864) & Endgames (268+) pickers, staggered cold startup & instant Endgame moves, unified grounded AI & offline coach, 122 MB APK bloat removal with on-demand Big NNUE, and full Google Play compliance (API 36 + 16KB).",
+  "filename": "ChessMind-v9.2.1-arm64.apk",
+  "download_url": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.1/ChessMind-v9.2.1-arm64.apk",
+  "notes_ar": "نسخة ChessMind v9.2.1 المتكاملة 100% أوفلاين: واجهة Royal Slate & Emerald المينيماليست، محرك Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة بالكامل في الـ APK دون الحاجة للسيرفر.",
+  "notes_en": "ChessMind v9.2.1 Full Offline Edition: Minimalist Royal Slate & Emerald UI with Stockfish 19 Full Big NNUE (~3600 Elo), AR/EN offline voice packs, 3,864 openings & 268 endgames all bundled inside the APK—zero server dependency.",
   "editions": {
     "full": {
-      "filename": "ChessMind-v9.2.0-arm64.apk",
+      "filename": "ChessMind-v9.2.1-arm64.apk",
       "abi": "arm64-v8a",
-      "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.0/ChessMind-v9.2.0-arm64.apk",
-      "size_bytes": 95309086,
-      "size_mb": "90.9",
-      "summary_ar": "Stockfish 19 NNUE (خفيف مدمج + Big NNUE عند الطلب) مع جميع الافتتاحيات والألغاز والدروس أوفلاين",
-      "summary_en": "Stockfish 19 NNUE (offline Light + optional Big NNUE on-demand) + complete offline databases & Boss Battles"
+      "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.1/ChessMind-v9.2.1-arm64.apk",
+      "size_bytes": 213000000,
+      "size_mb": "203.1",
+      "summary_ar": "Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة بالكامل أوفلاين",
+      "summary_en": "Stockfish 19 Full Big NNUE (~3600 Elo) & complete AR/EN offline voice packs + Boss Battles"
     }
   }
 }

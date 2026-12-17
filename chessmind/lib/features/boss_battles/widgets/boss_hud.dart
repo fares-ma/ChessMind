@@ -126,6 +126,11 @@ class _BossHudState extends State<BossHud> {
       );
       text = '$prefix ${describeBossAction(ui.state, hint, register)}';
     }
+    if (text.trim().isEmpty) {
+      text = isAr
+          ? 'دورك — راقب تكتيك ${character.tacticInfo.name(true)}'
+          : 'Your turn — watch for ${character.tacticInfo.name(false)}';
+    }
     final expression = line?.expression ?? BossExpression.neutral;
 
     final s = ui.state;

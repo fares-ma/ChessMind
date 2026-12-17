@@ -1904,83 +1904,84 @@ class _PuzzlesHome extends StatelessWidget {
           ),
         );
 
-    return Stack(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListView(
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 96),
-          children: [
-            Row(
-              children: [
-                stat(isAr ? 'تصنيف الألغاز' : 'Puzzle rating', '$rating'),
-                const SizedBox(width: 10),
-                stat(isAr ? 'ألغاز محلولة' : 'Solved', '$solved'),
-              ],
-            ),
-            const SizedBox(height: 22),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    isAr ? 'أنواع الألغاز' : 'Puzzle types',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 16),
+            children: [
+              Row(
+                children: [
+                  stat(isAr ? 'تصنيف الألغاز' : 'Puzzle rating', '$rating'),
+                  const SizedBox(width: 10),
+                  stat(isAr ? 'ألغاز محلولة' : 'Solved', '$solved'),
+                ],
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isAr ? 'أنواع الألغاز' : 'Puzzle types',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                ),
-                TextButton(
-                  onPressed: () => openWeaknessRadar(context),
-                  child: Text(isAr ? 'نقاط ضعفي' : 'My weak spots'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            GridView(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                mainAxisExtent: 64,
+                  TextButton(
+                    onPressed: () => openWeaknessRadar(context),
+                    child: Text(isAr ? 'نقاط ضعفي' : 'My weak spots'),
+                  ),
+                ],
               ),
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              children: [
-                for (var i = 0; i < themes.length; i++)
-                  StaggeredEntrance(
-                    index: i,
-                    child: TactilePress(
-                      pressedScale: 0.96,
-                      child: LotusElevatedCard(
-                        key: ValueKey('puzzle_type_${themes[i].id}'),
-                        onTap: () => onStart(themes[i].id),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        radius: 16,
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text(
-                            themes[i].title(isAr),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
+              const SizedBox(height: 8),
+              GridView(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  mainAxisExtent: 64,
+                ),
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (var i = 0; i < themes.length; i++)
+                    StaggeredEntrance(
+                      index: i,
+                      child: TactilePress(
+                        pressedScale: 0.96,
+                        child: LotusElevatedCard(
+                          key: ValueKey('puzzle_type_${themes[i].id}'),
+                          onTap: () => onStart(themes[i].id),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          radius: 16,
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Text(
+                              themes[i].title(isAr),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
-        PositionedDirectional(
-          start: 18,
-          end: 18,
-          bottom: 14,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
           child: TactilePress(
             child: FilledButton(
               key: const ValueKey('puzzles_start'),

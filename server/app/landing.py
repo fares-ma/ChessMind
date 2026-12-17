@@ -67,12 +67,12 @@ def load_release_metadata(
 ) -> dict[str, Any]:
     """Reads release metadata dynamically so GitHub Releases or disk APKs update the site."""
     meta: dict[str, Any] = {
-        "version": "9.2.0",
-        "version_code": 20,
+        "version": "9.2.1",
+        "version_code": 21,
         "updated_at": "",
-        "filename": "ChessMind-v9.2.0-arm64.apk",
-        "notes_ar": "نسخة ChessMind v9.2.0: واجهة Royal Slate & Emerald المينيماليست، منتقي الافتتاحيات (3,864) والنهايات (+268)، تسريع الإقلاع والنهايات، توحيد المدرب الذكي مع حقائق الرقعة، وتقليل حجم التطبيق إلى 90.9 ميجا مع تحميل Big NNUE عند الطلب.",
-        "notes_en": "ChessMind v9.2.0: Minimalist Royal Slate & Emerald UI, Pro Openings (3,864) & Endgames (268+) pickers, faster startup & Endgame moves, grounded AI coach, and a compact 90.9 MB APK with optional on-demand Big NNUE.",
+        "filename": "ChessMind-v9.2.1-arm64.apk",
+        "notes_ar": "نسخة ChessMind v9.2.1 المتكاملة: واجهة Royal Slate & Emerald المينيماليست، جميع الأصول مدمجة بالكامل أوفلاين (Stockfish 19 Big NNUE + حزم الصوت العربية والإنجليزية + 3,864 افتتاحاً + 268 نهاية)، والسيرفر اختياري للأونلاين فقط.",
+        "notes_en": "ChessMind v9.2.1 Full Offline Edition: Minimalist Royal Slate & Emerald UI with Stockfish 19 Full Big NNUE, AR/EN offline voice packs, 3,864 openings & 268 endgames all bundled in the APK—zero server dependency.",
     }
     raw_editions: dict[str, Any] = {}
     resolved_meta_path = meta_path
@@ -106,8 +106,8 @@ def load_release_metadata(
         default_filename=meta["filename"],
         default_abi="arm64-v8a",
         default_download_path="/download/chessmind-full.apk",
-        default_summary_ar="Stockfish 19 NNUE (خفيف مدمج + Big NNUE عند الطلب) وجميع الألغاز والافتتاحيات أوفلاين",
-        default_summary_en="Stockfish 19 NNUE (offline Light + optional Big NNUE on-demand) & complete offline databases",
+        default_summary_ar="Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة 100% أوفلاين",
+        default_summary_en="Stockfish 19 Full Big NNUE (~3600 Elo) & complete AR/EN offline voice packs + databases",
         raw_override=full_override,
     )
 
@@ -139,8 +139,8 @@ def render_landing_html(
     editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
     full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
     full_size_bytes = int(full_ed.get("size_bytes") or 0)
-    full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 NNUE أوفلاين مع خيار Big NNUE عند الطلب"))
-    full_summary_en = html.escape(str(full_ed.get("summary_en") or "Offline Stockfish 19 NNUE with optional on-demand Big NNUE"))
+    full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة أوفلاين"))
+    full_summary_en = html.escape(str(full_ed.get("summary_en") or "Offline Stockfish 19 Full Big NNUE (~3600 Elo) & AR/EN voice packs bundled"))
     raw_full_dl = str(full_ed.get("download_path") or "").strip()
 
     dl_label_ar = (
@@ -886,8 +886,8 @@ def render_landing_html(
 
           <article class="feature-card">
             <span class="feature-tag"><span class="ar">الأداء الأوفلاين</span><span class="en">Offline Core</span></span>
-            <h3><span class="ar">محرك Stockfish 19 + نواة Rust</span><span class="en">100% Offline Stockfish 19 + Rust</span></h3>
-            <p><span class="ar">تحليل فائق السرعة بـ Stockfish 19 NNUE ونواة Rust أصلية مع قاعدة ألغاز وافتتاحيات تعمل بالكامل دون إنترنت، وخيار تحميل Big NNUE (~94 ميجا) عند الطلب.</span><span class="en">Multi-core Stockfish 19 NNUE analysis and native Rust Zobrist/bitboard core backed by local SQLite puzzles and binary opening books, plus optional on-demand Big NNUE (~94 MB).</span></p>
+            <h3><span class="ar">محرك Stockfish 19 Full + نواة Rust</span><span class="en">100% Offline Stockfish 19 Big NNUE + Rust</span></h3>
+            <p><span class="ar">تحليل فائق السرعة بـ Stockfish 19 Full Big NNUE (~3600 إيلو) ونواة Rust أصلية مع قاعدة ألغاز وافتتاحيات وحزم صوت عربية وإنجليزية مدمجة بالكامل داخل التطبيق دون أي اعتماد على السيرفر.</span><span class="en">Multi-core Stockfish 19 Full Big NNUE (~3600 Elo) and native Rust bitboard core backed by local SQLite puzzles, opening books, and AR/EN voice packs 100% inside the APK—no server needed.</span></p>
           </article>
 
           <article class="feature-card">
@@ -953,8 +953,8 @@ def render_landing_html(
 
         <div class="edition-cards">
           <div class="edition-box">
-            <strong><span class="ar">نسخة Android الخفيفة (v{version} · arm64-v8a)</span><span class="en">Android App (v{version} · arm64-v8a)</span></strong>
-            <p><span class="ar">{full_summary_ar} — تعمل 100% أوفلاين فور التثبيت، مع زر تحميل شبكة Big NNUE (~94 ميجا) عند الطلب داخل صفحة التشخيص.</span><span class="en">{full_summary_en} — works 100% offline immediately, with optional 1-tap Big NNUE (~94 MB) download in App Diagnostics.</span></p>
+            <strong><span class="ar">النسخة المتكاملة أوفلاين (v{version} · arm64-v8a)</span><span class="en">Self-Contained Offline APK (v{version} · arm64-v8a)</span></strong>
+            <p><span class="ar">{full_summary_ar} — كل المحركات والأصوات وقواعد البيانات مدمجة بالكامل داخل التطبيق دون الحاجة لأي تحميل إضافي من السيرفر.</span><span class="en">{full_summary_en} — complete engine weights, voice packs, and chess databases are bundled inside the APK with zero server downloads required.</span></p>
           </div>
           <div class="edition-box">
             <strong><span class="ar">دور السيرفر الأونلاين (اختياري)</span><span class="en">Optional Online Server</span></strong>

@@ -615,7 +615,7 @@ class _BossStageCard extends StatelessWidget {
                           Expanded(
                             child: Text(
                               '${stage.order}. ${stage.name(isArabic)}',
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w800,
@@ -655,7 +655,7 @@ class _BossStageCard extends StatelessWidget {
                         isArabic
                             ? 'ضد ${character.name(true)} · تكتيك: ${character.tacticInfo.name(true)}'
                             : 'vs ${character.name(false)} · Tactic: ${character.tacticInfo.name(false)}',
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: muted,

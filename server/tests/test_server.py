@@ -1089,6 +1089,7 @@ def test_unified_full_release_manifest_redirects_cache_and_seo() -> None:
         assert "#0D1117" in html_resp.text
         assert "#10B981" in html_resp.text
         assert "Cairo" in html_resp.text
+        assert "Self-Contained Offline APK" in html_resp.text
 
         # External GitHub Releases URL triggers 302 redirect on all APK download routes
         gh_url = "https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk"

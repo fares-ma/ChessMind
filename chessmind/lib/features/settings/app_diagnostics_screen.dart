@@ -225,17 +225,29 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: const LotusBackOrHomeButton(),
-        title: Text(isAr ? 'صحة التطبيق والتحديثات' : 'App Health & Updates'),
+        titleSpacing: 0,
+        title: Text(
+          isAr ? 'صحة التطبيق والتحديثات' : 'App Health & Updates',
+          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: isAr ? 'تحديث الفحص' : 'Refresh',
             onPressed: _loadHealth,
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const Icon(Icons.refresh_rounded, size: 20),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: isAr ? 'نسخ التقرير' : 'Copy snapshot',
             onPressed: () => _copyReport(isAr),
-            icon: const Icon(Icons.copy_all_rounded),
+            icon: const Icon(Icons.copy_all_rounded, size: 20),
           ),
         ],
       ),
@@ -457,7 +469,9 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
               ),
             ],
           ),
-          if (!kIsWeb && nnue?.extracted != true) ...[
+          if (!kIsWeb &&
+              nnue?.extracted != true &&
+              !(nnue?.bundled ?? AppEditionConfig.bundleBigNnue)) ...[
             const SizedBox(height: 12),
             LotusElevatedCard(
               child: Column(

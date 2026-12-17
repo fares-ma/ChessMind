@@ -1,8 +1,9 @@
-/// Unified Edition configuration for ChessMind.
+/// Unified Full Self-Contained Offline Edition configuration for ChessMind.
 ///
-/// ChessMind bundles Stockfish 19 Light NNUE (~3100+ Elo) offline by default
-/// so installs stay compact (~50 MB instead of 170+ MB), and allows optional
-/// on-demand download of the Full Big NNUE (~3600+ Elo, 94 MB) from the server.
+/// ChessMind bundles Stockfish 19 Full Big NNUE (~3600+ Elo, 93.95 MB),
+/// all offline databases, and AR/AR_EG/EN offline voice packs right inside
+/// the APK so the app needs zero server dependency for all solo & coach features.
+/// The optional backend server is used only for online multiplayer/friend sync.
 enum AppEdition { full }
 
 class AppEditionConfig {
@@ -13,8 +14,8 @@ class AppEditionConfig {
     defaultValue: 'full',
   );
 
-  static const String appVersionName = '9.2.0';
-  static const int appVersionCode = 20;
+  static const String appVersionName = '9.2.1';
+  static const int appVersionCode = 21;
 
   static AppEdition parse(String raw) => AppEdition.full;
 
@@ -24,11 +25,11 @@ class AppEditionConfig {
 
   static bool get isLite => false;
 
-  /// False by default so the 93.95 MB Big NNUE weights are fetched on-demand
-  /// instead of inflating the base APK; override with `--dart-define=BUNDLE_BIG_NNUE=true`.
+  /// True by default so the 93.95 MB Full Big NNUE weights are bundled directly
+  /// in the APK for 100% offline grandmaster analysis without any server call.
   static const bool bundleBigNnue = bool.fromEnvironment(
     'BUNDLE_BIG_NNUE',
-    defaultValue: false,
+    defaultValue: true,
   );
 
   static String get slug => 'full';

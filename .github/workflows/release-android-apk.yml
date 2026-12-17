@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release git tag (e.g. v9.2.0)'
+        description: 'Release git tag (e.g. v9.2.1)'
         required: true
-        default: 'v9.2.0'
+        default: 'v9.2.1'
 
 permissions:
   contents: write
@@ -152,21 +152,19 @@ jobs:
           fi
 
           cat > /tmp/release_notes.md <<'EOF'
-          ## ChessMind v9.2.0 — Compact, Fast, Play-Ready Release
+          ## ChessMind v9.2.1 — Complete Self-Contained Offline Release
 
           ### العربية
-          - **حجم أصغر بأكثر من 122 ميجابايت**: إزالة التكرار والملفات الضخمة، تشغيل محرك Stockfish 19 NNUE Light أوفلاين فوراً، مع خيار تحميل شبكة Big NNUE (~94 MB) عند الطلب من صفحة التشخيص.
-          - **واجهة Royal Slate & Emerald هادئة ومينيماليست**: شريط تنقل زجاجي مسطح، خطوط `Inter` و`Cairo` الواضحة، وتجربة تدريب بدون شاشات تعطل البداية.
+          - **تطبيق متكامل 100% أوفلاين بدون أي اعتماد على السيرفر**: دمج شبكة المحرك الكاملة `Stockfish 19 Full Big NNUE` (~3600 إيلو) وحزم التعليق الصوتي الإنجليزية والعربية (`AR` / `AR_EG` / `EN`) بالكامل داخل الـ APK دون حاجة لأي تنزيل إضافي؛ ويظل السيرفر اختيارياً فقط للأونلاين والأصدقاء.
+          - **تصميم Royal Slate & Emerald المينيماليست وإصلاحات الفحص الشامل**: دائرة بيضاء كاملة للوجو المسار بإطار زمردي مضيء، إزالة التداخل الشفاف بين المسارات، ضبط مقاسات اللوح في الافتتاحيات والألغاز، منع قصّ أسماء الأبطال وعنوان التشخيص، وضبط إدخال الـ PGN وزر «اسأل المدرب» المباشر.
           - **أداء أسرع وسلاسة أكبر**: إقلاع متدرج غير حاجب، تقليل إعادة بناء الواجهة عبر selectors دقيقة، وتسريع ردود النهايات ومزامنة الأخطاء.
-          - **مدرب ذكي موحّد ومرتبط بالرقعة**: توحيد مسار المدرب السحابي/المحلي وتغذيته بحقائق الشطرنج الموثقة وشرح أخطاء المراجعة باللهجة المختارة.
-          - **توافق كامل مع Google Play**: استهداف Android 16 (API 36)، محاذاة 16 KB، حزمة Play Store `.aab` موقّعة، وتنظيف شامل للأصول والأسماء.
+          - **توافق كامل مع Android 16 (API 36) ومحاذاة 16 KB**: مع حزمة `.aab` موقّعة واختبارات شاملة.
 
           ### English
-          - **122+ MB Smaller Footprint**: Removed redundant assets and external voice packs; runs Stockfish 19 NNUE Light offline out of the box with optional on-demand Big NNUE (~94 MB) download in App Health & Diagnostics.
-          - **Minimalist Royal Slate & Emerald UI**: Clean typography, hairline navigation bar, Pro 3,864 Openings & 268+ Endgames pickers, and friction-free training start.
-          - **Faster Startup & Responsiveness**: Staggered non-blocking initialization, narrow Riverpod selectors, pre-warmed Endgame evaluations, and batched flashcard persistence.
-          - **Unified Grounded Coach**: Single `ChessCoachOrchestrator` with `dartchess`-verified board facts, SAN conversions, refutation-aware review replies, and dialect consistency.
-          - **Google Play Ready**: Android 16 (API 36), 16 KB ELF page alignment, signed Play Store `.aab` bundle (`ChessMind-v9.2.0-play.aab`), and clean original/CC0 assets.
+          - **100% Self-Contained Offline APK**: Bundles `Stockfish 19 Full Big NNUE` (~3600 Elo, 94 MB) and complete `EN` + `AR` + `AR_EG` offline review voice packs right inside the APK—zero server dependency required for training, analysis, or coaching. The server remains strictly optional for online matches & sync.
+          - **Live Visual & UX Audit Polish**: Full pure-white circular mascot badge with emerald halo, opaque route transitions, non-clipping Openings & Puzzles layouts, untruncated Boss Battle & Diagnostics headers, LTR PGN input, and 1-tap Coach access on Play.
+          - **Faster Startup & Unified Grounded Coach**: Staggered initialization, narrow Riverpod selectors, pre-warmed Endgame evals, and `dartchess`-verified board facts.
+          - **Android 16 (API 36) & 16 KB ELF Alignment**: Verified signed `.apk` and `.aab` outputs.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then

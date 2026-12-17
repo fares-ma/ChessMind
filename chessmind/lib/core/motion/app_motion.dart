@@ -22,84 +22,90 @@ class AppMotion {
   static bool reduce(BuildContext context, {bool settingReduce = false}) =>
       settingReduce || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
 
-  /// Horizontal RTL-aware slide + fade for learning drills (Courses, Openings,
-  /// Endgames, Flashcards).
+  /// Horizontal RTL-aware slide for learning drills (Courses, Openings,
+  /// Endgames, Flashcards) with opaque scaffold backing.
   static CustomTransitionPage<T> drillPage<T>({
     required GoRouterState state,
     required Widget child,
   }) {
     return CustomTransitionPage<T>(
       key: state.pageKey,
+      opaque: true,
       transitionDuration: normal,
       reverseTransitionDuration: fast,
       child: child,
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        if (reduce(context)) return child;
+        final opaqueChild = ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: child,
+        );
+        if (reduce(context)) return opaqueChild;
         final isRtl = Directionality.of(context) == TextDirection.rtl;
         final beginX = isRtl ? -0.07 : 0.07;
         final curved = CurvedAnimation(parent: animation, curve: curve);
-        return FadeTransition(
-          opacity: Tween<double>(begin: 0.25, end: 1.0).animate(curved),
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: Offset(beginX, 0),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          ),
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(beginX, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: opaqueChild,
         );
       },
     );
   }
 
-  /// Subtle zoom + fade for entering competitive/match views (Play, Boss
-  /// Battles, Puzzles themes, Post-Game).
+  /// Subtle zoom for entering competitive/match views (Play, Boss
+  /// Battles, Puzzles themes, Post-Game) with opaque scaffold backing.
   static CustomTransitionPage<T> matchPage<T>({
     required GoRouterState state,
     required Widget child,
   }) {
     return CustomTransitionPage<T>(
       key: state.pageKey,
-      transitionDuration: const Duration(milliseconds: 250),
+      opaque: true,
+      transitionDuration: const Duration(milliseconds: 220),
       reverseTransitionDuration: fast,
       child: child,
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        if (reduce(context)) return child;
+        final opaqueChild = ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: child,
+        );
+        if (reduce(context)) return opaqueChild;
         final curved = CurvedAnimation(parent: animation, curve: curve);
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-            child: child,
-          ),
+        return ScaleTransition(
+          scale: Tween<double>(begin: 0.985, end: 1.0).animate(curved),
+          child: opaqueChild,
         );
       },
     );
   }
 
-  /// Upward spring lift + fade for secondary sheets/utilities (Profile,
-  /// Account, Settings, Social, Diagnostics).
+  /// Upward lift for secondary sheets/utilities (Profile,
+  /// Account, Settings, Social, Diagnostics) with opaque scaffold backing.
   static CustomTransitionPage<T> sheetPage<T>({
     required GoRouterState state,
     required Widget child,
   }) {
     return CustomTransitionPage<T>(
       key: state.pageKey,
-      transitionDuration: const Duration(milliseconds: 250),
+      opaque: true,
+      transitionDuration: const Duration(milliseconds: 220),
       reverseTransitionDuration: fast,
       child: child,
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        if (reduce(context)) return child;
+        final opaqueChild = ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: child,
+        );
+        if (reduce(context)) return opaqueChild;
         final curved = CurvedAnimation(parent: animation, curve: curve);
-        return FadeTransition(
-          opacity: curved,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.05),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          ),
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.05),
+            end: Offset.zero,
+          ).animate(curved),
+          child: opaqueChild,
         );
       },
     );

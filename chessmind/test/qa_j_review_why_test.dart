@@ -468,7 +468,7 @@ void main() {
           File('assets/audio/review_voice/$lang/index.json').readAsStringSync(),
           lang: lang,
         );
-    bool enHas(String key) => true;
+    final en = pack('en');
     final ar = pack('ar');
 
     AnalyzedMove f3(VerdictConfidence c) => _mk(
@@ -481,7 +481,7 @@ void main() {
 
     test('a confident blunder is called a blunder', () {
       final s = ReviewNarrationComposer.compose(f3(VerdictConfidence.confident),
-          isArabic: false, has: enHas);
+          isArabic: false, has: en.has);
       expect(s.lines.first.text, 'f3 is a blunder.');
       final a = ReviewNarrationComposer.compose(f3(VerdictConfidence.confident),
           isArabic: true, has: ar.has);
@@ -494,7 +494,7 @@ void main() {
       VerdictConfidence.uncertain,
     ]) {
       test('no verdict is spoken when $c', () {
-        final s = ReviewNarrationComposer.compose(f3(c), isArabic: false, has: enHas);
+        final s = ReviewNarrationComposer.compose(f3(c), isArabic: false, has: en.has);
         final text = s.text.toLowerCase();
         for (final w in ['blunder', 'mistake', 'inaccuracy', 'brilliant', 'hanging', 'gives away']) {
           expect(text, isNot(contains(w)), reason: '$c: ${s.text}');
@@ -514,7 +514,7 @@ void main() {
       final s = ReviewNarrationComposer.compose(
         f3(VerdictConfidence.confident),
         isArabic: false,
-        has: enHas,
+        has: en.has,
         confidence: VerdictConfidence.uncertain,
       );
       expect(s.text.toLowerCase(), isNot(contains('blunder')));

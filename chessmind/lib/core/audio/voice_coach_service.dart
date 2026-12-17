@@ -25,9 +25,9 @@ enum CuePolicy {
 
 /// The single narration channel of the app (one voice at a time).
 ///
-/// * Device TTS (Android `TextToSpeech` via MethodChannel, Web Speech API) —
-///   used for English narration and as fallback.
-/// * Voiced game review: Arabic offline phrase clips (`ar` / `ar_eg`)
+/// * Device TTS (Android `TextToSpeech` via MethodChannel, Web Speech API) as
+///   fallback and for free-form coach answers.
+/// * Voiced game review: bundled offline phrase clips (`en`, `ar`, `ar_eg`)
 ///   concatenated seamlessly by [ReviewVoicePlayer], with TTS fallback.
 ///
 /// Every new narration cancels the previous one (token based), so narrations

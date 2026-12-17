@@ -21,7 +21,7 @@ void main() {
       expect(AppEditionConfig.parse('unknown'), AppEdition.full);
       expect(AppEditionConfig.isFull, isTrue);
       expect(AppEditionConfig.isLite, isFalse);
-      expect(AppEditionConfig.bundleBigNnue, isFalse);
+      expect(AppEditionConfig.bundleBigNnue, isTrue);
     });
 
     test('AppUpdateService.parseReleaseJson resolves unified full release & external URLs', () {
@@ -101,14 +101,18 @@ void main() {
           find.text(locale == 'ar' ? 'صحة التطبيق والتحديثات' : 'App Health & Updates'),
           findsOneWidget,
         );
-        final dlBtn = find.byKey(const ValueKey('diagnostics_download_nnue_btn'));
+        final fullBadge = find.text('Full');
         await tester.scrollUntilVisible(
-          dlBtn,
+          fullBadge,
           200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        expect(dlBtn, findsOneWidget);
+        expect(fullBadge, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('diagnostics_download_nnue_btn')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       }
     });

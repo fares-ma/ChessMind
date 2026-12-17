@@ -176,7 +176,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 4,
+        titleSpacing: 0,
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -194,7 +194,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                 stage.name(isAr),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
               ),
             ),
             const SizedBox(width: 6),
@@ -220,22 +220,32 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
         ),
         actions: [
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             tooltip: isAr ? 'تحذير التعادل' : 'Stalemate warning',
             onPressed: ctrl.toggleStalemateWarning,
             icon: Icon(
               ui.showStalemateWarning
                   ? Icons.warning_amber_rounded
                   : Icons.warning_amber_outlined,
+              size: 20,
               color: ui.showStalemateWarning ? stage.accentColor : null,
             ),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             tooltip: isAr ? 'شرح قدرات بطلك' : "Your champion's powers",
             onPressed: () =>
                 showBossBriefingSheet(context, stage: stage, isArabic: isAr),
-            icon: const Icon(Icons.help_outline_rounded),
+            icon: const Icon(Icons.help_outline_rounded, size: 20),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             tooltip: isAr ? 'إعادة المعركة' : 'Rematch',
             onPressed: () {
               _summaryShownForCurrentGame = false;
@@ -243,7 +253,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
               _calloutText = null;
               ctrl.rematch();
             },
-            icon: const Icon(Icons.replay_rounded),
+            icon: const Icon(Icons.replay_rounded, size: 20),
           ),
         ],
       ),

@@ -10,43 +10,40 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Phase 3 — APK & Asset Bloat Reduction', () {
-    test('pubspec excludes assets/engine and assets/audio/review_voice/en while keeping ar Packs', () {
+  group('Phase 3 — Full Self-Contained Offline Assets', () {
+    test('pubspec bundles assets/engine and assets/audio/review_voice/(en|ar|ar_eg)', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, isNot(contains('- assets/engine/')));
-      expect(pubspec, isNot(contains('- assets/audio/review_voice/en/')));
+      expect(pubspec, contains('- assets/engine/'));
+      expect(pubspec, contains('- assets/audio/review_voice/en/'));
       expect(pubspec, contains('- assets/audio/review_voice/ar/'));
       expect(pubspec, contains('- assets/audio/review_voice/ar_eg/'));
     });
 
-    test('bloated NNUE weights and Lotus EN voice clips are deleted and assets/ < 60 MB', () {
-      expect(File('assets/engine/nn-1a298aa575a0.nnue').existsSync(), isFalse);
-      expect(Directory('assets/audio/review_voice/en').existsSync(), isFalse);
-
-      final assetFiles = Directory('assets')
-          .listSync(recursive: true)
-          .whereType<File>()
-          .toList();
-      final totalBytes = assetFiles.fold<int>(0, (sum, f) => sum + f.lengthSync());
-      final totalMb = totalBytes / (1024 * 1024);
-      expect(totalMb, lessThan(60.0));
+    test('Big NNUE weights and EN/AR voice clips exist locally for 100% offline use', () {
+      final nnue = File('assets/engine/nn-1a298aa575a0.nnue');
+      expect(nnue.existsSync(), isTrue);
+      expect(nnue.lengthSync(), greaterThan(90 * 1024 * 1024));
+      expect(Directory('assets/audio/review_voice/en').existsSync(), isTrue);
+      expect(Directory('assets/audio/review_voice/ar').existsSync(), isTrue);
+      expect(Directory('assets/audio/review_voice/ar_eg').existsSync(), isTrue);
     });
 
-    test('AppEditionConfig.bundleBigNnue defaults to false (on-demand)', () {
-      expect(AppEditionConfig.bundleBigNnue, isFalse);
+    test('AppEditionConfig.bundleBigNnue defaults to true (self-contained APK)', () {
+      expect(AppEditionConfig.bundleBigNnue, isTrue);
     });
 
-    test('ReviewVoicePack.load(en) safely returns null and VoiceCoachService falls back cleanly', () async {
+    test('ReviewVoicePack.load(en) loads 3013 clips and VoiceCoachService releases bus', () async {
       final pack = await ReviewVoicePack.load('en');
-      expect(pack, isNull);
+      expect(pack, isNotNull);
+      expect(pack!.clips.length, 3013);
 
       final voice = VoiceCoachService();
       final script = ReviewVoiceSamples.sample(
         isArabic: false,
-        has: (_) => false,
+        has: pack.has,
       );
       final ok = await voice.speakNarration(script);
-      expect(ok, isFalse); // headless test env has no platform TTS plugin
+      expect(ok, isFalse); // headless test env has no platform TTS/audio plugin
       expect(ChessSoundService.narrationActive, isFalse);
       await voice.stop();
     });

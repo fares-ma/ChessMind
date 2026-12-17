@@ -35,8 +35,8 @@ class ReviewVoiceClip {
   String fileName() => '${fileId.toString().padLeft(4, '0')}.mp3';
 }
 
-/// A parsed review voice pack for Arabic (`ar` / `ar_eg`) offline-rendered
-/// narration; English falls back cleanly to Device/Web TTS.
+/// A parsed review voice pack for offline-rendered narration (`en`, `ar`,
+/// `ar_eg`), with Device/Web TTS as automatic fallback.
 class ReviewVoicePack {
   ReviewVoicePack({
     required this.lang,
@@ -56,7 +56,7 @@ class ReviewVoicePack {
   /// Short silence clip used between sentences.
   final ReviewVoiceClip? pause;
 
-  /// Provenance (`lotus_chess_4.0.6` / `chessmind_generated`).
+  /// Provenance identifier (`chessmind_review_en` / `chessmind_generated`).
   final String source;
 
   static const String assetRoot = 'assets/audio/review_voice';

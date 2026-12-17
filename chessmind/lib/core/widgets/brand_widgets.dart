@@ -122,34 +122,39 @@ class LotusPathMascot extends StatelessWidget {
               shape: BoxShape.circle,
               gradient: RadialGradient(
                 colors: [
-                  accentColor.withValues(alpha: isDark ? 0.24 : 0.16),
+                  accentColor.withValues(alpha: isDark ? 0.30 : 0.20),
                   accentColor.withValues(alpha: 0.0),
                 ],
               ),
             ),
           ),
           Container(
-            width: size * 0.68,
-            height: size * 0.68,
+            width: size * 0.72,
+            height: size * 0.72,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isDark
-                  ? accentColor.withValues(alpha: 0.16)
-                  : Colors.white.withValues(alpha: 0.92),
+              color: const Color(0xFFF7F8FA),
               border: Border.all(
-                color: accentColor.withValues(alpha: 0.28),
-                width: 1.5,
+                color: accentColor.withValues(alpha: 0.75),
+                width: 2.0,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: accentColor.withValues(alpha: isDark ? 0.18 : 0.12),
+                  color: accentColor.withValues(alpha: isDark ? 0.38 : 0.22),
                   blurRadius: 16,
-                  offset: const Offset(0, 6),
+                  spreadRadius: 1,
                 ),
               ],
             ),
-            child: Center(
-              child: ChessMindBrandLogo(size: size * 0.44),
+            child: ClipOval(
+              child: Center(
+                child: SvgPicture.asset(
+                  'assets/branding/chessmind_mark_foreground_dark.svg',
+                  width: size * 0.48,
+                  height: size * 0.48,
+                  fit: BoxFit.contain,
+                ),
+              ),
             ),
           ),
         ],

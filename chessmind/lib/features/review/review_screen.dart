@@ -355,7 +355,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   void initState() {
     super.initState();
     _voiceCoach = ref.read(voiceCoachProvider);
-    // Warm Arabic review voice indexes so the first narration starts at once.
+    // Warm all review voice indexes so the first narration starts at once.
+    ReviewVoicePack.load('en').ignore();
     ReviewVoicePack.load('ar').ignore();
     ReviewVoicePack.load('ar_eg').ignore();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -497,12 +498,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     int ply, {
     required bool isArabic,
   }) async {
-    if (ply <= 0 || ply > report.moves.length || !isArabic) return null;
-    final egyptian = ref.read(settingsProvider).coachEgyptian;
-    final pack = egyptian
-        ? (await ReviewVoicePack.load('ar_eg') ??
-            await ReviewVoicePack.load('ar'))
-        : await ReviewVoicePack.load('ar');
+    if (ply <= 0 || ply > report.moves.length) return null;
+    final egyptian = isArabic && ref.read(settingsProvider).coachEgyptian;
+    final pack = isArabic
+        ? (egyptian
+            ? (await ReviewVoicePack.load('ar_eg') ??
+                await ReviewVoicePack.load('ar'))
+            : await ReviewVoicePack.load('ar'))
+        : await ReviewVoicePack.load('en');
     if (pack == null) return null;
     final move = report.moves[ply - 1];
     return ReviewNarrationComposer.compose(
@@ -3212,7 +3215,12 @@ class _ImportGameBottomSheetState
                         TextField(
                           controller: _pgnCtrl,
                           maxLines: 5,
-                          decoration: InputDecoration(hintText: s.pastePgnHint),
+                          textDirection: TextDirection.ltr,
+                          textAlign: TextAlign.left,
+                          decoration: InputDecoration(
+                            hintText: s.pastePgnHint,
+                            hintTextDirection: TextDirection.ltr,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         FilledButton.icon(
