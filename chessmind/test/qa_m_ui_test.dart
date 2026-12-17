@@ -4,7 +4,6 @@
 import 'package:chessmind/core/engine/chess_engine_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
 import 'package:chessmind/core/theme/app_theme.dart';
-import 'package:chessmind/core/widgets/lotus_intro_card.dart';
 import 'package:chessmind/data/endgames_data.dart';
 import 'package:chessmind/features/account/coach_report_screen.dart';
 import 'package:chessmind/features/endgames/endgames_screen.dart';
@@ -119,68 +118,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
-
-    testWidgets('[$lang] intro cards fit 360dp x1.3 (light + dark)', (
-      tester,
-    ) async {
-      _setView(tester, _narrow);
-      for (final copy in [
-        LotusIntroTexts.openings(isAr),
-        LotusIntroTexts.endgames(isAr),
-        LotusIntroTexts.play(isAr),
-      ]) {
-        for (final dark in [false, true]) {
-          final prefs = await _prefs(locale: lang);
-          await tester.pumpWidget(
-            _host(
-              prefs,
-              Scaffold(body: LotusIntroView(copy: copy, onStart: () {})),
-              isAr: isAr,
-              dark: dark,
-            ),
-          );
-          await tester.pump();
-          _noErrors(tester, '${copy.title} dark=$dark');
-          expect(find.text(copy.title), findsOneWidget);
-          expect(copy.points, hasLength(3));
-          expect(find.byKey(const ValueKey('lotus_intro_start')), findsOne);
-        }
-      }
-    });
   }
-
-  testWidgets('LotusIntroGate shows the card once, then the content', (
-    tester,
-  ) async {
-    final prefs = await _prefs(locale: 'en');
-    Widget gate() => _host(
-          prefs,
-          Scaffold(
-            body: LotusIntroGate(
-              prefKey: LotusIntroKeys.openings,
-              copy: LotusIntroTexts.openings(false),
-              child: const Text('CONTENT'),
-            ),
-          ),
-          isAr: false,
-          textScale: 1,
-        );
-
-    await tester.pumpWidget(gate());
-    expect(find.byKey(const ValueKey('lotus_intro_card')), findsOneWidget);
-    expect(find.text('CONTENT'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('lotus_intro_start')));
-    await tester.pump();
-    expect(find.text('CONTENT'), findsOneWidget);
-    expect(prefs.getBool(LotusIntroKeys.openings), isTrue);
-
-    // Re-opening the section skips the intro.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpWidget(gate());
-    expect(find.byKey(const ValueKey('lotus_intro_card')), findsNothing);
-    expect(find.text('CONTENT'), findsOneWidget);
-  });
 
   testWidgets('Play tab opens directly onto board with no intro wall', (tester) async {
     _setView(tester, _narrow);

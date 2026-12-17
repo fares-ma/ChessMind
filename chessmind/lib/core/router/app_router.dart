@@ -14,7 +14,6 @@ import '../../features/boss_battles/screens/boss_battle_screen.dart';
 import '../../features/boss_battles/screens/boss_map_screen.dart';
 import '../../features/courses/courses_screen.dart';
 import '../../features/endgames/endgames_screen.dart';
-import '../../features/learn/learn_hub_screen.dart';
 import '../../features/multiplayer/multiplayer_screen.dart';
 import '../../features/openings/opening_tree_screen.dart';
 import '../../features/openings/openings_screen.dart';
@@ -187,8 +186,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/learn',
-        pageBuilder: (_, state) =>
-            AppMotion.drillPage(state: state, child: const LearnHubScreen()),
+        redirect: (_, _) => '/train',
       ),
       GoRoute(
         path: '/profile',

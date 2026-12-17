@@ -1,6 +1,8 @@
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../coach/coach_orchestrator.dart';
+import '../coach/move_facts.dart';
 import '../engine/chess_engine_service.dart';
 import '../native/chessmind_rust_bridge.dart';
 import 'external_ai_coach_service.dart';
@@ -54,33 +56,12 @@ class LocalChessCoachService {
     String startFen,
     List<String> uciMoves, {
     int maxPlies = 6,
-  }) {
-    if (uciMoves.isEmpty) return const [];
-    try {
-      Position cur = Chess.fromSetup(Setup.parseFen(startFen));
-      final out = <String>[];
-      for (final raw in uciMoves.take(maxPlies)) {
-        final mv = Move.parse(raw);
-        if (mv == null) break;
-        final norm = mv is NormalMove ? cur.normalizeMove(mv) : mv;
-        if (!cur.isLegal(norm)) break;
-        final num = cur.fullmoves;
-        final isW = cur.turn == Side.white;
-        final (next, san) = cur.makeSan(norm);
-        if (isW) {
-          out.add('$num. $san');
-        } else if (out.isEmpty) {
-          out.add('$num... $san');
-        } else {
-          out.add(san);
-        }
-        cur = next;
-      }
-      return out;
-    } catch (_) {
-      return const [];
-    }
-  }
+  }) =>
+      CoachBoardFactsBuilder.pvToSanList(
+        startFen,
+        uciMoves,
+        maxPlies: maxPlies,
+      );
 
   static String humanEvalLabel(
     EnginePvLine? topLine,
@@ -125,28 +106,12 @@ class LocalChessCoachService {
     return raw;
   }
 
-  static String _pvToSan(Position start, List<String> uciMoves, {int maxPlies = 5}) {
-    Position cur = start;
-    final out = <String>[];
-    for (final raw in uciMoves.take(maxPlies)) {
-      final mv = Move.parse(raw);
-      if (mv == null) break;
-      final norm = mv is NormalMove ? cur.normalizeMove(mv) : mv;
-      if (!cur.isLegal(norm)) break;
-      final num = cur.fullmoves;
-      final isW = cur.turn == Side.white;
-      final (next, san) = cur.makeSan(norm);
-      if (isW) {
-        out.add('$num. $san');
-      } else if (out.isEmpty) {
-        out.add('$num... $san');
-      } else {
-        out.add(san);
-      }
-      cur = next;
-    }
-    return out.join(' ');
-  }
+  String _arText(
+    bool isEgyptian, {
+    required String egy,
+    required String fusha,
+  }) =>
+      isEgyptian ? egy : fusha;
 
   Future<LocalCoachReply> askOffline({
     required AiCoachPositionContext context,
@@ -183,11 +148,12 @@ class LocalChessCoachService {
       );
     }
 
-    final lines = await _engine.evaluateMultiPv(
+    final lines = await _engine.evaluateMultiPvWithPriority(
       context.fen,
       multiPv: 3,
       depth: _engine.isNativeStockfish ? 11 : 3,
       moveTimeMs: _engine.isNativeStockfish ? 380 : null,
+      priority: EnginePriority.high,
     );
 
     final side = pos.turn;
@@ -200,68 +166,31 @@ class LocalChessCoachService {
         ? topLine.pv.first
         : null;
 
-    String? bestSan = context.bestMoveSan;
-    Position? afterBest;
-    Move? bestMoveObj;
-    if (bestUci != null) {
-      final parsed = Move.parse(bestUci);
-      if (parsed != null) {
-        final norm = parsed is NormalMove ? pos.normalizeMove(parsed) : parsed;
-        if (pos.isLegal(norm)) {
-          bestMoveObj = norm;
-          final (nxt, san) = pos.makeSan(norm);
-          bestSan = san;
-          afterBest = nxt;
-        }
-      }
-    }
+    final bestFacts = bestUci != null
+        ? moveFactsOf(pos, Move.parse(bestUci))
+        : null;
+    final Move? bestMoveObj = bestFacts?.move;
+    final String? bestSan = bestFacts?.san ?? context.bestMoveSan;
+    final Position? afterBest = bestFacts?.after;
 
     final mainPvSan =
-        '\u2066${topLine != null ? _pvToSan(pos, topLine.pv) : (bestSan ?? '')}\u2069';
-    final altPvSan =
-        altLine != null ? '\u2066${_pvToSan(pos, altLine.pv, maxPlies: 3)}\u2069' : '';
+        '\u2066${topLine != null ? CoachBoardFactsBuilder.pvToSanList(pos.fen, topLine.pv, maxPlies: 5).join(' ') : (bestSan ?? '')}\u2069';
+    final altPvSan = altLine != null
+        ? '\u2066${CoachBoardFactsBuilder.pvToSanList(pos.fen, altLine.pv, maxPlies: 3).join(' ')}\u2069'
+        : '';
     final scoreLabel = humanEvalLabel(
       topLine,
       context.evaluationText,
       isArabic: isArabic,
     );
 
-    int pieceVal(Role r) => switch (r) {
-          Role.pawn => 100,
-          Role.knight => 320,
-          Role.bishop => 330,
-          Role.rook => 500,
-          Role.queen => 900,
-          Role.king => 20000,
-        };
-
-    // Detect hanging or under-defended pieces of the side to move (including
-    // pieces attacked by a strictly cheaper enemy piece).
-    final enemy = side.opposite;
-    final undefendedTargets = <String>[];
-    for (final sq in pos.board.bySide(side).squares) {
-      final role = pos.board.roleAt(sq);
-      if (role == null || role == Role.king || role == Role.pawn) continue;
-      final attackers = pos.board.attacksTo(sq, enemy);
-      if (attackers.isNotEmpty) {
-        final defenders = pos.board.attacksTo(sq, side);
-        var minAttacker = 20000;
-        for (final asq in attackers.squares) {
-          final ar = pos.board.roleAt(asq);
-          if (ar != null) {
-            final v = pieceVal(ar);
-            if (v < minAttacker) minAttacker = v;
-          }
-        }
-        if (defenders.isEmpty || minAttacker < pieceVal(role)) {
-          undefendedTargets.add(
-            isArabic
-                ? '${_roleAr(role, isEgyptian: isEgyptian)} في ${sq.name}'
-                : '${_roleEn(role)} on ${sq.name}',
-          );
-        }
-      }
-    }
+    final undefendedTargets = CoachBoardFactsBuilder.hangingPieces(pos, side)
+        .map(
+          (h) => isArabic
+              ? '${_roleAr(h.role, isEgyptian: isEgyptian)} في ${h.square.name}'
+              : '${_roleEn(h.role)} on ${h.square.name}',
+        )
+        .toList(growable: false);
 
     // Native Rust tactical motif check on the engine's top move
     String? motifHint;
@@ -284,7 +213,10 @@ class LocalChessCoachService {
       }
     }
 
+    final enemy = side.opposite;
     final totalPieces = pos.board.pieces.length;
+    final playedSan = (context.playedSan ?? '').trim();
+    final refLine = context.refutationMoves.take(4).join(' ').trim();
     final qLower = question.toLowerCase();
     final asksThreat = qLower.contains('تهديد') ||
         qLower.contains('دافع') ||
@@ -293,6 +225,8 @@ class LocalChessCoachService {
     final asksWhy = qLower.contains('لماذا') ||
         qLower.contains('ليه') ||
         qLower.contains('سبب') ||
+        qLower.contains('غلط') ||
+        qLower.contains('wrong') ||
         qLower.contains('why');
     final asksCastle = qLower.contains('تبييت') ||
         qLower.contains('بيّت') ||
@@ -305,10 +239,30 @@ class LocalChessCoachService {
 
     final sentences = <String>[];
 
+    if (playedSan.isNotEmpty &&
+        refLine.isNotEmpty &&
+        (asksWhy || (!asksCastle && !asksTrade && !asksThreat))) {
+      final isoPlayed = '\u2066$playedSan\u2069';
+      final isoRef = '\u2066$refLine\u2069';
+      sentences.add(
+        isArabic
+            ? _arText(
+                isEgyptian,
+                egy: 'نقلة $isoPlayed بتدي الخصم رد مزعج عن طريق $isoRef، وده بيضعف وضعك.',
+                fusha: 'نقلة $isoPlayed تمنح الخصم رداً قوياً عبر $isoRef وتُضعف تماسك موقفك.',
+              )
+            : 'Playing $isoPlayed runs into $isoRef, which undermines your position.',
+      );
+    }
+
     if (pos.isCheck) {
       sentences.add(
         isArabic
-            ? 'الملك $sideAr تحت الكش حالياً، لذا الأولوية الإجبارية هي تأمين الملك عبر ${bestSan ?? 'النقلة القانونية الأضمن'} ($scoreLabel).'
+            ? _arText(
+                isEgyptian,
+                egy: 'الملك الـ$sideAr دلوقتي تحت كش، فأول حاجة لازم نأمّن الملك بنقلة ${bestSan ?? 'القانونية الأضمن'} ($scoreLabel).',
+                fusha: 'الملك $sideAr تحت الكش حالياً، لذا الأولوية الإجبارية هي تأمين الملك عبر ${bestSan ?? 'النقلة القانونية الأضمن'} ($scoreLabel).',
+              )
             : '$sideEn is currently in check, so the mandatory priority is resolving the check via ${bestSan ?? 'the safest legal reply'} ($scoreLabel).',
       );
     } else if (asksCastle && bestSan != null) {
@@ -325,12 +279,16 @@ class LocalChessCoachService {
       sentences.add(
         isArabic
             ? (hasCastle
-                ? (isEgyptian
-                    ? 'التبييت متاح هنا، وأدق نقلة بيقترحها المحرك هي $bestSan ($scoreLabel) مع التكملة: $mainPvSan.'
-                    : 'التبييت متاح في هذا الموقف، وأدق خيار يقترحه المحرك هو $bestSan ($scoreLabel) بالتكملة: $mainPvSan.')
-                : (isEgyptian
-                    ? 'التبييت مش متاح حالياً، والأضمن لحماية الملك ونشاط القطع هو $bestSan ($scoreLabel).'
-                    : 'التبييت غير متاح حالياً، وأفضل خيار للحفاظ على أمان الملك ونشاط القطع هو $bestSan ($scoreLabel).'))
+                ? _arText(
+                    isEgyptian,
+                    egy: 'التبييت متاح هنا، وأدق نقلة بيقترحها المحرك هي $bestSan ($scoreLabel) بالتكملة: $mainPvSan.',
+                    fusha: 'التبييت متاح في هذا الموقف، وأدق خيار يقترحه المحرك هو $bestSan ($scoreLabel) بالتكملة: $mainPvSan.',
+                  )
+                : _arText(
+                    isEgyptian,
+                    egy: 'التبييت مش متاح حالياً، والأضمن لحماية الملك ونشاط القطع هو $bestSan ($scoreLabel).',
+                    fusha: 'التبييت غير متاح حالياً، وأفضل خيار للحفاظ على أمان الملك ونشاط القطع هو $bestSan ($scoreLabel).',
+                  ))
             : (hasCastle
                 ? 'Castling is legal here; Stockfish recommends $bestSan ($scoreLabel), continuing ($mainPvSan).'
                 : 'Castling is not currently available; the cleanest move for king safety and coordination is $bestSan ($scoreLabel).'),
@@ -342,8 +300,16 @@ class LocalChessCoachService {
       sentences.add(
         isArabic
             ? (isCapBest
-                ? 'التكسير أو الأخذ عبر $bestSan مناسب هنا ($scoreLabel) بالتكملة: $mainPvSan.'
-                : 'لا تستعجل التبديل الآن؛ إبقاء الضغط عبر $bestSan أفضل للموقف ($scoreLabel).')
+                ? _arText(
+                    isEgyptian,
+                    egy: 'التكسير بنقلة $bestSan مناسب هنا ($scoreLabel) وهيكمل كالتالي: $mainPvSan.',
+                    fusha: 'التكسير أو الأخذ عبر $bestSan مناسب هنا ($scoreLabel) بالتكملة: $mainPvSan.',
+                  )
+                : _arText(
+                    isEgyptian,
+                    egy: 'بلاش تستعجل في التكسير دلوقتي؛ إنك تحافظ على الضغط بنقلة $bestSan أقوى ($scoreLabel).',
+                    fusha: 'لا تستعجل التبديل الآن؛ إبقاء الضغط عبر $bestSan أفضل للموقف ($scoreLabel).',
+                  ))
             : (isCapBest
                 ? 'Initiating the capture/exchange with $bestSan works cleanly here ($scoreLabel), continuing ($mainPvSan).'
                 : 'Avoid rushing into trades right now; keeping tension with $bestSan is stronger ($scoreLabel).'),
@@ -352,73 +318,120 @@ class LocalChessCoachService {
       if (undefendedTargets.isNotEmpty) {
         sentences.add(
           isArabic
-              ? (isEgyptian
-                  ? 'أكتر حاجة محتاجة تركيزك دلوقتي إن ${undefendedTargets.take(2).join(' و')} مهددين ومش محميين كفاية.'
-                  : 'أخطر نقطة تحتاج انتباهك الآن هي تعرّض ${undefendedTargets.take(2).join(' و')} للهجوم دون حماية كافية.')
+              ? _arText(
+                  isEgyptian,
+                  egy: 'أكتر حاجة محتاجة تركيزك دلوقتي إن ${undefendedTargets.take(2).join(' و')} مهددين ومش محميين كفاية.',
+                  fusha: 'أخطر نقطة تحتاج انتباهك الآن هي تعرّض ${undefendedTargets.take(2).join(' و')} للهجوم دون حماية كافية.',
+                )
               : 'The most urgent tactical danger right now is pressure against your undefended ${undefendedTargets.take(2).join(' and ')}.',
         );
       } else {
         sentences.add(
           isArabic
-              ? (isEgyptian
-                  ? 'مافيش قطعة واقعة مباشرة دلوقتي، فالأهم نراقب نشاط قطع الخصم نحو الوسط والملك.'
-                  : 'لا توجد قطعة معلقة مباشرة حالياً، والخصم يسعى لزيادة ضغط قطعه على الوسط وجناح الملك.')
+              ? _arText(
+                  isEgyptian,
+                  egy: 'مافيش قطعة واقعة مباشرة دلوقتي، فالأهم نراقب نشاط قطع الخصم نحو الوسط والملك.',
+                  fusha: 'لا توجد قطعة معلقة مباشرة حالياً، والخصم يسعى لزيادة ضغط قطعه على الوسط وجناح الملك.',
+                )
               : 'You have no immediately hanging pieces, so watch for your opponent activating pieces toward the center and king.',
         );
       }
       if (bestSan != null && bestSan.isNotEmpty) {
         sentences.add(
           isArabic
-              ? 'أفضل رد دفاعي ونشط يقترحه المحرك هو $bestSan متبوعاً بالتكملة ($mainPvSan) — $scoreLabel.'
+              ? _arText(
+                  isEgyptian,
+                  egy: 'أفضل رد دفاعي ونشط بيقترحه المحرك هو $bestSan والتكملة هي ($mainPvSan) — $scoreLabel.',
+                  fusha: 'أفضل رد دفاعي ونشط يقترحه المحرك هو $bestSan متبوعاً بالتكملة ($mainPvSan) — $scoreLabel.',
+                )
               : 'The cleanest active defense recommended by Stockfish is $bestSan, continuing ($mainPvSan) ($scoreLabel).',
         );
       }
     } else if (asksWhy && bestSan != null && bestMoveObj != null) {
-      String reasonAr = 'تمنحك أفضل تنسيق للقطع وتسيطر على المربعات المهمة';
+      String reasonAr = _arText(
+        isEgyptian,
+        egy: 'بتنظم القطع بشكل ممتاز وبتسيطر على المربعات المهمة',
+        fusha: 'تمنحك أفضل تنسيق للقطع وتسيطر على المربعات المهمة',
+      );
       String reasonEn = 'maximizes piece coordination and controls key squares';
       final topMate = topLine?.mateIn;
-      if (afterBest != null && afterBest.isCheckmate) {
-        reasonAr = 'تنهي الدور فوراً بكش مات إجباري';
+      if (bestFacts?.isMate == true) {
+        reasonAr = _arText(
+          isEgyptian,
+          egy: 'بتخلص الجيم فوراً بكش مات إجباري',
+          fusha: 'تنهي الدور فوراً بكش مات إجباري',
+        );
         reasonEn = 'delivers immediate checkmate';
       } else if (topMate != null &&
           ((side == Side.white && topMate > 0) ||
               (side == Side.black && topMate < 0))) {
         final m = topMate.abs();
-        reasonAr = 'تبدأ سلسلة إجبارية تنتهي بكش مات في ${arMovesCount(m)}';
+        reasonAr = _arText(
+          isEgyptian,
+          egy: 'بتبدأ سلسلة إجبارية بتنتهي بكش مات في ${arMovesCount(m)}',
+          fusha: 'تبدأ سلسلة إجبارية تنتهي بكش مات في ${arMovesCount(m)}',
+        );
         reasonEn = 'starts a forced mating net in ${enMovesCount(m)}';
-      } else if (bestMoveObj is NormalMove) {
-        final isCastle = pos.board.roleAt(bestMoveObj.from) == Role.king &&
-            (pos.board.roleAt(bestMoveObj.to) == Role.rook &&
-                pos.board.sideAt(bestMoveObj.to) == side ||
-                (bestMoveObj.from.file - bestMoveObj.to.file).abs() > 1);
-        final cap = isCastle ? null : pos.board.roleAt(bestMoveObj.to);
-        if (isCastle) {
-          reasonAr = isEgyptian
-              ? 'بتأمّن الملك بالتبييت وتدخل الطابية في اللعب'
-              : 'تؤمّن الملك عبر التبييت وتفعّل الرخ نحو الوسط';
+      } else if (bestFacts != null) {
+        if (bestFacts.isCastling) {
+          reasonAr = _arText(
+            isEgyptian,
+            egy: 'بتأمّن الملك بالتبييت وتدخل الطابية في اللعب',
+            fusha: 'تؤمّن الملك عبر التبييت وتفعّل الرخ نحو الوسط',
+          );
           reasonEn = 'secures the king by castling and brings the rook toward the center';
-        } else if (cap != null) {
-          final capNameAr = _roleAr(cap, isEgyptian: isEgyptian);
-          reasonAr = 'تكسب تفوقاً بالقطع أو تزيل مدافعاً مهماً ($capNameAr في ${bestMoveObj.to.name})';
-          reasonEn = 'wins key material or removes an important defender (${_roleEn(cap)} on ${bestMoveObj.to.name})';
-        } else if (afterBest != null && afterBest.isCheck) {
-          reasonAr = 'توجه كشاً مباشراً يكسب وقتاً هجومياً ويضغط على الملك';
+        } else if (bestFacts.captured != null) {
+          final capNameAr = _roleAr(bestFacts.captured!, isEgyptian: isEgyptian);
+          final capSq = bestFacts.capturedSquare?.name ?? bestFacts.move.to.name;
+          reasonAr = _arText(
+            isEgyptian,
+            egy: 'بتكسب قطعة أو بتشيل مدافع مهم ($capNameAr في $capSq)',
+            fusha: 'تكسب تفوقاً بالقطع أو تزيل مدافعاً مهماً ($capNameAr في $capSq)',
+          );
+          reasonEn = 'wins key material or removes an important defender (${_roleEn(bestFacts.captured!)} on $capSq)';
+        } else if (bestFacts.givesCheck) {
+          reasonAr = _arText(
+            isEgyptian,
+            egy: 'بتدي كش مباشر يكسبك وقت وضغط على ملك الخصم',
+            fusha: 'توجه كشاً مباشراً يكسب وقتاً هجومياً ويضغط على الملك',
+          );
           reasonEn = 'gives check with tempo, forcing concessions from the enemy king';
+        } else if (bestFacts.attacked != null && bestFacts.attackedSquare != null) {
+          final atkAr = _roleAr(bestFacts.attacked!, isEgyptian: isEgyptian);
+          final atkSq = bestFacts.attackedSquare!.name;
+          reasonAr = _arText(
+            isEgyptian,
+            egy: 'بتهدد $atkAr في $atkSq وبتكسب مبادرة في الهجوم',
+            fusha: 'تضغط على $atkAr في $atkSq وتنتزع المبادرة',
+          );
+          reasonEn = 'targets the ${_roleEn(bestFacts.attacked!)} on $atkSq while seizing the initiative';
         } else if (const {Square.d4, Square.e4, Square.d5, Square.e5}
-            .contains(bestMoveObj.to)) {
-          reasonAr = 'تثبّت السيطرة المباشرة على وسط الرقعة وتفتح خطوط الانتشار';
+            .contains(bestFacts.move.to)) {
+          reasonAr = _arText(
+            isEgyptian,
+            egy: 'بتسيطر على وسط الرقعة وتفتح خطوط للقطع بتاعتك',
+            fusha: 'تثبّت السيطرة المباشرة على وسط الرقعة وتفتح خطوط الانتشار',
+          );
           reasonEn = 'claims central space directly and opens lines for your pieces';
         }
       }
       sentences.add(
         isArabic
-            ? 'نقلة $bestSan هي الأقوى هنا ($scoreLabel) لأنها $reasonAr${motifHint != null ? ' ($motifHint)' : ''}.'
+            ? _arText(
+                isEgyptian,
+                egy: 'نقلة $bestSan هي الأقوى هنا ($scoreLabel) عشان $reasonAr${motifHint != null ? ' ($motifHint)' : ''}.',
+                fusha: 'نقلة $bestSan هي الأقوى هنا ($scoreLabel) لأنها $reasonAr${motifHint != null ? ' ($motifHint)' : ''}.',
+              )
             : '$bestSan is the strongest choice here ($scoreLabel) because it $reasonEn${motifHint != null ? ' ($motifHint)' : ''}.',
       );
       if (mainPvSan.isNotEmpty) {
         sentences.add(
           isArabic
-              ? 'التكملة الرئيسية المتوقعة: $mainPvSan.'
+              ? _arText(
+                  isEgyptian,
+                  egy: 'التكملة المتوقعة بعدها: $mainPvSan.',
+                  fusha: 'التكملة الرئيسية المتوقعة: $mainPvSan.',
+                )
               : 'Expected principal continuation: $mainPvSan.',
         );
       }
@@ -428,32 +441,52 @@ class LocalChessCoachService {
         final isolatedBest = '\u2066$bestSan\u2069';
         sentences.add(
           isArabic
-              ? 'أفضل نقلة لـ$sideAr في هذا الموقف هي $isolatedBest ($scoreLabel)، مع التكملة: $mainPvSan.'
+              ? _arText(
+                  isEgyptian,
+                  egy: 'أحسن نقلة لـ$sideAr هنا هي $isolatedBest ($scoreLabel)، والتكملة: $mainPvSan.',
+                  fusha: 'أفضل نقلة لـ$sideAr في هذا الموقف هي $isolatedBest ($scoreLabel)، مع التكملة: $mainPvSan.',
+                )
               : 'The top move for $sideEn here is $bestSan ($scoreLabel), following the main line: $mainPvSan.',
         );
       }
       if (undefendedTargets.isNotEmpty) {
         sentences.add(
           isArabic
-              ? 'انتبه أولاً لحماية ${undefendedTargets.first} قبل التوسع الهجومي.'
+              ? _arText(
+                  isEgyptian,
+                  egy: 'خلي بالك الأول تحمي ${undefendedTargets.first} قبل ما تندفع في الهجوم.',
+                  fusha: 'انتبه أولاً لحماية ${undefendedTargets.first} قبل التوسع الهجومي.',
+                )
               : 'Take care of your undefended ${undefendedTargets.first} first before overextending.',
         );
       } else if (totalPieces >= 26) {
         sentences.add(
           isArabic
-              ? 'التركيز هنا على إكمال انتشار القطع الخفيفة وتأمين الملك والسيطرة على الوسط.'
+              ? _arText(
+                  isEgyptian,
+                  egy: 'ركّز دلوقتي على إكمال انتشار الحصان والفيل وتأمين الملك واللعب على الوسط.',
+                  fusha: 'التركيز هنا على إكمال انتشار القطع الخفيفة وتأمين الملك والسيطرة على الوسط.',
+                )
               : 'Focus on completing minor-piece development, castling to safety, and contesting the center.',
         );
       } else if (totalPieces <= 12) {
         sentences.add(
           isArabic
-              ? 'في النهاية الآن: فعّل الملك نحو الوسط وساند البيادق السالكة.'
+              ? _arText(
+                  isEgyptian,
+                  egy: 'في النهاية دي: قرّب الملك ناحية الوسط وساند العساكر السالكة.',
+                  fusha: 'في النهاية الآن: فعّل الملك نحو الوسط وساند البيادق السالكة.',
+                )
               : 'In the endgame: activate your king toward the center and support passed pawns.',
         );
       } else {
         sentences.add(
           isArabic
-              ? 'حسّن تمركز أقل قطعك نشاطاً واستثمر الأعمدة المفتوحة${motifHint != null ? ' ($motifHint)' : ''}.'
+              ? _arText(
+                  isEgyptian,
+                  egy: 'حسّن مكان أقل قطعة عندك بتلعب واستغل الأعمدة المفتوحة${motifHint != null ? ' ($motifHint)' : ''}.',
+                  fusha: 'حسّن تمركز أقل قطعك نشاطاً واستثمر الأعمدة المفتوحة${motifHint != null ? ' ($motifHint)' : ''}.',
+                )
               : 'Improve your least active piece and contest open files${motifHint != null ? ' ($motifHint)' : ''}.',
         );
       }
@@ -462,7 +495,11 @@ class LocalChessCoachService {
     if (altPvSan.isNotEmpty && altLine != null) {
       sentences.add(
         isArabic
-            ? 'بديل قوي يمكن دراسته أيضاً: $altPvSan (${altLine.scoreLabel()}).'
+            ? _arText(
+                isEgyptian,
+                egy: 'اختيار تاني قوي ممكن تفكر فيه: $altPvSan (${altLine.scoreLabel()}).',
+                fusha: 'بديل قوي يمكن دراسته أيضاً: $altPvSan (${altLine.scoreLabel()}).',
+              )
             : 'Playable second candidate worth considering: $altPvSan (${altLine.scoreLabel()}).',
       );
     }

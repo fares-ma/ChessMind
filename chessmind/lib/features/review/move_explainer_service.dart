@@ -103,12 +103,10 @@ class MoveExplainerService {
       MoveClassification.best => _explainBest(move, analysis, isArabic: isArabic),
       MoveClassification.good =>
         _explainGood(move, analysis, bestSan: bestSan, isArabic: isArabic),
-      MoveClassification.inaccuracy =>
-        _explainInaccuracy(move, analysis, bestSan: bestSan, isArabic: isArabic),
-      MoveClassification.mistake =>
-        _explainMistake(move, analysis, bestSan: bestSan, isArabic: isArabic),
+      MoveClassification.inaccuracy ||
+      MoveClassification.mistake ||
       MoveClassification.blunder =>
-        _explainBlunder(move, analysis, bestSan: bestSan, isArabic: isArabic),
+        '',
     };
 
     // Enrich with native Rust 64-bit bitboard motif detection (pin/skewer/fork/sacrifice).
@@ -583,112 +581,6 @@ class MoveExplainerService {
     return isArabic
         ? 'نقلة جيدة (${move.san}) تُبقي وضعك متماسكاً ومستقراً.'
         : 'Good, solid move (${move.san}) that keeps your position healthy.';
-  }
-
-  static String _explainInaccuracy(
-    AnalyzedMove move,
-    _PositionFacts f, {
-    required String? bestSan,
-    required bool isArabic,
-  }) {
-    if (f.hangingPiece != null) {
-      final pAr = _pieceNameAr(f.hangingPiece!.role);
-      final pEn = _pieceNameEn(f.hangingPiece!.role);
-      final sq = f.hangingPiece!.square.name;
-      final recAr = bestSan != null ? ' الأفضل كان $bestSan.' : '';
-      final recEn = bestSan != null ? ' $bestSan was more accurate.' : '';
-      return isArabic
-          ? 'عدم دقة (${move.san}) يترك $pAr في $sq تحت تهديد مباشر.$recAr'
-          : 'Inaccuracy (${move.san}) that leaves your $pEn on $sq vulnerable.$recEn';
-    }
-    if (bestSan != null) {
-      return isArabic
-          ? 'عدم دقة طفيف (${move.san}) يُفقدك جزءاً من المبادرة. كانت النقلة $bestSan أفضل لتقوية موقفك.'
-          : 'Slight inaccuracy (${move.san}) that surrenders a bit of initiative. $bestSan was stronger.';
-    }
-    return isArabic
-        ? 'عدم دقة طفيف (${move.san}) يسمح للخصم بالتنفس واستعادة التوازن.'
-        : 'Slight inaccuracy (${move.san}) that gives the opponent some breathing room.';
-  }
-
-  static String _explainMistake(
-    AnalyzedMove move,
-    _PositionFacts f, {
-    required String? bestSan,
-    required bool isArabic,
-  }) {
-    if (f.missedForcedMate) {
-      final recAr = bestSan != null ? ' كان بإمكانك مواصلة هجوم المات عبر $bestSan.' : '';
-      final recEn = bestSan != null ? ' $bestSan kept the forced checkmate.' : '';
-      return isArabic
-          ? 'خطأ (${move.san}) أضاع كش مات إجباري كان متاحاً!$recAr'
-          : 'Mistake (${move.san}) that missed a forced checkmate!$recEn';
-    }
-    if (f.allowedForcedMate) {
-      final recAr = bestSan != null ? ' الأفضل كان $bestSan لحماية الملك.' : '';
-      final recEn = bestSan != null ? ' $bestSan was needed to defend.' : '';
-      return isArabic
-          ? 'خطأ (${move.san}) فتح الطريق أمام كش مات إجباري للخصم!$recAr'
-          : 'Mistake (${move.san}) allowing a forced checkmate for the opponent!$recEn';
-    }
-    if (f.hangingPiece != null) {
-      final pAr = _pieceNameAr(f.hangingPiece!.role);
-      final pEn = _pieceNameEn(f.hangingPiece!.role);
-      final sq = f.hangingPiece!.square.name;
-      final recAr = bestSan != null ? ' كان الأفضل لعب $bestSan.' : '';
-      final recEn = bestSan != null ? ' Playing $bestSan was much stronger.' : '';
-      return isArabic
-          ? 'خطأ (${move.san}) يترك $pAr في $sq معرّضاً للخسارة أو الهجوم.$recAr'
-          : 'Mistake (${move.san}) that leaves your $pEn on $sq exposed or hanging.$recEn';
-    }
-    if (bestSan != null) {
-      return isArabic
-          ? 'خطأ (${move.san}) يمنح الخصم أفضلية واضحة. النقلة الأفضل كانت $bestSan.'
-          : 'Mistake (${move.san}) that concedes a clear advantage. The best move was $bestSan.';
-    }
-    return isArabic
-        ? 'خطأ (${move.san}) يضعف تماسك قطعك ويمنح الخصم المبادرة.'
-        : 'Mistake (${move.san}) that weakens your coordination and hands over the initiative.';
-  }
-
-  static String _explainBlunder(
-    AnalyzedMove move,
-    _PositionFacts f, {
-    required String? bestSan,
-    required bool isArabic,
-  }) {
-    if (f.missedForcedMate) {
-      final recAr = bestSan != null ? ' النقلة الفائزة كانت $bestSan.' : '';
-      final recEn = bestSan != null ? ' The winning move was $bestSan.' : '';
-      return isArabic
-          ? 'خطأ فادح (${move.san})! أضعت فرصة كش مات إجباري محقق.$recAr'
-          : 'Blunder (${move.san})! You missed a forced checkmate.$recEn';
-    }
-    if (f.allowedForcedMate) {
-      final recAr = bestSan != null ? ' كان يجب لعب $bestSan لتفادي المات.' : '';
-      final recEn = bestSan != null ? ' $bestSan was required to stop the mate.' : '';
-      return isArabic
-          ? 'خطأ فادح (${move.san}) يسمح للخصم بتنفيذ كش مات إجباري!$recAr'
-          : 'Blunder (${move.san})! This allows a forced checkmate against your king.$recEn';
-    }
-    if (f.hangingPiece != null) {
-      final pAr = _pieceNameAr(f.hangingPiece!.role);
-      final pEn = _pieceNameEn(f.hangingPiece!.role);
-      final sq = f.hangingPiece!.square.name;
-      final recAr = bestSan != null ? ' النقلة الصحيحة كانت $bestSan.' : '';
-      final recEn = bestSan != null ? ' The right move was $bestSan.' : '';
-      return isArabic
-          ? 'خطأ فادح (${move.san}) يترك $pAr في $sq معلقاً بلا حماية كافية!$recAr'
-          : 'Blunder (${move.san})! This leaves your $pEn on $sq hanging to capture.$recEn';
-    }
-    if (bestSan != null) {
-      return isArabic
-          ? 'خطأ فادح (${move.san})! هذه النقلة تعطي الخصم فرصة حاسمة لكسب قطعة أو هجوم قوي. الحل الأفضل كان $bestSan.'
-          : 'Blunder (${move.san})! This hands your opponent a decisive tactical chance. $bestSan kept you safe.';
-    }
-    return isArabic
-        ? 'خطأ فادح (${move.san}) يقلب كفّة المباراة لصالح الخصم — راقب حماية قطعك وأمان ملكك قبل كل نقلة.'
-        : 'Blunder (${move.san}) that swings the game sharply — double-check hanging pieces and king safety.';
   }
 }
 

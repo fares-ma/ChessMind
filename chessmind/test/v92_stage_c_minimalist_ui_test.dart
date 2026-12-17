@@ -2,7 +2,6 @@ import 'package:chessmind/core/engine/chess_engine_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
 import 'package:chessmind/core/theme/app_theme.dart';
 import 'package:chessmind/core/widgets/chess_board_wrapper.dart';
-import 'package:chessmind/core/widgets/lotus_intro_card.dart';
 import 'package:chessmind/core/widgets/shell_transitions.dart';
 import 'package:chessmind/features/play/play_screen.dart';
 import 'package:chessmind/features/settings/settings_screen.dart';
@@ -122,13 +121,13 @@ void main() {
         // Switch to Openings subtab
         await tester.tap(find.text('الافتتاحيات'));
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(LotusIntroCard), findsNothing);
+        expect(find.byKey(const ValueKey('lotus_intro_card')), findsNothing);
         expect(find.byKey(const ValueKey('train_browse_openings_chip')), findsOneWidget);
 
         // Switch to Endgames subtab
         await tester.tap(find.text('نهايات'));
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(LotusIntroCard), findsNothing);
+        expect(find.byKey(const ValueKey('lotus_intro_card')), findsNothing);
         expect(find.byKey(const ValueKey('train_browse_endgames_chip')), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -167,7 +166,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 250));
 
           expect(tester.takeException(), isNull);
-          expect(find.byType(LotusIntroView), findsNothing);
+          expect(find.byKey(const ValueKey('lotus_intro_card')), findsNothing);
           expect(find.byType(ChessBoardWrapper), findsOneWidget);
           expect(
             find.descendant(

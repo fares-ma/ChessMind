@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/coach/coach_orchestrator.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/services/external_ai_coach_service.dart';
@@ -828,11 +829,19 @@ class _PositionAnalyzerScreenState
                       context,
                       positionContext: AiCoachPositionContext(
                         fen: _pos.fen,
-                        bestMoveSan: _eval?.bestMoveUci,
+                        bestMoveSan: CoachBoardFactsBuilder.uciToSan(
+                          _pos.fen,
+                          _eval?.bestMoveUci,
+                        ),
                         evaluationText: _lines.isNotEmpty
                             ? _lines.first.scoreLabel()
                             : null,
-                        pvMoves: _eval?.pv ?? const [],
+                        pvMoves: _eval != null
+                            ? CoachBoardFactsBuilder.pvToSanList(
+                                _pos.fen,
+                                _eval!.pv,
+                              )
+                            : const [],
                         isArabic: isAr,
                       ),
                     );

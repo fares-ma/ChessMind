@@ -5,17 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/audio/voice_coach_service.dart';
+import '../../core/coach/coach_orchestrator.dart';
 import '../../core/coach/coach_phrases.dart';
-import '../../core/network/chessmind_api_client.dart';
-import '../../core/platform/platform_compat.dart';
 import '../../core/services/external_ai_coach_service.dart';
-import '../../core/services/local_chess_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 
-/// Managed SovereignEG (`SovereignEG/Qwen3.8-27B-FP8` via `/v1/ai/coach`) + Direct BYOK AI Chess Coach sheet.
-/// Works out-of-the-box with zero configuration; if the default managed model is out of
-/// service, displays a clear warning with a 1-tap button to switch model/provider/key in Settings.
+/// Modal bottom sheet for asking the ChessMind coach (BYOK -> Cloud -> Offline)
+/// about the active board position.
 class AiCoachSheet extends ConsumerStatefulWidget {
   const AiCoachSheet({
     super.key,
@@ -67,28 +64,6 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
   }
 
   Future<void> _ask(String question) async {
-    final settings = ref.read(settingsProvider);
-    final isAr = settings.isArabic;
-    final dialect = settings.coachEgyptian ? 'egyptian' : 'fusha';
-    final effectiveElo =
-        widget.positionContext.playerElo ?? ref.read(userStatsProvider).puzzleElo;
-    final ctx = AiCoachPositionContext(
-      fen: widget.positionContext.fen,
-      fenAfter: widget.positionContext.fenAfter,
-      playedSan: widget.positionContext.playedSan,
-      bestMoveSan: widget.positionContext.bestMoveSan,
-      evaluationText: widget.positionContext.evaluationText,
-      pvMoves: widget.positionContext.pvMoves,
-      refutationMoves: widget.positionContext.refutationMoves,
-      userColor: widget.positionContext.userColor,
-      dialect: widget.positionContext.dialect ?? dialect,
-      playerElo: effectiveElo,
-      boardFacts: widget.positionContext.boardFacts,
-      isArabic: isAr,
-    );
-    final hasPersonalByok = settings.aiProvider != ExternalAiProvider.none &&
-        settings.aiApiKey.trim().isNotEmpty;
-
     setState(() {
       _loading = true;
       _errorText = null;
@@ -97,146 +72,32 @@ class _AiCoachSheetState extends ConsumerState<AiCoachSheet> {
     });
 
     try {
-      if (hasPersonalByok) {
-        try {
-          final reply = await ref.read(externalAiCoachProvider).askCoach(
-                provider: settings.aiProvider,
-                apiKey: settings.aiApiKey,
-                model: settings.aiModel,
-                customEndpoint: settings.aiCustomEndpoint,
-                context: ctx,
-                question: question,
-              );
-          if (!mounted) return;
-          if (reply.success) {
-            setState(() {
-              _replyText = reply.text;
-              _providerTag = settings.aiProvider.label(isAr);
-            });
-            return;
-          }
-          final fallbackMsg = (reply.errorMessage ?? '').trim();
-          setState(() {
-            _byokWarning = fallbackMsg.isNotEmpty
-                ? fallbackMsg
-                : CoachPhrases.aiCoachFallbackLocal.of(settings);
-          });
-        } catch (_) {
-          if (!mounted) return;
-          setState(() {
-            _byokWarning = CoachPhrases.aiCoachFallbackLocal.of(settings);
-          });
-        }
-      }
-
-      if ((settings.useCloudServer || settings.cloudAiCoachEnabled) &&
-          !isFlutterTestEnv) {
-        try {
-          final api = ref.read(chessMindApiClientProvider);
-          await api.ensureSession();
-          final streamedBuf = StringBuffer();
-          String? streamModel;
-          var streamQuotaHit = false;
-          var streamServerError = false;
-
-          final pvLine = ctx.pvMoves.take(6).join(' ');
-          final refLine = ctx.refutationMoves.take(6).join(' ');
-          await for (final chunk in api.askAiCoachStream(
-            fen: ctx.fen,
+      await for (final update in ref.read(chessCoachOrchestratorProvider).ask(
+            context: widget.positionContext,
             question: question,
-            lastMove: ctx.playedSan,
-            bestMove: ctx.bestMoveSan,
-            evalText: ctx.evaluationText,
-            fenAfter: ctx.fenAfter,
-            pvLine: pvLine.isEmpty ? null : pvLine,
-            refutationLine: refLine.isEmpty ? null : refLine,
-            userColor: ctx.userColor,
-            dialect: ctx.dialect ?? dialect,
-            playerElo: ctx.playerElo,
-            boardFacts: ctx.boardFacts,
-            isArabic: isAr,
           )) {
-            if (!mounted) return;
-            if (chunk.errorCode == 'AI_QUOTA_EXCEEDED') {
-              streamQuotaHit = true;
-              break;
-            }
-            if (chunk.errorCode != null && chunk.errorCode!.isNotEmpty) {
-              streamServerError = true;
-              break;
-            }
-            if (chunk.model != null && chunk.model!.isNotEmpty) {
-              streamModel = chunk.model!.split('/').last;
-            }
-            if (chunk.delta.isNotEmpty) {
-              streamedBuf.write(chunk.delta);
-              setState(() {
-                _loading = false;
-                _replyText = streamedBuf.toString();
-                _providerTag = (streamModel == null || streamModel.isEmpty)
-                    ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
-                    : streamModel;
-              });
+        if (!mounted) return;
+        setState(() {
+          if (update.byokWarning != null) {
+            _byokWarning = update.byokWarning;
+          }
+          if (update.serviceUnavailableWarning) {
+            _serviceUnavailableWarning = true;
+          }
+          if (update.errorText != null) {
+            _errorText = update.errorText;
+          }
+          if (update.answer != null) {
+            _replyText = update.answer;
+            if (update.isStreaming) {
+              _loading = false;
             }
           }
-          if (streamedBuf.isNotEmpty) {
-            return;
+          if (update.providerTag != null) {
+            _providerTag = update.providerTag;
           }
-
-          if (!streamQuotaHit && !streamServerError) {
-            final res = await api.askAiCoach(
-              fen: ctx.fen,
-              question: question,
-              lastMove: ctx.playedSan,
-              bestMove: ctx.bestMoveSan,
-              evalText: ctx.evaluationText,
-              fenAfter: ctx.fenAfter,
-              pvLine: pvLine.isEmpty ? null : pvLine,
-              refutationLine: refLine.isEmpty ? null : refLine,
-              userColor: ctx.userColor,
-              dialect: ctx.dialect ?? dialect,
-              playerElo: ctx.playerElo,
-              boardFacts: ctx.boardFacts,
-              isArabic: isAr,
-            );
-            if (!mounted) return;
-            if (res.success && res.data != null) {
-              final shortModel = res.data!.model.split('/').last;
-              setState(() {
-                _replyText = res.data!.answer;
-                _providerTag = shortModel.isEmpty
-                    ? (isAr ? 'المدرب السحابي' : 'Cloud AI Coach')
-                    : shortModel;
-              });
-              return;
-            }
-            if (res.error?.code == 'AI_QUOTA_EXCEEDED') {
-              streamQuotaHit = true;
-            }
-          }
-          if (mounted && streamQuotaHit) {
-            setState(() {
-              _serviceUnavailableWarning = true;
-              _errorText = CoachPhrases.aiCoachQuota.of(settings);
-            });
-          }
-        } catch (_) {
-          // Fall through cleanly to the offline local coach.
-        }
+        });
       }
-
-      // 100% Local Offline Coach powered by native Stockfish Multi-PV + Rust bitboard motifs
-      final localReply = await ref.read(localChessCoachProvider).askOffline(
-            context: ctx,
-            question: question,
-            isArabic: isAr,
-            isEgyptian: settings.coachEgyptian,
-          );
-      if (!mounted) return;
-      setState(() {
-        _replyText = localReply.answer;
-        _providerTag = localReply.engineBadge;
-      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
