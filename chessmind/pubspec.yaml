@@ -72,7 +72,6 @@ flutter:
     - assets/data/puzzles/
     - assets/data/opening_shards/
     - assets/boss_battles/svg/
-    - assets/engine/
     - assets/audio/sfx/
     - assets/audio/voice/
     - assets/audio/voice/ar/
@@ -84,7 +83,6 @@ flutter:
     - assets/icons/achievements/
     - assets/icons/badges/
     - assets/branding/player_card/
-    - assets/audio/review_voice/en/
     - assets/audio/review_voice/ar/
     - assets/audio/review_voice/ar_eg/
     - assets/icons/tab_bar/

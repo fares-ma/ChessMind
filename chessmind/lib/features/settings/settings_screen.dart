@@ -724,7 +724,7 @@ class SettingsScreen extends ConsumerWidget {
                                     ? (await ReviewVoicePack.load('ar_eg') ??
                                         await ReviewVoicePack.load('ar'))
                                     : await ReviewVoicePack.load('ar'))
-                                : await ReviewVoicePack.load('en');
+                                : null;
                             final script = ReviewVoiceSamples.sample(
                               isArabic: isAr,
                               coachEgyptian: egyptian,

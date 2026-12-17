@@ -1,7 +1,8 @@
-/// Unified Full Edition configuration for ChessMind.
+/// Unified Edition configuration for ChessMind.
 ///
-/// ChessMind ships as a single unified `arm64-v8a` edition bundling
-/// Stockfish 19 Full Big NNUE (`93.95 MB`) and all offline databases.
+/// ChessMind bundles Stockfish 19 Light NNUE (~3100+ Elo) offline by default
+/// so installs stay compact (~50 MB instead of 170+ MB), and allows optional
+/// on-demand download of the Full Big NNUE (~3600+ Elo, 94 MB) from the server.
 enum AppEdition { full }
 
 class AppEditionConfig {
@@ -23,8 +24,12 @@ class AppEditionConfig {
 
   static bool get isLite => false;
 
-  /// The unified edition always bundles the 93.95 MB Stockfish Big NNUE asset.
-  static bool get bundleBigNnue => true;
+  /// False by default so the 93.95 MB Big NNUE weights are fetched on-demand
+  /// instead of inflating the base APK; override with `--dart-define=BUNDLE_BIG_NNUE=true`.
+  static const bool bundleBigNnue = bool.fromEnvironment(
+    'BUNDLE_BIG_NNUE',
+    defaultValue: false,
+  );
 
   static String get slug => 'full';
 

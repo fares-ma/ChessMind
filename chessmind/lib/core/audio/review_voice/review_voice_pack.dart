@@ -10,8 +10,7 @@ import 'package:flutter/services.dart';
 /// `"<key>": [fileId, samples, encoderDelay, padding]`.
 ///
 /// * `samples` is the gapless PCM length (44.1 kHz) of the clip:
-///   `mp3Frames * 1152 - encoderDelay - padding` (verified against all 3013
-///   Lotus clips, see `_build/build_review_voice.py`).
+///   `mp3Frames * 1152 - encoderDelay - padding`.
 /// * `encoderDelay` / `padding` come from the clip's LAME tag; a decoder that
 ///   does not apply them outputs `encoderDelay + 529` leading junk samples.
 class ReviewVoiceClip {
@@ -36,8 +35,8 @@ class ReviewVoiceClip {
   String fileName() => '${fileId.toString().padLeft(4, '0')}.mp3';
 }
 
-/// A parsed review voice pack (English = imported Lotus Chess 4.0.6 phrase
-/// pack, Arabic = ChessMind's own offline-rendered pack).
+/// A parsed review voice pack for Arabic (`ar` / `ar_eg`) offline-rendered
+/// narration; English falls back cleanly to Device/Web TTS.
 class ReviewVoicePack {
   ReviewVoicePack({
     required this.lang,

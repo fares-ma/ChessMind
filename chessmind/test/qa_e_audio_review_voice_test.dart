@@ -55,46 +55,35 @@ AnalyzedMove _mk(
   );
 }
 
+bool _enSyntheticHas(String key) {
+  if (key == 'p:dances a jig.' ||
+      key == 'p:sings.' ||
+      key == 's:move:Bxf7+|mid' ||
+      key == 's:move:Bxf7+|end') {
+    return false;
+  }
+  return key.startsWith('p:') || key.startsWith('s:');
+}
+
+const Set<String> _syntheticEnTokenizerKeys = {
+  's:move:Nf3|mid',
+  's:move:Nf3|end',
+  's:move:Rd1|mid',
+  's:square:d4|end',
+  's:file:d|end',
+  'p:attacks the queen on',
+  'p:The engine prefers',
+  'p:moves to the open',
+  'p:Best Move.',
+};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  final en = _pack('en');
   final ar = _pack('ar');
   final arEg = _pack('ar_eg');
 
-  group('Lotus EN review voice pack (index format)', () {
-    test('3013 clips: 909 prose + 2104 slots, Lotus provenance', () {
-      expect(en.clips.length, 3013);
-      expect(en.source, 'lotus_chess_4.0.6');
-      expect(en.rate, 44100);
-      expect(en.clips.keys.where((k) => k.startsWith('p:')).length, 909);
-      expect(en.clips.keys.where((k) => k.startsWith('s:')).length, 2104);
-      final raw = jsonDecode(
-        File('assets/audio/review_voice/en/index.json').readAsStringSync(),
-      ) as Map<String, dynamic>;
-      expect(raw['source_version'], 'C666-0cfcd91b');
-      expect(en.pause, isNotNull);
-      for (final k in en.clips.keys.where((k) => k.startsWith('s:'))) {
-        expect(k, matches(RegExp(r'^s:(move|square|file|number):[^|]+\|(mid|end)$')));
-      }
-    });
-
-    test('every clip file exists; LAME gapless length == index samples', () {
-      var checked = 0;
-      for (final entry in en.clips.entries) {
-        final f = File(en.assetPath(entry.value));
-        expect(f.existsSync(), isTrue, reason: '${entry.key} -> ${f.path}');
-        // Full verification on a stride (fast); existence for all.
-        if (entry.value.fileId % 17 != 0) continue;
-        final frames = Mp3Frames.audioFrames(f.readAsBytesSync());
-        final n = Mp3Frames.countFrames(frames);
-        final c = entry.value;
-        expect(n * 1152 - c.encoderDelay - c.padding, c.samples, reason: entry.key);
-        checked++;
-      }
-      expect(checked, greaterThan(150));
-    });
-
+  group('ReviewVoicePack index format & AR/AR_EG offline packs', () {
     test('parse() rejects malformed indexes', () {
       expect(() => ReviewVoicePack.parse('[]'), throwsFormatException);
       expect(() => ReviewVoicePack.parse('{"rate":44100}'), throwsFormatException);
@@ -106,10 +95,9 @@ void main() {
   });
 
   group('MP3 concatenation (seamless, no mid-stream tags)', () {
-    test('audioFrames strips ID3 + Xing/Info and keeps only Layer III frames', () {
-      final c = en['p:Best Move.']!;
-      final file = _clipBytes(en, c);
-      expect(ascii.decode(file.sublist(0, 3)), 'ID3');
+    test('audioFrames strips ID3/Xing and keeps only Layer III frames in AR clips', () {
+      final c = ar['v:blunder']!;
+      final file = _clipBytes(ar, c);
       final frames = Mp3Frames.audioFrames(file);
       expect(frames[0], 0xFF);
       expect(frames[1] & 0xE0, 0xE0);
@@ -124,24 +112,24 @@ void main() {
       expect(i, frames.length);
     });
 
-    test('concat of a sentence == sum of clip frames, one CBR format', () {
-      final keys = ['s:move:Nf3|mid', 'p:attacks the queen on', 's:square:d4|end'];
-      final files = keys.map((k) => _clipBytes(en, en[k]!)).toList();
+    test('concat of an Arabic sentence == sum of clip frames, one CBR format', () {
+      final keys = ['pc:N', 'm:to', 'sq:d4'];
+      final files = keys.map((k) => _clipBytes(ar, ar[k]!)).toList();
       final stream = Mp3Frames.concat(files);
       final expected = files.map((f) => Mp3Frames.countFrames(Mp3Frames.audioFrames(f))).reduce((a, b) => a + b);
       expect(Mp3Frames.countFrames(stream), expected);
       expect(Mp3Frames.id3Size(stream), 0);
     });
 
-    test('EN and AR packs share the same MPEG format (one player for both)', () {
+    test('AR and AR_EG packs share the same MPEG format (one player for both)', () {
       int header(ReviewVoicePack p, ReviewVoiceClip c) {
         final f = Mp3Frames.audioFrames(_clipBytes(p, c));
         // version/layer, bitrate+samplerate (ignore padding/private), mode.
         return (f[1] << 16) | ((f[2] & 0xFC) << 8) | (f[3] & 0xC0);
       }
 
-      final ref = header(en, en['p:Best Move.']!);
-      expect(ref, header(en, en.pause!));
+      final ref = header(ar, ar['v:blunder']!);
+      expect(ref, header(ar, ar.pause!));
       for (final key in ['v:blunder', 'sq:e4', 'pc:N', 'd:misses_mate']) {
         expect(header(ar, ar[key]!), ref, reason: 'ar:$key');
         expect(header(arEg, arEg[key]!), ref, reason: 'ar_eg:$key');
@@ -185,8 +173,8 @@ void main() {
   });
 
   group('phrase assembly', () {
-    test('builder joins fragments with Lotus spacing rules', () {
-      final line = NarrationLineBuilder(en.has)
+    test('builder joins fragments with spacing rules', () {
+      final line = NarrationLineBuilder(_enSyntheticHas)
           .enMove('Nf3')
           .phrase('attacks the queen on')
           .enSquare('d4', end: true, suffix: '.')
@@ -198,25 +186,25 @@ void main() {
 
     test('pawn pushes use square slots; missing +/# falls back to the plain move', () {
       expect(
-        NarrationLineBuilder(en.has).enMove('e4').phrase('takes space in the centre.').build().keys,
+        NarrationLineBuilder(_enSyntheticHas).enMove('e4').phrase('takes space in the centre.').build().keys,
         ['s:square:e4|mid', 'p:takes space in the centre.'],
       );
-      // "Bxf7+" is not recorded, "Bxf7" is.
-      expect(en.has('s:move:Bxf7+|mid'), isFalse);
-      final l = NarrationLineBuilder(en.has).enMove('Bxf7+').phrase('gives check.').build();
+      // "Bxf7+" is not in predicate, "Bxf7" is.
+      expect(_enSyntheticHas('s:move:Bxf7+|mid'), isFalse);
+      final l = NarrationLineBuilder(_enSyntheticHas).enMove('Bxf7+').phrase('gives check.').build();
       expect(l.voiced, isTrue);
       expect(l.keys.first, 's:move:Bxf7|mid');
     });
 
     test('a sentence with an unknown fragment is never half-spoken', () {
-      final l = NarrationLineBuilder(en.has).enMove('Nf3').phrase('dances a jig.').build();
+      final l = NarrationLineBuilder(_enSyntheticHas).enMove('Nf3').phrase('dances a jig.').build();
       expect(l.voiced, isFalse);
       expect(l.keys, isEmpty);
       expect(l.text, 'Nf3 dances a jig.');
     });
 
-    test('greedy tokenizer maps Lotus commentary text to clip keys', () {
-      final t = LotusPhraseTokenizer(en.clips.keys);
+    test('greedy tokenizer maps commentary text to clip keys', () {
+      final t = LotusPhraseTokenizer(_syntheticEnTokenizerKeys);
       expect(t.tokenize('Nf3 attacks the queen on d4.'),
           ['s:move:Nf3|mid', 'p:attacks the queen on', 's:square:d4|end']);
       expect(t.tokenize('The engine prefers Nf3.'), ['p:The engine prefers', 's:move:Nf3|end']);
@@ -234,16 +222,16 @@ void main() {
     });
 
     test('player plan pauses only between sentences', () {
-      final script = ReviewVoiceSamples.sample(isArabic: false, has: en.has);
+      final script = ReviewVoiceSamples.sample(isArabic: true, has: ar.has);
       expect(script.fullyVoiced, isTrue);
-      final items = ReviewVoicePlayer.plan(en, script.lines);
+      final items = ReviewVoicePlayer.plan(ar, script.lines);
       expect(items.length, script.lines.fold<int>(0, (n, l) => n + l.keys.length));
       expect(items.where((i) => i.pauseAfter).length, script.lines.length - 1);
       expect(items.last.pauseAfter, isFalse);
-      final secs = ReviewVoicePlayer.durationOf(en, items);
+      final secs = ReviewVoicePlayer.durationOf(ar, items);
       expect(secs, greaterThan(1.5));
       expect(secs, lessThan(12));
-      expect(ReviewVoiceSamples.sample(isArabic: true, has: ar.has).fullyVoiced, isTrue);
+      expect(ReviewVoiceSamples.sample(isArabic: false, has: _enSyntheticHas).fullyVoiced, isTrue);
       final egSample = ReviewVoiceSamples.sample(
         isArabic: true,
         coachEgyptian: true,
@@ -256,22 +244,22 @@ void main() {
   });
 
   group('ReviewNarrationComposer', () {
-    void expectAllKeysExist(NarrationScript s, ReviewVoicePack pack) {
+    void expectAllKeysExist(NarrationScript s, bool Function(String) hasFn) {
       for (final l in s.lines) {
         expect(l.voiced, isTrue, reason: 'composer must only keep voiced lines: $l');
         for (final k in l.keys) {
-          expect(pack.has(k), isTrue, reason: k);
+          expect(hasFn(k), isTrue, reason: k);
         }
       }
     }
 
     test('fork: attacks the queen, also attacks the rook (EN + AR)', () {
       final m = _mk('3q3k/4r3/8/8/1N6/8/8/K7 w - - 0 1', 'b4c6', cls: MoveClassification.best);
-      final s = ReviewNarrationComposer.compose(m, isArabic: false, has: en.has);
-      expectAllKeysExist(s, en);
+      final s = ReviewNarrationComposer.compose(m, isArabic: false, has: _enSyntheticHas);
+      expectAllKeysExist(s, _enSyntheticHas);
       expect(s.text, 'Best Move. Nc6 attacks the queen on d8. It also attacks the rook on e7.');
       final a = ReviewNarrationComposer.compose(m, isArabic: true, has: ar.has);
-      expectAllKeysExist(a, ar);
+      expectAllKeysExist(a, ar.has);
       expect(a.lines.last.keys, ['d:attacks_Q', 'sq:d8', 'd:also_attacks_R', 'sq:e7']);
       expect(a.lines[1].keys, ['pc:N', 'm:to', 'sq:c6']);
       expect(a.text, contains('الحصان إلى سي ستة. '), reason: 'move line is closed in the caption');
@@ -285,12 +273,12 @@ void main() {
         ply: 1,
         best: 'e2e4',
       );
-      final s = ReviewNarrationComposer.compose(m, isArabic: false, has: en.has);
-      expectAllKeysExist(s, en);
+      final s = ReviewNarrationComposer.compose(m, isArabic: false, has: _enSyntheticHas);
+      expectAllKeysExist(s, _enSyntheticHas);
       expect(s.lines.first.text, 'f3 is a blunder.');
       expect(s.lines.last.text, anyOf('The engine prefers e4.', 'e4 was better.'));
       final a = ReviewNarrationComposer.compose(m, isArabic: true, has: ar.has);
-      expectAllKeysExist(a, ar);
+      expectAllKeysExist(a, ar.has);
       expect(a.lines.first.keys, ['v:blunder']);
       expect(a.lines.last.keys, ['b:engine_prefers', 'pc:P', 'm:to', 'sq:e4']);
     });
@@ -301,15 +289,15 @@ void main() {
         'd8h4',
         cls: MoveClassification.best,
       );
-      final sm = ReviewNarrationComposer.compose(mate, isArabic: false, has: en.has);
-      expectAllKeysExist(sm, en);
+      final sm = ReviewNarrationComposer.compose(mate, isArabic: false, has: _enSyntheticHas);
+      expectAllKeysExist(sm, _enSyntheticHas);
       expect(sm.text, contains('is checkmate.'));
       final am = ReviewNarrationComposer.compose(mate, isArabic: true, has: ar.has);
       expect(am.lines[1].keys.last, 'm:mate');
 
       final castle = _mk('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1', 'e1g1', cls: MoveClassification.good);
-      final sc = ReviewNarrationComposer.compose(castle, isArabic: false, has: en.has);
-      expectAllKeysExist(sc, en);
+      final sc = ReviewNarrationComposer.compose(castle, isArabic: false, has: _enSyntheticHas);
+      expectAllKeysExist(sc, _enSyntheticHas);
       expect(sc.text, contains('Castling: the king is safe and the rooks are connected.'));
       final ac = ReviewNarrationComposer.compose(castle, isArabic: true, has: ar.has);
       expect(ac.lines[1].keys, ['m:castle_short']);
@@ -321,8 +309,8 @@ void main() {
         ply: 3,
       );
       final recap = _mk(prev.fenAfter, 'd8d5', cls: MoveClassification.book, ply: 4);
-      final sr = ReviewNarrationComposer.compose(recap, previous: prev, isArabic: false, has: en.has);
-      expectAllKeysExist(sr, en);
+      final sr = ReviewNarrationComposer.compose(recap, previous: prev, isArabic: false, has: _enSyntheticHas);
+      expectAllKeysExist(sr, _enSyntheticHas);
       expect(sr.text, contains('The queen takes back on d5.'));
       final ar2 = ReviewNarrationComposer.compose(recap, previous: prev, isArabic: true, has: ar.has);
       expect(ar2.lines.map((l) => l.keys).expand((k) => k), contains('d:takes_back'));
@@ -335,8 +323,8 @@ void main() {
         best: 'e2e4',
         mateAfter: -1,
       );
-      final sa = ReviewNarrationComposer.compose(allow, isArabic: false, has: en.has);
-      expectAllKeysExist(sa, en);
+      final sa = ReviewNarrationComposer.compose(allow, isArabic: false, has: _enSyntheticHas);
+      expectAllKeysExist(sa, _enSyntheticHas);
       expect(sa.text, contains('g4 allows mate in one.'));
     });
 
@@ -365,7 +353,7 @@ void main() {
           ];
           final alt = legal.firstWhere((m) => m.uci != mv.uci, orElse: () => mv);
           final m = _mk(pos.fen, mv.uci, cls: cls, ply: i + 1, best: alt.uci);
-          final s = ReviewNarrationComposer.compose(m, previous: previous, isArabic: false, has: en.has);
+          final s = ReviewNarrationComposer.compose(m, previous: previous, isArabic: false, has: _enSyntheticHas);
           final a = ReviewNarrationComposer.compose(m, previous: previous, isArabic: true, has: ar.has);
           final ae = ReviewNarrationComposer.compose(
             m,
@@ -375,9 +363,9 @@ void main() {
             has: arEg.has,
           );
           expect(s.lines, isNotEmpty, reason: 'EN ${g['id']} ply ${i + 1}');
-          expectAllKeysExist(s, en);
-          expectAllKeysExist(a, ar);
-          expectAllKeysExist(ae, arEg);
+          expectAllKeysExist(s, _enSyntheticHas);
+          expectAllKeysExist(a, ar.has);
+          expectAllKeysExist(ae, arEg.has);
           expect(ae.lang, 'ar_eg');
           // Arabic always voices verdict + the move itself.
           expect(a.lines.length, greaterThanOrEqualTo(2), reason: 'AR ${sans[i]}');
@@ -399,7 +387,7 @@ void main() {
   group('narration channel (headless)', () {
     test('speakNarration never throws and releases the voice bus', () async {
       final voice = VoiceCoachService();
-      final script = ReviewVoiceSamples.sample(isArabic: false, has: en.has);
+      final script = ReviewVoiceSamples.sample(isArabic: false, has: _enSyntheticHas);
       final ok = await voice.speakNarration(script);
       expect(ok, isFalse); // no audio plugins under flutter test
       expect(ChessSoundService.narrationActive, isFalse);

@@ -8,6 +8,7 @@ import '../../core/config/app_edition.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/engine/nnue_asset_loader.dart';
 import '../../core/native/chessmind_rust_bridge.dart';
+import '../../core/network/chessmind_api_client.dart';
 import '../../core/platform/platform_compat.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/storage/app_storage.dart';
@@ -37,6 +38,10 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
   bool _checkingUpdate = false;
   AppUpdateCheckResult? _updateResult;
   String? _updateError;
+
+  bool _downloadingNnue = false;
+  double _nnueProgress = 0.0;
+  String? _nnueError;
 
   @override
   void initState() {
@@ -94,6 +99,70 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
     });
   }
 
+  Future<void> _downloadBigNnue() async {
+    if (_downloadingNnue || kIsWeb) return;
+    final settings = ref.read(settingsProvider);
+    final isAr = settings.isArabic;
+    setState(() {
+      _downloadingNnue = true;
+      _nnueProgress = 0.0;
+      _nnueError = null;
+    });
+    try {
+      final api = ref.read(chessMindApiClientProvider);
+      var fileName = _bigNnueFileName;
+      var relOrFullPath = '/download/nnue/$_bigNnueFileName';
+      String? expectedSha;
+      try {
+        final manifestRes = await api.getNnueManifest();
+        if (manifestRes.success && manifestRes.data != null) {
+          final m = manifestRes.data!;
+          if (m.filename.isNotEmpty) fileName = m.filename;
+          if (m.downloadPath.isNotEmpty) relOrFullPath = m.downloadPath;
+          if (m.sha256.isNotEmpty) expectedSha = m.sha256;
+        }
+      } catch (_) {}
+
+      final base = settings.serverBaseUrl.trim().isNotEmpty
+          ? settings.serverBaseUrl.trim()
+          : ChessMindApiClient.defaultBaseUrl;
+      final downloadUrl = Uri.parse(base).resolve(relOrFullPath).toString();
+
+      final ok = await NnueAssetLoader.downloadBigNnueFromServer(
+        downloadUrl: downloadUrl,
+        fileName: fileName,
+        expectedSha256: expectedSha,
+        onProgress: (p) {
+          if (!mounted) return;
+          setState(() => _nnueProgress = p);
+        },
+      );
+      if (!mounted) return;
+      if (ok) {
+        await ref.read(chessEngineProvider).reload();
+        await _loadHealth();
+        if (mounted) {
+          setState(() => _downloadingNnue = false);
+        }
+      } else {
+        setState(() {
+          _downloadingNnue = false;
+          _nnueError = isAr
+              ? 'تعذّر تنزيل شبكة المحرك الكاملة. تحقق من الاتصال وحاول مجدداً.'
+              : 'Failed to download Big NNUE network. Check connection and retry.';
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _downloadingNnue = false;
+        _nnueError = isAr
+            ? 'تعذّر تنزيل شبكة المحرك الكاملة. تحقق من الاتصال وحاول مجدداً.'
+            : 'Failed to download Big NNUE network. Check connection and retry.';
+      });
+    }
+  }
+
   Future<void> _copyReport(bool isAr) async {
     final engine = ref.read(chessEngineProvider);
     final nnue = _nnueHealth;
@@ -145,9 +214,13 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
               : 'Extracted & ready (${nnue!.sizeMb.toStringAsFixed(1)} MB)')
         : (nnue == null || _loadingHealth)
             ? (isAr ? 'جارٍ الفحص...' : 'Inspecting...')
-            : (isAr
-                  ? 'مدمج بالأصول وسيُستخرج عند تشغيل المحرك'
-                  : 'Bundled in APK; extracts lazily on engine start');
+            : (nnue.bundled
+                  ? (isAr
+                        ? 'مدمج بالأصول وسيُستخرج عند تشغيل المحرك'
+                        : 'Bundled in APK; extracts lazily on engine start')
+                  : (isAr
+                        ? 'المحرك الخفيف (~3100 إيلو) نشط أوفلاين • الكاملة اختيارية (94 ميجا)'
+                        : 'Light NNUE (~3100 Elo) active offline • Big NNUE optional (94 MB)'));
 
     return Scaffold(
       appBar: AppBar(
@@ -343,7 +416,9 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                 icon: Icons.psychology_outlined,
                 title: isAr ? 'شبكة Big NNUE' : 'Big NNUE Network',
                 subtitle: nnueSubtitle,
-                trailingText: (nnue?.extracted == true) ? 'OK' : 'Full',
+                trailingText: (nnue?.extracted == true)
+                    ? 'OK'
+                    : (AppEditionConfig.bundleBigNnue ? 'Full' : 'On-demand'),
               ),
               LotusListRow(
                 icon: Icons.extension_outlined,
@@ -382,6 +457,56 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
               ),
             ],
           ),
+          if (!kIsWeb && nnue?.extracted != true) ...[
+            const SizedBox(height: 12),
+            LotusElevatedCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FilledButton.icon(
+                    key: const ValueKey('diagnostics_download_nnue_btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: theme.colorScheme.onPrimary,
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: _downloadingNnue ? null : _downloadBigNnue,
+                    icon: Icon(
+                      _downloadingNnue
+                          ? Icons.downloading_rounded
+                          : Icons.download_for_offline_outlined,
+                      size: 19,
+                    ),
+                    label: Text(
+                      isAr
+                          ? 'تحميل شبكة المحرك الكاملة (94 ميجا)'
+                          : 'Download Full Big NNUE (~94 MB)',
+                    ),
+                  ),
+                  if (_downloadingNnue) ...[
+                    const SizedBox(height: 10),
+                    LinearProgressIndicator(
+                      value: _nnueProgress > 0 ? _nnueProgress : null,
+                    ),
+                  ],
+                  if (_nnueError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _nnueError!,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.coral,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
