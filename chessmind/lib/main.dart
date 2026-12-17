@@ -52,6 +52,8 @@ class ChessMindApp extends ConsumerStatefulWidget {
 class _ChessMindAppState extends ConsumerState<ChessMindApp>
     with WidgetsBindingObserver {
   StreamSubscription<String>? _notifRouteSub;
+  Timer? _warmupTier1Timer;
+  Timer? _warmupTier2Timer;
 
   @override
   void initState() {
@@ -88,6 +90,8 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
   }
 
   Future<void> _bootstrapLightweightServices() async {
+    // Immediate phase: piece SVGs, lightweight UI SFX, Rust position cache,
+    // and any pending deep-link notification route.
     try {
       final settings = ref.read(settingsProvider);
       final dpr = WidgetsBinding
@@ -112,27 +116,9 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
           ChessMindRustBridge.instance.openPositionCache(cacheFile);
         }
       } catch (_) {}
-      LocalChessDb.instance.open().ignore();
-      BinaryOpeningBook.instance.open().ignore();
     }
 
-    // Pre-warm 14-stage course curriculum & daily puzzle silently so opening
-    // the Snake Path or Daily Puzzle takes 0ms.
-    if (!isFlutterTestEnv && mounted) {
-      ref.read(lotusCoursesDatabaseProvider.future).ignore();
-      ref.read(dailyPuzzleProvider.future).ignore();
-      if (!kIsWeb && !isIosPlatform) {
-        ref.read(availableUpdateProvider.notifier).checkSilentlyIfDue().ignore();
-      }
-    }
-
-    // Automatic smart sync of linked Lichess / Chess.com games on cold launch
-    // (fetches 50 games on first-ever sync, then latest 10 automatically).
     if (mounted) {
-      ref
-          .read(accountSyncProvider.notifier)
-          .syncIfStale(minInterval: Duration.zero)
-          .ignore();
       ref
           .read(dailyReminderServiceProvider)
           .consumePendingNotificationRoute()
@@ -144,22 +130,50 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
           .ignore();
     }
 
+    // Never leave pending timers in widget tests.
+    if (isFlutterTestEnv || !mounted) return;
+
+    // Tier 1 (600ms after first frame): local DB handles & curriculum warmup.
+    _warmupTier1Timer = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      if (!kIsWeb && (isAndroidPlatform || isIosPlatform || isWindowsPlatform)) {
+        LocalChessDb.instance.open().ignore();
+        BinaryOpeningBook.instance.open().ignore();
+      }
+      ref.read(lotusCoursesDatabaseProvider.future).ignore();
+      ref.read(dailyPuzzleProvider.future).ignore();
+    });
+
+    // Tier 2 (2500ms after first frame): network checks & background sync.
+    _warmupTier2Timer = Timer(const Duration(milliseconds: 2500), () {
+      if (!mounted) return;
+      if (!kIsWeb && !isIosPlatform) {
+        ref.read(availableUpdateProvider.notifier).checkSilentlyIfDue().ignore();
+      }
+      ref
+          .read(accountSyncProvider.notifier)
+          .syncIfStale(minInterval: Duration.zero)
+          .ignore();
+      _runCloudBootstrapSync().ignore();
+    });
+  }
+
+  Future<void> _runCloudBootstrapSync() async {
     // Cloud progress sync: when the optional server is enabled in Advanced
     // Settings, or when the player signed into an email account (creating an
     // account is an explicit request to keep progress synced). Pure guests
     // with the server off still make zero server calls.
-    if (mounted && _cloudSyncWanted()) {
-      try {
-        final api = ref.read(chessMindApiClientProvider);
-        final ok = await api.ensureSession();
-        if (ok && mounted) {
-          final stats = ref.read(userStatsProvider);
-          if (stats.pendingSyncDirty || (stats.lastSyncIso ?? '').isEmpty) {
-            ref.read(userStatsProvider.notifier).syncNow().ignore();
-          }
+    if (!mounted || !_cloudSyncWanted()) return;
+    try {
+      final api = ref.read(chessMindApiClientProvider);
+      final ok = await api.ensureSession();
+      if (ok && mounted) {
+        final stats = ref.read(userStatsProvider);
+        if (stats.pendingSyncDirty || (stats.lastSyncIso ?? '').isEmpty) {
+          ref.read(userStatsProvider.notifier).syncNow().ignore();
         }
-      } catch (_) {}
-    }
+      }
+    } catch (_) {}
   }
 
   bool _cloudSyncWanted() {
@@ -191,6 +205,8 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
 
   @override
   void dispose() {
+    _warmupTier1Timer?.cancel();
+    _warmupTier2Timer?.cancel();
     _notifRouteSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     ChessMindRustBridge.instance.flushPositionCache();
@@ -199,14 +215,24 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    final ui = ref.watch(
+      settingsProvider.select(
+        (st) => (
+          locale: st.locale,
+          themeMode: st.themeMode,
+          accentTheme: st.accentTheme,
+          isArabic: st.isArabic,
+          reduceVisualEffects: st.reduceVisualEffects,
+        ),
+      ),
+    );
     final router = ref.watch(appRouterProvider);
-    final s = AppStrings.of(settings.isArabic);
+    final s = AppStrings.of(ui.isArabic);
 
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: s.appTitle,
-      locale: settings.locale,
+      locale: ui.locale,
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
@@ -214,20 +240,20 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
         GlobalCupertinoLocalizations.delegate,
       ],
       theme: AppTheme.light(
-        accent: settings.accentTheme,
-        isArabic: settings.isArabic,
+        accent: ui.accentTheme,
+        isArabic: ui.isArabic,
       ),
       darkTheme: AppTheme.dark(
-        accent: settings.accentTheme,
-        isArabic: settings.isArabic,
+        accent: ui.accentTheme,
+        isArabic: ui.isArabic,
       ),
-      themeMode: settings.themeMode,
+      themeMode: ui.themeMode,
       routerConfig: router,
       builder: (context, child) {
         final body = LivePreviewFrame(
           child: child ?? const SizedBox.shrink(),
         );
-        if (!settings.reduceVisualEffects) return body;
+        if (!ui.reduceVisualEffects) return body;
         final mq = MediaQuery.of(context);
         if (mq.disableAnimations) return body;
         return MediaQuery(

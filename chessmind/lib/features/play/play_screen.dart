@@ -105,10 +105,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                       );
             scanFuture.then((cards) {
               if (!mounted) return;
-              final statsCtrl = ref.read(userStatsProvider.notifier);
-              for (final c in cards) {
-                statsCtrl.upsertMistakeCard(c);
-              }
+              ref
+                  .read(userStatsProvider.notifier)
+                  .upsertMistakeCardsBatch(cards);
             }).ignore();
           }
         }

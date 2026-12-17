@@ -627,7 +627,20 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    final settings = ref.watch(
+      settingsProvider.select(
+        (st) => (
+          isArabic: st.isArabic,
+          lichessUsername: st.lichessUsername,
+          chessComUsername: st.chessComUsername,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+          voiceCoachEnabled: st.voiceCoachEnabled,
+          coachEgyptian: st.coachEgyptian,
+        ),
+      ),
+    );
     final s = AppStrings.of(settings.isArabic);
     final isAr = settings.isArabic;
     final review = ref.watch(reviewControllerProvider);
@@ -658,6 +671,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             ? CoachRegister.egyptian
             : CoachRegister.fusha;
         final existingCards = ref.read(userStatsProvider).mistakeCards;
+        final newCards = <PersonalMistakeCard>[];
         for (final m in _mistakeMoves(rep)) {
           if (userSide != null && m.moverSide != userSide) continue;
           final bestSan = MoveExplainerService.bestSanOf(m) ?? m.bestMoveUci!;
@@ -680,8 +694,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           // re-open its "never reviewed" XP).
           final existing = existingCards[card.canonicalKey];
           if (existing != null && !existing.deleted) continue;
-          statsNotifier.upsertMistakeCard(card);
+          newCards.add(card);
         }
+        statsNotifier.upsertMistakeCardsBatch(newCards);
         // Mistake-pattern statistics: only the player's own games.
         if (userSide != null) {
           ref.read(mistakePatternStoreProvider.notifier).upsert(
@@ -786,7 +801,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final boardLastMove = _inShowWhy
         ? (showWhyLastMove ?? (_showWhyIsBest ? null : currentMove?.move))
         : currentMove?.move;
-    final reg = coachRegisterOf(settings);
+    final reg = !settings.isArabic
+        ? CoachRegister.english
+        : (settings.coachEgyptian
+            ? CoachRegister.egyptian
+            : CoachRegister.fusha);
     final currentConfidence = currentMove == null
         ? VerdictConfidence.confident
         : _confidenceOf(report, currentMove);
@@ -920,7 +939,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 s: s,
                 isAr: isAr,
                 errorKey: review.errorKey,
-                savedGames: ref.watch(userStatsProvider).savedGames,
+                savedGames: ref.watch(
+                  userStatsProvider.select((st) => st.savedGames),
+                ),
                 ecoDb: ref.watch(ecoDatabaseProvider).value,
                 lichessUser: settings.lichessUsername,
                 chessComUser: settings.chessComUsername,
@@ -1278,7 +1299,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           final next = !_showAdvancedAnalysis;
                           setState(() => _showAdvancedAnalysis = next);
                           if (next) {
-                            _loadMultiPv(curPos, settings, force: true);
+                            _loadMultiPv(
+                              curPos,
+                              ref.read(settingsProvider),
+                              force: true,
+                            );
                           }
                         },
                         padding: const EdgeInsets.symmetric(
@@ -1813,7 +1838,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                     lines: _multiPvLines,
                                     onRefresh: () => _loadMultiPv(
                                       pos,
-                                      settings,
+                                      ref.read(settingsProvider),
                                       force: true,
                                     ),
                                   ),
@@ -2040,7 +2065,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                     lines: _multiPvLines,
                                     onRefresh: () => _loadMultiPv(
                                       pos,
-                                      settings,
+                                      ref.read(settingsProvider),
                                       force: true,
                                     ),
                                   ),
@@ -2726,7 +2751,16 @@ class _RetryMistakesSheetState extends ConsumerState<_RetryMistakesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    final settings = ref.watch(
+      settingsProvider.select(
+        (st) => (
+          isArabic: st.isArabic,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+        ),
+      ),
+    );
     final s = AppStrings.of(settings.isArabic);
     final isAr = settings.isArabic;
     final m = _current;
@@ -3139,7 +3173,9 @@ class _ImportGameBottomSheetState
   Widget build(BuildContext context) {
     final s = widget.s;
     final isAr = widget.isAr;
-    final savedGames = ref.watch(userStatsProvider).savedGames;
+    final savedGames = ref.watch(
+      userStatsProvider.select((st) => st.savedGames),
+    );
     final masterGames =
         ref.watch(masterGamesDatabaseProvider).value ?? kSampleMasterGames;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;

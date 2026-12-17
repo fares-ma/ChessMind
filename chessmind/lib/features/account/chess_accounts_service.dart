@@ -542,10 +542,9 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
         );
         if (_disposed) return;
         if (deepCards.isNotEmpty) {
-          final statsCtrl = ref.read(userStatsProvider.notifier);
-          for (final c in deepCards) {
-            statsCtrl.upsertMistakeCard(c);
-          }
+          ref.read(userStatsProvider.notifier).upsertMistakeCardsBatch(
+                deepCards,
+              );
           final updatedDigest = AutoBlunderExtractor.buildStudyDigest(
             analyzedGames: games.take(math.min(games.length, 10)).toList(),
             extractedCards: deepCards,
@@ -747,9 +746,7 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
             );
             if (_disposed) return 0;
             extractedCards = cards;
-            for (final card in cards) {
-              statsCtrl.upsertMistakeCard(card);
-            }
+            statsCtrl.upsertMistakeCardsBatch(cards);
           }
 
           if (isInitialBaselineSync) {
@@ -798,9 +795,7 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
                   maxGamesToScan: targetForDigest.length,
                 );
           if (_disposed) return 0;
-          for (final c in cardsForDigest) {
-            statsCtrl.upsertMistakeCard(c);
-          }
+          statsCtrl.upsertMistakeCardsBatch(cardsForDigest);
           updatedDigest = AutoBlunderExtractor.buildStudyDigest(
             analyzedGames: targetForDigest,
             extractedCards: cardsForDigest,

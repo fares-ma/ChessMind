@@ -130,9 +130,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             maxCards: 6,
             maxGamesToScan: math.min(savedBatch.length, 10),
           );
-          for (final c in cards) {
-            statsCtrl.upsertMistakeCard(c);
-          }
+          statsCtrl.upsertMistakeCardsBatch(cards);
           final digest = AutoBlunderExtractor.buildStudyDigest(
             analyzedGames: savedBatch,
             extractedCards: cards,

@@ -517,6 +517,20 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _markDirty();
   }
 
+  /// Inserts or updates a batch of mistake cards with a single persistence
+  /// flush and a single provider state notification.
+  void upsertMistakeCardsBatch(Iterable<PersonalMistakeCard> cards) {
+    final list = cards.toList(growable: false);
+    if (list.isEmpty) return;
+    final updated = Map<String, PersonalMistakeCard>.from(state.mistakeCards);
+    for (final card in list) {
+      updated[card.canonicalKey] = card;
+    }
+    _persistMistakeCards(updated);
+    state = state.copyWith(mistakeCards: updated, pendingSyncDirty: true);
+    _markDirty();
+  }
+
   void reviewMistakeCard(
     String canonicalKey, {
     required bool solvedCleanly,

@@ -393,6 +393,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   int _sessionToken = 0;
   ApiSyzygyProbeResponse? _syzygyStatus;
   String _syzygyFenKey = '';
+  String? _cachedEvalFen;
+  EngineEvaluation? _cachedEval;
 
   /// Goal of a Lotus endgame-course playout (null for the classic drills).
   PlayoutGoal? _playout;
@@ -452,6 +454,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     _succeeded = false;
     _syzygyStatus = null;
     _syzygyFenKey = '';
+    _cachedEvalFen = null;
+    _cachedEval = null;
     _playout = drill.isLotusPlayout &&
             _position.turn == drill.playerSide &&
             !_position.isGameOver
@@ -464,13 +468,40 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && token == _sessionToken) _playEngineReply();
       });
-    } else if (_position.board.pieces.length <= 7) {
+    } else {
+      if (_position.board.pieces.length <= 7) {
+        Future.microtask(() {
+          if (mounted && token == _sessionToken) {
+            _refreshSyzygyIfEligible(_position);
+          }
+        });
+      }
       Future.microtask(() {
         if (mounted && token == _sessionToken) {
-          _refreshSyzygyIfEligible(_position);
+          _warmPreMoveEval(_position, token);
         }
       });
     }
+  }
+
+  Future<void> _warmPreMoveEval(Position pos, int token) async {
+    final fen = pos.fen;
+    if (_cachedEvalFen == fen && _cachedEval != null) return;
+    final engine = ref.read(chessEngineProvider);
+    if (!engine.isNativeStockfish) return;
+    try {
+      final ev = await engine.evaluateWithPriority(
+        fen,
+        depth: 13,
+        moveTimeMs: 260,
+        priority: EnginePriority.background,
+      );
+      if (!mounted || token != _sessionToken) return;
+      if (_position.fen == fen) {
+        _cachedEvalFen = fen;
+        _cachedEval = ev;
+      }
+    } catch (_) {}
   }
 
   Future<void> _refreshSyzygyIfEligible(Position pos) async {
@@ -677,12 +708,31 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     // Check theoretical Syzygy tablebase WDL drop first for <= 7 pieces
     final token = _sessionToken;
     setState(() => _thinking = true);
+    String? precomputedReplyUci;
     try {
+      var syzygyValidatedClean = false;
       if (prevPos.board.pieces.length <= 7 &&
           nextPos.board.pieces.length <= 7) {
         final syz = ref.read(syzygyTablebaseProvider);
-        final syzBefore = await syz.probe(prevPos.fen);
-        final syzAfter = await syz.probe(nextPos.fen);
+        final cachedBefore =
+            _syzygyFenKey == prevPos.fen ? _syzygyStatus : null;
+        final Future<ApiSyzygyProbeResponse?> beforeFuture = cachedBefore != null
+            ? Future.value(cachedBefore)
+            : syz
+                .probe(prevPos.fen)
+                .timeout(
+                  const Duration(milliseconds: 1200),
+                  onTimeout: () => null,
+                );
+        final Future<ApiSyzygyProbeResponse?> afterFuture = syz
+            .probe(nextPos.fen)
+            .timeout(
+              const Duration(milliseconds: 1200),
+              onTimeout: () => null,
+            );
+        final results = await Future.wait([beforeFuture, afterFuture]);
+        final syzBefore = results[0];
+        final syzAfter = results[1];
         if (!mounted || token != _sessionToken) return;
         if (syzAfter != null) {
           setState(() {
@@ -701,34 +751,43 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
             _drill.playerSide,
             nextPos.turn,
           );
-          if (bRank != null && aRank != null && aRank < bRank) {
-            setState(() {
-              _thinking = false;
-              _attemptMistakes++;
-              _posBeforeMistake = prevPos;
-              _mistakeMove = norm;
-              _recommendedBeforeMistake = syzBefore.bestMoveUci != null
-                  ? Move.parse(syzBefore.bestMoveUci!)
-                  : null;
-              _mistakeWarning = true;
-            });
-            return;
+          if (bRank != null && aRank != null) {
+            if (aRank < bRank) {
+              setState(() {
+                _thinking = false;
+                _attemptMistakes++;
+                _posBeforeMistake = prevPos;
+                _mistakeMove = norm;
+                _recommendedBeforeMistake = syzBefore.bestMoveUci != null
+                    ? Move.parse(syzBefore.bestMoveUci!)
+                    : null;
+                _mistakeWarning = true;
+              });
+              return;
+            }
+            syzygyValidatedClean = true;
+            precomputedReplyUci = syzAfter.bestMoveUci;
           }
         }
       }
       final engine = ref.read(chessEngineProvider);
-      if (engine.isNativeStockfish) {
-        final evBefore = await engine.evaluate(
-          prevPos.fen,
-          depth: 16,
-          moveTimeMs: 650,
-        );
-        final evAfter = await engine.evaluate(
+      if (!syzygyValidatedClean && engine.isNativeStockfish) {
+        final evBefore = (_cachedEvalFen == prevPos.fen && _cachedEval != null)
+            ? _cachedEval!
+            : await engine.evaluateWithPriority(
+                prevPos.fen,
+                depth: 13,
+                moveTimeMs: 300,
+                priority: EnginePriority.high,
+              );
+        final evAfter = await engine.evaluateWithPriority(
           nextPos.fen,
-          depth: 16,
-          moveTimeMs: 650,
+          depth: 13,
+          moveTimeMs: 320,
+          priority: EnginePriority.high,
         );
         if (!mounted || token != _sessionToken) return;
+        precomputedReplyUci ??= evAfter.bestMoveUci;
         final bCp = evBefore.effectiveCentipawns();
         final aCp = evAfter.effectiveCentipawns();
         final loss = _drill.playerSide == Side.white ? (bCp - aCp) : (aCp - bCp);
@@ -758,28 +817,38 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     }
 
     if (!mounted || token != _sessionToken) return;
-    await _playEngineReply();
+    await _playEngineReply(precomputedBestUci: precomputedReplyUci);
   }
 
-  Future<void> _playEngineReply() async {
+  Future<void> _playEngineReply({String? precomputedBestUci}) async {
     final token = _sessionToken;
     setState(() => _thinking = true);
     try {
       final engine = ref.read(chessEngineProvider);
       final bot = kBotLevels[5]; // Strong master-level opponent for endgames
       Move? chosen;
-      try {
-        final uci = await engine.chooseBotMove(_position.fen, bot);
-        if (!mounted || token != _sessionToken) return;
-        if (uci != null) {
-          final parsed = Move.parse(uci);
-          if (parsed != null && _position.isLegal(parsed)) {
-            chosen = parsed is NormalMove
-                ? _position.normalizeMove(parsed)
-                : parsed;
-          }
+      if (precomputedBestUci != null) {
+        final parsed = Move.parse(precomputedBestUci);
+        if (parsed != null && _position.isLegal(parsed)) {
+          chosen = parsed is NormalMove
+              ? _position.normalizeMove(parsed)
+              : parsed;
         }
-      } catch (_) {}
+      }
+      if (chosen == null) {
+        try {
+          final uci = await engine.chooseBotMove(_position.fen, bot);
+          if (!mounted || token != _sessionToken) return;
+          if (uci != null) {
+            final parsed = Move.parse(uci);
+            if (parsed != null && _position.isLegal(parsed)) {
+              chosen = parsed is NormalMove
+                  ? _position.normalizeMove(parsed)
+                  : parsed;
+            }
+          }
+        } catch (_) {}
+      }
       // Guaranteed legal fallback so engine error/null never softlocks the board.
       chosen ??= fallbackReply(_position);
       if (chosen != null && _position.isLegal(chosen)) {
@@ -794,6 +863,11 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
         final ended = _checkCompletion(nextPos);
         if (!ended) {
           _refreshSyzygyIfEligible(nextPos);
+          Future.microtask(() {
+            if (mounted && token == _sessionToken) {
+              _warmPreMoveEval(nextPos, token);
+            }
+          });
         }
       }
     } finally {

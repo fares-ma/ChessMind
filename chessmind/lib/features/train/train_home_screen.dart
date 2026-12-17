@@ -170,13 +170,34 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
-    final stats = ref.watch(userStatsProvider);
+    final ui = ref.watch(
+      settingsProvider.select(
+        (st) => (
+          isArabic: st.isArabic,
+          accentTheme: st.accentTheme,
+          hasHandles: st.lichessUsername.isNotEmpty ||
+              st.chessComUsername.isNotEmpty,
+        ),
+      ),
+    );
+    final stats = ref.watch(
+      userStatsProvider.select(
+        (st) => (
+          effectiveForgivingStreak: st.effectiveForgivingStreak,
+          activeMistakeCardsCount: st.activeMistakeCardsCount,
+          placementCompleted: st.placementCompleted,
+          placementEstimatedElo: st.placementEstimatedElo,
+          xp: st.xp,
+          completedLessonIds: st.completedLessonIds,
+          effectiveElo: st.effectiveElo,
+        ),
+      ),
+    );
     final lotusDb = ref.watch(lotusCoursesDatabaseProvider).value;
 
-    final isAr = settings.isArabic;
+    final isAr = ui.isArabic;
     final theme = Theme.of(context);
-    final accent = settings.accentTheme;
+    final accent = ui.accentTheme;
 
     return Scaffold(
       body: SafeArea(
@@ -219,8 +240,7 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                         stats.activeMistakeCardsCount,
                         isCalibrated: stats.placementCompleted ||
                             stats.placementEstimatedElo != null ||
-                            settings.lichessUsername.isNotEmpty ||
-                            settings.chessComUsername.isNotEmpty,
+                            ui.hasHandles,
                       ),
                     ),
                     _TopCircleIconButton(
@@ -272,8 +292,7 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                             effectiveElo: stats.effectiveElo,
                             isCalibrated: stats.placementCompleted ||
                                 stats.placementEstimatedElo != null ||
-                                settings.lichessUsername.isNotEmpty ||
-                                settings.chessComUsername.isNotEmpty,
+                                ui.hasHandles,
                           ),
                         ),
                       1 => Padding(
@@ -1034,20 +1053,27 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
     final isAr = widget.isAr;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final openingsState = ref.watch(openingsControllerProvider);
-    final stats = ref.watch(userStatsProvider);
-    final settings = ref.watch(settingsProvider);
+    final savedGames = ref.watch(
+      userStatsProvider.select((st) => st.savedGames),
+    );
+    final rawHandles = ref.watch(
+      settingsProvider.select(
+        (st) => (
+          lichess: st.lichessUsername.trim(),
+          chessCom: st.chessComUsername.trim(),
+        ),
+      ),
+    );
     final handles = <String>{
-      if (settings.lichessUsername.trim().isNotEmpty)
-        settings.lichessUsername.trim(),
-      if (settings.chessComUsername.trim().isNotEmpty)
-        settings.chessComUsername.trim(),
+      if (rawHandles.lichess.isNotEmpty) rawHandles.lichess,
+      if (rawHandles.chessCom.isNotEmpty) rawHandles.chessCom,
     };
     final pKey =
-        '${stats.savedGames.length}|${stats.savedGames.isNotEmpty ? stats.savedGames.first.id : ''}|${_sideFilter?.name ?? 'all'}|${handles.join(',')}';
+        '${savedGames.length}|${savedGames.isNotEmpty ? savedGames.first.id : ''}|${_sideFilter?.name ?? 'all'}|${handles.join(',')}';
     if (_personalKey != pKey) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _ensurePersonalLines(pKey, stats.savedGames, handles, _sideFilter);
+          _ensurePersonalLines(pKey, savedGames, handles, _sideFilter);
         }
       });
     }
@@ -1398,7 +1424,14 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
     final isAr = widget.isAr;
     final s = AppStrings.of(isAr);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final stats = ref.watch(userStatsProvider);
+    final endgameStats = ref.watch(
+      userStatsProvider.select(
+        (st) => (
+          completedEndgameIds: st.completedEndgameIds,
+          endgameMastery: st.endgameMastery,
+        ),
+      ),
+    );
     final allDrills =
         ref.watch(endgamesDatabaseProvider).value ?? kEndgameDrills;
     final activeCat = kEndgameCategories[_categoryIndex];
@@ -1412,7 +1445,7 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
 
     String? activeId;
     for (final d in drills) {
-      if (!stats.completedEndgameIds.contains(d.id)) {
+      if (!endgameStats.completedEndgameIds.contains(d.id)) {
         activeId = d.id;
         break;
       }
@@ -1422,7 +1455,7 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
     final now = DateTime.now().toUtc();
     final dueReviewDrills = allDrills
         .where((d) {
-          final rec = stats.endgameMastery[d.id];
+          final rec = endgameStats.endgameMastery[d.id];
           return rec != null && (rec.needsRedrill || rec.isDue(now));
         })
         .toList(growable: false);
@@ -1441,7 +1474,7 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
             context,
             s,
             allDrills,
-            stats.completedEndgameIds,
+            endgameStats.completedEndgameIds,
           ),
         ),
         const SizedBox(height: 10),
@@ -1493,7 +1526,7 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
               _SnakeNode(
                 id: drills[i].id,
                 title: drills[i].title(isAr),
-                completed: stats.completedEndgameIds.contains(drills[i].id),
+                completed: endgameStats.completedEndgameIds.contains(drills[i].id),
                 isPractice: i.isOdd,
                 onTap: () {
                   Navigator.of(context).push(

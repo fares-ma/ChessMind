@@ -367,8 +367,15 @@ class _MainShell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
-    final isAr = settings.isArabic;
+    final shellUi = ref.watch(
+      settingsProvider.select(
+        (st) => (
+          isArabic: st.isArabic,
+          reduceVisualEffects: st.reduceVisualEffects,
+        ),
+      ),
+    );
+    final isAr = shellUi.isArabic;
 
     ref.listen<AccountSyncState>(accountSyncProvider, (prev, next) {
       if ((prev?.isSyncing ?? false) &&
@@ -423,7 +430,7 @@ class _MainShell extends ConsumerWidget {
         items: navItems,
         selectedIndex: navigationShell.currentIndex,
         onSelected: _onSelectBranch,
-        reduceMotion: settings.reduceVisualEffects,
+        reduceMotion: shellUi.reduceVisualEffects,
       );
     }
 
