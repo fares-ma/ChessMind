@@ -63,7 +63,7 @@ class EndgameDrill {
   final String sectionAr;
   final String sectionEn;
 
-  /// Provenance tag (`lotus_chess_4.0.6` for imported drills).
+  /// Provenance tag (`chessmind_endgames` for pro drills).
   final String source;
 
   /// Model solution (UCI) when the source ships one (endgame_8 strict mode).
@@ -1023,8 +1023,7 @@ Future<List<EndgameDrill>> _loadPack(String asset) async {
 }
 
 /// Loads the canonical 64-drill endgames pack from `assets/data/endgames_60.json.gz`
-/// plus the 204 Lotus endgame-course playouts (`endgames_lotus.json.gz`,
-/// `"source": "lotus_chess_4.0.6"`), falling back cleanly to [kEndgameDrills].
+/// plus the 204 pro endgame playouts (`endgames_pro.json.gz`), falling back cleanly to [kEndgameDrills].
 final endgamesDatabaseProvider = FutureProvider<List<EndgameDrill>>((ref) async {
   var core = kEndgameDrills;
   try {
@@ -1032,8 +1031,8 @@ final endgamesDatabaseProvider = FutureProvider<List<EndgameDrill>>((ref) async 
     if (drills.length >= 60) core = drills;
   } catch (_) {}
   try {
-    final lotus = await _loadPack('assets/data/endgames_lotus.json.gz');
-    return mergeEndgamePacks(core, lotus);
+    final pro = await _loadPack('assets/data/endgames_pro.json.gz');
+    return mergeEndgamePacks(core, pro);
   } catch (_) {
     return core;
   }

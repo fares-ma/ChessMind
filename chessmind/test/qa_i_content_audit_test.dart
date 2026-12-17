@@ -14,8 +14,8 @@ import 'package:chessmind/features/courses/lesson_snippet_rules.dart';
 import 'package:dartchess/dartchess.dart' hide File;
 import 'package:flutter_test/flutter_test.dart';
 
-const _courseFiles = ['courses_14ch', 'courses_extra_lotus'];
-const _endgameFiles = ['endgames_60', 'endgames_lotus'];
+const _courseFiles = ['courses_14ch', 'courses_extra'];
+const _endgameFiles = ['endgames_60', 'endgames_pro'];
 const _lrm = '‎';
 
 Map<String, dynamic> _asset(String name) => jsonDecode(
@@ -329,9 +329,9 @@ void main() {
       expect(knight.kind, PlayoutGoalKind.hold);
     });
 
-    test('Lotus drills: stored goal = in-app goal, target matches', () {
+    test('Pro endgame drills: stored goal = in-app goal, target matches', () {
       final drills = decodeEndgamesGz(
-        File('assets/data/endgames_lotus.json.gz').readAsBytesSync(),
+        File('assets/data/endgames_pro.json.gz').readAsBytesSync(),
       );
       for (final d in drills) {
         final kind = PlayoutGoal.forPosition(pos(d.fen)).kind;

@@ -34,13 +34,13 @@ String _key(String fen, String moves) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('QA-D puzzles: Lotus taxonomy shards', () {
+  group('QA-D puzzles: theme taxonomy shards', () {
     final manifest = jsonDecode(
-      File('assets/data/puzzles/lotus_manifest.json').readAsStringSync(),
+      File('assets/data/puzzles/theme_manifest.json').readAsStringSync(),
     ) as Map<String, dynamic>;
 
-    test('manifest: 24 Lotus themes x 13 bands, provenance kept', () {
-      expect(manifest['source'], 'lotus_chess_4.0.6');
+    test('manifest: 24 themes x 13 bands, provenance kept', () {
+      expect(manifest['source'], 'chessmind_cc0');
       final themes = (manifest['themes'] as Map).keys.toSet();
       expect(themes, kLotusPuzzleThemes.toSet());
       expect(kLotusPuzzleThemes.length, 24);
@@ -80,7 +80,7 @@ void main() {
 
     test('every shard row is tagged, sourced and replays legally (sampled)', () {
       for (final t in kLotusPuzzleThemes) {
-        final bytes = File('assets/data/puzzles/lotus_$t.tsv.gz').readAsBytesSync();
+        final bytes = File('assets/data/puzzles/theme_$t.tsv.gz').readAsBytesSync();
         final lines = const LineSplitter()
             .convert(utf8.decode(gzipDecodeBytes(bytes)))
             .where((l) => l.isNotEmpty)
@@ -89,7 +89,7 @@ void main() {
         for (final l in lines) {
           final cols = l.split('\t');
           expect(cols.length, 6);
-          expect(cols[5], 'lotus_chess_4.0.6');
+          expect(cols[5], 'chessmind_cc0');
           expect(cols[4].split(' ').first, t);
         }
         final puzzles = decodeLotusShardBytes(bytes, t);
@@ -120,7 +120,7 @@ void main() {
       var shared = 0;
       for (final t in ['fork', 'pin', 'mate']) {
         for (final l in const LineSplitter().convert(utf8.decode(gzipDecodeBytes(
-          File('assets/data/puzzles/lotus_$t.tsv.gz').readAsBytesSync(),
+          File('assets/data/puzzles/theme_$t.tsv.gz').readAsBytesSync(),
         )))) {
           final c = l.split('\t');
           if (c.length < 5) continue;

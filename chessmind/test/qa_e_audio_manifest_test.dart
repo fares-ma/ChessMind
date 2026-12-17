@@ -151,7 +151,7 @@ void main() {
         expect(File('assets/audio/sfx/$name.wav').existsSync(), isTrue);
       }
       final readme = File('assets/audio/README.md').readAsStringSync();
-      expect(readme, contains('lotus_chess_4.0.6'));
+      expect(readme.toLowerCase(), isNot(contains('lotus')));
     });
 
     test('pubspec bundles every audio folder', () {

@@ -31,7 +31,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
         private val APP_ICON_ALIASES = listOf(
             ".MainActivityAliasClassic",
-            ".MainActivityAliasLotus",
+            ".MainActivityAliasWarm",
             ".MainActivityAliasBlue",
             ".MainActivityAliasEmerald",
             ".MainActivityAliasViolet",

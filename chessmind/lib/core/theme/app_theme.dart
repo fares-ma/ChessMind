@@ -324,7 +324,7 @@ enum BoardThemeOption {
   olive('زيتوني', 'Olive', ChessboardColorScheme.olive, 'olive'),
   marble('رمادي رخامي', 'Slate Marble', ChessboardColorScheme.blueMarble, 'marble'),
   // App board palettes (appended: persisted by index, never reorder).
-  lotus('رملي هادئ', 'Warm Sand', CmBoardSchemes.lotus, 'lotus_sand'),
+  lotus('رملي هادئ', 'Warm Sand', CmBoardSchemes.lotus, 'warm_sand'),
   coral('مرجاني', 'Coral', CmBoardSchemes.coral, 'coral'),
   purple('بنفسجي', 'Purple', ChessboardColorScheme.purple, 'purple'),
   maple('خشب القيقب', 'Maple Wood', ChessboardColorScheme.maple, 'maple');
@@ -357,14 +357,14 @@ enum BoardThemeOption {
     }
     return switch (norm) {
       'wood2' => BoardThemeOption.walnut,
-      'lotus' => BoardThemeOption.lotus,
+      'lotus' || 'lotus_sand' => BoardThemeOption.lotus,
       _ => null,
     };
   }
 }
 
 /// Where a piece set's images come from: one of chessground's bundled sets or
-/// a set rasterized from Lotus Chess 4.0.6 into `assets/pieces/<dir>/`.
+/// an Asset set in `assets/pieces/<dir>/`.
 ///
 /// Exposes the same `assets` getter as chessground's [PieceSet], so existing
 /// call sites (`option.pieceSet.assets`) keep working unchanged.
@@ -500,7 +500,7 @@ enum AppIconOption {
     'Warm Classic',
     Color(0xFFFF8500),
     Color(0xFFFF4E00),
-    '.MainActivityAliasLotus',
+    '.MainActivityAliasWarm',
   ),
   blue(
     'أزرق',

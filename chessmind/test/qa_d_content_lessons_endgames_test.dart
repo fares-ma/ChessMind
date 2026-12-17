@@ -20,12 +20,12 @@ Map<String, dynamic> _readGzJson(String path) => jsonDecode(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('QA-D lessons: Lotus course_debug import', () {
-    const asset = 'assets/data/courses_extra_lotus.json.gz';
+  group('QA-D lessons: extra interactive courses import', () {
+    const asset = 'assets/data/courses_extra.json.gz';
 
     test('pack keeps provenance and holds the 3 lessons with full Arabic', () {
       final raw = _readGzJson(asset);
-      expect(raw['source'], 'lotus_chess_4.0.6');
+      expect(raw['source'], 'chessmind_curriculum');
       final chapters = LotusCoursesDatabase.decodeExtraChapters(
         File(asset).readAsBytesSync(),
       );
@@ -120,17 +120,17 @@ void main() {
     });
   });
 
-  group('QA-D endgames: Lotus endgame-course playouts', () {
-    const asset = 'assets/data/endgames_lotus.json.gz';
+  group('QA-D endgames: pro endgame-course playouts', () {
+    const asset = 'assets/data/endgames_pro.json.gz';
 
     test('204 drills, provenance, AR+EN names, legal non-terminal starts', () {
       final raw = _readGzJson(asset);
-      expect(raw['source'], 'lotus_chess_4.0.6');
+      expect(raw['source'], 'chessmind_endgames');
       final drills = decodeEndgamesGz(File(asset).readAsBytesSync());
       expect(drills.length, 204);
       expect(drills.map((d) => d.id).toSet().length, 204);
       for (final d in drills) {
-        expect(d.source, 'lotus_chess_4.0.6');
+        expect(d.source, 'chessmind_endgames');
         expect(kEndgameCategories, contains(d.category), reason: d.id);
         for (final txt in [d.titleAr, d.goalAr, d.tipAr, d.groupAr, d.chapterAr, d.sectionAr]) {
           expect(_arabic.hasMatch(txt), isTrue, reason: '${d.id}: $txt');

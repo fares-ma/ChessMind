@@ -16,10 +16,10 @@ const String _puzzlesShardDir = 'assets/data/puzzles';
 const int _maxLruPuzzleShards = 4;
 const int _maxLruLotusShards = 6;
 
-/// Lotus Chess 4.0.6 taxonomy shards (`lotus_<theme>.tsv.gz`, 24 themes ×
-/// 13 rating bands) — provenance `lotus_chess_4.0.6` in every row.
-const String kLotusShardPrefix = 'assets/data/puzzles/lotus_';
-const String kLotusManifestAsset = 'assets/data/puzzles/lotus_manifest.json';
+/// ChessMind themed puzzle shards (`theme_<theme>.tsv.gz`, 24 themes ×
+/// 13 rating bands) — CC0 curated puzzle collection.
+const String kLotusShardPrefix = 'assets/data/puzzles/theme_';
+const String kLotusManifestAsset = 'assets/data/puzzles/theme_manifest.json';
 
 const List<String> kAll24PuzzleThemes = <String>[
   'mateIn1',

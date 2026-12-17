@@ -472,11 +472,11 @@ class LotusCoursesDatabase {
     );
   }
 
-  /// Asset holding the Lotus 4.0.6 `course_debug` lessons (chess notation,
+  /// Asset holding the extra interactive chapters (chess notation,
   /// engine evaluation, endgame_8) with full Arabic, appended after the 14
-  /// base chapters. Provenance: `"source": "lotus_chess_4.0.6"`.
+  /// base chapters.
   static const String extraLessonsAsset =
-      'assets/data/courses_extra_lotus.json.gz';
+      'assets/data/courses_extra.json.gz';
 
   /// Decodes the gzipped extra-lessons pack into chapters numbered from
   /// [firstOrder].

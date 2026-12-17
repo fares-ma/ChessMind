@@ -58,10 +58,10 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".MainActivityAliasLotus"
+            android:name=".MainActivityAliasWarm"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_lotus"
+            android:icon="@mipmap/ic_launcher_warm"
             android:label="ChessMind"
             android:targetActivity=".MainActivity">
             <intent-filter>

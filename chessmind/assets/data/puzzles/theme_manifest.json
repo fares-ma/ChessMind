@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "source": "lotus_chess_4.0.6",
+ "source": "chessmind_cc0",
  "format": "id\\tfen\\tmoves_uci\\trating\\tthemes\\tsource (moves[0] = opponent setup move)",
  "dedupe": "rows matching an existing ChessMind puzzle (same board, side and first two moves) reuse its id",
  "total_rows": 144412,

@@ -14,7 +14,7 @@ class AppIconService {
   static String? iosAlternateName(AppIconOption option) {
     return switch (option) {
       AppIconOption.classic => null,
-      AppIconOption.lotus => 'AppIconLotus',
+      AppIconOption.lotus => 'AppIconWarm',
       AppIconOption.blue => 'AppIconBlue',
       AppIconOption.emerald => 'AppIconEmerald',
       AppIconOption.violet => 'AppIconViolet',

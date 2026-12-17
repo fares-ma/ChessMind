@@ -12,7 +12,7 @@ from .models import ALLOWED_SETTINGS_KEYS, ApiError
 
 
 BUCKET_RANK = {"mistake": 0, "unsure": 1, "mastered": 2}
-LOTUS_RANK_KEYS = (
+CHESSMIND_RANK_KEYS = (
     "beginner",
     "novice",
     "apprentice",
@@ -1424,12 +1424,12 @@ def merge_sync_state(
     else:
         merged["settings"] = s_set
 
-    # Rule 7: rank_progress (monotonic max rank_index aligned to LOTUS_RANK_KEYS)
+    # Rule 7: rank_progress (monotonic max rank_index aligned to CHESSMIND_RANK_KEYS)
     sr, cr = s["rank_progress"], c["rank_progress"]
     sr_dt = try_parse_iso_utc(sr.get("updated_at")) or server_dt
     cr_dt = clamp_ts(cr.get("updated_at"), max_dt, clamped_client_dt, "rank_progress.updated_at", conflicts)
-    s_ridx = _safe_int(sr.get("rank_index", 0), 0, max_val=len(LOTUS_RANK_KEYS) - 1, field="rank_progress.rank_index", strict=False)
-    c_ridx = _safe_int(cr.get("rank_index", 0), 0, max_val=len(LOTUS_RANK_KEYS) - 1, field="rank_progress.rank_index", strict=True)
+    s_ridx = _safe_int(sr.get("rank_index", 0), 0, max_val=len(CHESSMIND_RANK_KEYS) - 1, field="rank_progress.rank_index", strict=False)
+    c_ridx = _safe_int(cr.get("rank_index", 0), 0, max_val=len(CHESSMIND_RANK_KEYS) - 1, field="rank_progress.rank_index", strict=True)
     m_ridx = max(s_ridx, c_ridx)
     if bool(client_state_raw.get("rank_progress")) and c_ridx < s_ridx:
         conflicts.append(
@@ -1442,7 +1442,7 @@ def merge_sync_state(
             }
         )
     merged["rank_progress"] = {
-        "current_rank": LOTUS_RANK_KEYS[m_ridx],
+        "current_rank": CHESSMIND_RANK_KEYS[m_ridx],
         "rank_index": m_ridx,
         "passed_rank_tests": max_int(
             "rank_progress.passed_rank_tests", sr.get("passed_rank_tests"), cr.get("passed_rank_tests")
