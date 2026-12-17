@@ -449,28 +449,11 @@ class _MainShell extends ConsumerWidget {
                     alignment: Alignment.bottomCenter,
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 16),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: isAr ? 'المجتمع والأندية' : 'Social & Clubs',
-                            onPressed: () => context.push('/social'),
-                            icon: const Icon(Icons.groups_rounded),
-                          ),
-                          const SizedBox(height: 6),
-                          IconButton(
-                            tooltip: isAr ? 'اللعب أونلاين' : 'Online Multiplayer',
-                            onPressed: () => context.push('/multiplayer'),
-                            icon: const Icon(Icons.public_rounded),
-                          ),
-                          const SizedBox(height: 6),
-                          IconButton(
-                            tooltip:
-                                isAr ? 'الحساب والإعدادات' : 'Account & Settings',
-                            onPressed: () => context.push('/account'),
-                            icon: const Icon(Icons.person_outline_rounded),
-                          ),
-                        ],
+                      child: IconButton(
+                        tooltip:
+                            isAr ? 'الحساب والإعدادات' : 'Account & Settings',
+                        onPressed: () => context.push('/account'),
+                        icon: const Icon(Icons.person_outline_rounded),
                       ),
                     ),
                   ),

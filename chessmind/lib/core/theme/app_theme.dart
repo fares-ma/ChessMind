@@ -35,11 +35,11 @@ enum AppAccentTheme {
     Colors.white,
   ),
   lotusAtelier(
-    'زمردي',
-    'Emerald',
+    'زمردي ملكي',
+    'Royal Emerald',
     Color(0xFF10B981),
     Color(0xFF38BDF8),
-    Color(0xFF059669),
+    Color(0xFF0F8A65),
     Colors.white,
   ),
   lotusViolet(
@@ -93,6 +93,14 @@ enum AppAccentTheme {
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
 
+  /// Curated 3 signature themes exposed in Settings (preserving all enum
+  /// indices and legacy wire names for existing sync compatibility).
+  static const List<AppAccentTheme> curated = [
+    AppAccentTheme.lotusAtelier,
+    AppAccentTheme.graphite,
+    AppAccentTheme.lotusOrange,
+  ];
+
   bool get isUnifiedNeutral =>
       this == AppAccentTheme.lotusMonochrome ||
       this == AppAccentTheme.imperialGold ||
@@ -121,7 +129,9 @@ enum AppAccentTheme {
   }
 
   Color sectionColor(LotusSection section, {required bool isDark}) {
-    // Lotus uses one warm orange across every section.
+    if (this == AppAccentTheme.lotusAtelier) {
+      return isDark ? const Color(0xFF10B981) : const Color(0xFF0F8A65);
+    }
     if (this == AppAccentTheme.lotusOrange) return AppColors.lotusOrangeLight;
     if (this == AppAccentTheme.graphite) {
       return isDark ? const Color(0xFF2C2C2F) : const Color(0xFF26262A);
@@ -138,6 +148,7 @@ enum AppAccentTheme {
   }
 
   Color sectionColorDeep(LotusSection section, {required bool isDark}) {
+    if (this == AppAccentTheme.lotusAtelier) return const Color(0xFF0B6E50);
     if (this == AppAccentTheme.lotusOrange) return AppColors.lotusOrangeDeep;
     if (this == AppAccentTheme.graphite) {
       return isDark ? const Color(0xFF1F1F22) : const Color(0xFF161618);
@@ -157,43 +168,43 @@ enum AppAccentTheme {
 class AppColors {
   AppColors._();
 
-  // Refined Dark Palette (deep obsidian slate matching warm Lotus identity)
-  static const darkBg = Color(0xFF101419);
-  static const darkSurface = Color(0xFF192028);
-  static const darkSurfaceElevated = Color(0xFF232C37);
-  static const darkBorder = Color(0xFF2D3846);
-  static const darkText = Color(0xFFF6F4F1);
-  static const darkTextMuted = Color(0xFF94A0B0);
+  // Refined Dark Palette (Royal Slate #0D1117 + elevated GitHub-slate panels)
+  static const darkBg = Color(0xFF0D1117);
+  static const darkSurface = Color(0xFF161B22);
+  static const darkSurfaceElevated = Color(0xFF1F2630);
+  static const darkBorder = Color(0xFF2B3440);
+  static const darkText = Color(0xFFF3F4F6);
+  static const darkTextMuted = Color(0xFF8B949E);
 
-  // Warm Lotus Light Palette (#F6F4F1 cream canvas + #0A1219 deep ink)
-  static const lightBg = Color(0xFFF6F4F1);
+  // Warm Ivory Light Palette (#F7F6F3 warm paper canvas + #0E141B deep ink)
+  static const lightBg = Color(0xFFF7F6F3);
   static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurfaceElevated = Color(0xFFECE9E4);
-  static const lightBorder = Color(0xFFE5E1DA);
-  static const lightText = Color(0xFF0A1219);
-  static const lightTextMuted = Color(0xFF525866);
+  static const lightSurfaceElevated = Color(0xFFEEEDE8);
+  static const lightBorder = Color(0xFFE3E0D8);
+  static const lightText = Color(0xFF0E141B);
+  static const lightTextMuted = Color(0xFF5B6472);
 
-  // Lotus Brand & Section Tokens
+  // Brand & Section Tokens (Royal Slate & Emerald identity)
   static const lotusOrange = Color(0xFFFF6A00);
   static const lotusOrangeLight = Color(0xFFFF8500);
   static const lotusOrangeDeep = Color(0xFFFF4E00);
-  static const lotusExplanationBarLight = Color(0xFFE8E7EC);
-  static const lotusExplanationBarDark = Color(0xFF1E2630);
+  static const lotusExplanationBarLight = Color(0xFFEAEDF2);
+  static const lotusExplanationBarDark = Color(0xFF161D26);
 
-  static const sectionFoundations = Color(0xFF8B5CF6);
-  static const sectionFoundationsDeep = Color(0xFF6D28D9);
-  static const sectionOpenings = Color(0xFFC8143C);
-  static const sectionOpeningsDeep = Color(0xFF9F0E2E);
-  static const sectionPuzzles = Color(0xFF3B6EF5);
-  static const sectionPuzzlesDeep = Color(0xFF2451CC);
-  static const sectionEndgames = Color(0xFF16A34A);
-  static const sectionEndgamesDeep = Color(0xFF0F7A36);
+  static const sectionFoundations = Color(0xFF0F8A65);
+  static const sectionFoundationsDeep = Color(0xFF0B6E50);
+  static const sectionOpenings = Color(0xFF0F8A65);
+  static const sectionOpeningsDeep = Color(0xFF0B6E50);
+  static const sectionPuzzles = Color(0xFF0F8A65);
+  static const sectionPuzzlesDeep = Color(0xFF0B6E50);
+  static const sectionEndgames = Color(0xFF0F8A65);
+  static const sectionEndgamesDeep = Color(0xFF0B6E50);
 
   // Semantic Chess Signals
   static const iosBlue = Color(0xFF0A84FF);
-  static const emerald = Color(0xFF22C55E);
-  static const emeraldNeon = Color(0xFF30D158);
-  static const emeraldDark = Color(0xFF16A34A);
+  static const emerald = Color(0xFF0F8A65);
+  static const emeraldNeon = Color(0xFF10B981);
+  static const emeraldDark = Color(0xFF0B6E50);
   static const gold = Color(0xFFD4D4D8);
   static const amber = Color(0xFFF59E0B);
   static const sky = Color(0xFF38BDF8);
@@ -329,6 +340,14 @@ enum BoardThemeOption {
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
 
+  /// Curated 3 signature themes exposed in Settings (preserving all enum
+  /// indices and legacy wire names for existing sync compatibility).
+  static const List<AppAccentTheme> curated = [
+    AppAccentTheme.lotusAtelier,
+    AppAccentTheme.graphite,
+    AppAccentTheme.lotusOrange,
+  ];
+
   /// Parses a synced `board_theme` value (wire name, enum name or legacy alias).
   static BoardThemeOption? fromWire(String? raw) {
     final norm = (raw ?? '').trim().toLowerCase();
@@ -457,6 +476,14 @@ enum PieceSetOption {
   PieceAssets get assets => pieceSet.assets;
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
+
+  /// Curated 3 signature themes exposed in Settings (preserving all enum
+  /// indices and legacy wire names for existing sync compatibility).
+  static const List<AppAccentTheme> curated = [
+    AppAccentTheme.lotusAtelier,
+    AppAccentTheme.graphite,
+    AppAccentTheme.lotusOrange,
+  ];
 }
 
 /// 7 selectable launcher & in-app ChessMind icon colors.
@@ -526,6 +553,14 @@ enum AppIconOption {
   final String androidAlias;
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
+
+  /// Curated 3 signature themes exposed in Settings (preserving all enum
+  /// indices and legacy wire names for existing sync compatibility).
+  static const List<AppAccentTheme> curated = [
+    AppAccentTheme.lotusAtelier,
+    AppAccentTheme.graphite,
+    AppAccentTheme.lotusOrange,
+  ];
 }
 
 class AppTheme {
@@ -627,7 +662,7 @@ class AppTheme {
   );
 
   static ThemeData dark({
-    AppAccentTheme accent = AppAccentTheme.appleObsidian,
+    AppAccentTheme accent = AppAccentTheme.lotusAtelier,
     bool isArabic = false,
   }) {
     final primaryFont = isArabic ? 'Cairo' : 'Inter';

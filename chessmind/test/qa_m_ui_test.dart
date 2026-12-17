@@ -182,18 +182,14 @@ void main() {
     expect(find.text('CONTENT'), findsOneWidget);
   });
 
-  testWidgets('Play tab shows its intro card once', (tester) async {
+  testWidgets('Play tab opens directly onto board with no intro wall', (tester) async {
     _setView(tester, _narrow);
     final prefs = await _prefs(locale: 'ar');
     await tester.pumpWidget(_host(prefs, const PlayScreen(), isAr: true));
     await tester.pump();
-    expect(find.text(LotusIntroTexts.play(true).title), findsOneWidget);
-    _noErrors(tester, 'play intro');
-
-    await tester.tap(find.byKey(const ValueKey('lotus_intro_start')));
-    await _settle(tester);
     expect(find.byKey(const ValueKey('lotus_intro_card')), findsNothing);
-    expect(prefs.getBool(LotusIntroKeys.play), isTrue);
+    expect(find.byKey(const ValueKey('play_mode_switcher')), findsOneWidget);
+    _noErrors(tester, 'play board direct');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

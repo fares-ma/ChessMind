@@ -1199,7 +1199,7 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
           showCoordinates: settings.showCoordinates,
           // Lesson steps are position jumps, not game moves: animating them
           // left the step's pieces unpainted (empty board on web).
-          animateMoves: false,
+          animateMoves: true,
           shapes: _buildShapes(),
           onMove: (m, {viaDragAndDrop}) => _onUserMove(m),
         );

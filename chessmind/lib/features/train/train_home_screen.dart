@@ -11,7 +11,6 @@ import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/lotus_components.dart';
-import '../../core/widgets/lotus_intro_card.dart';
 import '../../data/courses_data.dart';
 import '../../data/endgames_data.dart';
 import '../../data/lotus_courses_loader.dart';
@@ -277,26 +276,18 @@ class _TrainHomeScreenState extends ConsumerState<TrainHomeScreen> {
                                 settings.chessComUsername.isNotEmpty,
                           ),
                         ),
-                      1 => LotusIntroGate(
-                          prefKey: LotusIntroKeys.openings,
-                          copy: LotusIntroTexts.openings(isAr),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            child: _OpeningsSnakeView(
-                              isAr: isAr,
-                              accent: accent,
-                            ),
+                      1 => Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          child: _OpeningsSnakeView(
+                            isAr: isAr,
+                            accent: accent,
                           ),
                         ),
-                      _ => LotusIntroGate(
-                          prefKey: LotusIntroKeys.endgames,
-                          copy: LotusIntroTexts.endgames(isAr),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            child: _EndgamesSnakeView(
-                              isAr: isAr,
-                              accent: accent,
-                            ),
+                      _ => Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          child: _EndgamesSnakeView(
+                            isAr: isAr,
+                            accent: accent,
                           ),
                         ),
                     },

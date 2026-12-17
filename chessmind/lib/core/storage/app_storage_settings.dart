@@ -70,7 +70,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final secrets = ref.watch(secureSecretsProvider);
     final lang = prefs.getString(_kLocale) ?? 'ar';
     final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
-    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.lotusOrange.index;
+    final accentIdx = prefs.getInt(_kAccentTheme) ?? AppAccentTheme.lotusAtelier.index;
     final appIconIdx = prefs.getInt(_kAppIcon) ?? AppIconOption.classic.index;
     final boardIdx = prefs.getInt(_kBoard) ?? BoardThemeOption.walnut.index;
     final pieceIdx = prefs.getInt(_kPiece) ?? PieceSetOption.chessnut.index;

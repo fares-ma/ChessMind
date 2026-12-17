@@ -212,7 +212,7 @@ void main() {
 
       // Return to Learn and open Account via top Profile icon -> Switch to English LTR
       await tester.tap(find.descendant(of: navBar, matching: find.text('تعلّم')));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 250));
       await tester.tap(find.byIcon(Icons.person_outline_rounded).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('اختر اللغة'));

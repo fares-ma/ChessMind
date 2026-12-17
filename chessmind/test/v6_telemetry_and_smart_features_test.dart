@@ -243,10 +243,10 @@ void main() {
       expect(await reminder.scheduleDaily(hour: 25, isArabic: true), isTrue);
     });
 
-    test('Lotus warm palette & /v1/sync preserves local UserStats on 403', () async {
-      expect(AppColors.darkBg.toARGB32(), 0xFF101419);
-      expect(AppColors.lightBg.toARGB32(), 0xFFF6F4F1);
-      expect(AppColors.emerald.toARGB32(), 0xFF22C55E);
+    test('Royal Slate & Emerald palette & /v1/sync preserves local UserStats on 403', () async {
+      expect(AppColors.darkBg.toARGB32(), 0xFF0D1117);
+      expect(AppColors.lightBg.toARGB32(), 0xFFF7F6F3);
+      expect(AppColors.emerald.toARGB32(), 0xFF0F8A65);
       expect(AppColors.sky.toARGB32(), 0xFF38BDF8);
 
       await HttpOverrides.runWithHttpOverrides(() async {

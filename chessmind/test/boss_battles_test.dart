@@ -703,10 +703,10 @@ void main() {
       await tester.tap(find.descendant(of: navBar, matching: find.text('العب')));
       await tester.pumpAndSettle();
 
-      // Featured card before the first move; mid-game it stays reachable
-      // from the "more" menu (minimal app bar).
+      // Quiet mode switcher reaches King's Guard directly with star badge.
+      expect(find.byKey(const ValueKey('play_mode_switcher')), findsOneWidget);
       expect(find.byIcon(Icons.shield_moon_rounded), findsOneWidget);
-      expect(find.text('معارك الزعماء'), findsOneWidget);
+      expect(find.text('حراس الملك'), findsOneWidget);
       expect(find.text('0/15'), findsOneWidget);
     });
 

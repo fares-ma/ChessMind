@@ -59,7 +59,7 @@ class AppSettings {
   const AppSettings({
     this.locale = const Locale('ar'),
     this.themeMode = ThemeMode.system,
-    this.accentTheme = AppAccentTheme.lotusOrange,
+    this.accentTheme = AppAccentTheme.lotusAtelier,
     this.appIcon = AppIconOption.classic,
     this.boardTheme = BoardThemeOption.walnut,
     this.pieceSet = PieceSetOption.chessnut,

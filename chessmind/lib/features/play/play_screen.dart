@@ -18,7 +18,6 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/chess_eval_bar.dart';
-import '../../core/widgets/lotus_intro_card.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../../data/eco_database_loader.dart';
 import '../../data/openings_data.dart';
@@ -39,7 +38,6 @@ class PlayScreen extends ConsumerStatefulWidget {
 
 class _PlayScreenState extends ConsumerState<PlayScreen> {
   final ScrollController _movesScroll = ScrollController();
-  late bool _introSeen = LotusIntroGate.isSeen(ref, LotusIntroKeys.play);
 
   @override
   void dispose() {
@@ -119,25 +117,6 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         });
       }
     });
-
-    // One-time Lotus-style intro card (never over a game in progress).
-    if (!_introSeen) {
-      if (play.history.isNotEmpty) {
-        _introSeen = true;
-      } else {
-        return Scaffold(
-          body: SafeArea(
-            child: LotusIntroView(
-              copy: LotusIntroTexts.play(settings.isArabic),
-              onStart: () {
-                LotusIntroGate.markSeen(ref, LotusIntroKeys.play);
-                setState(() => _introSeen = true);
-              },
-            ),
-          ),
-        );
-      }
-    }
 
     final displayedPos = play.displayedPosition;
     final canInteract =
@@ -638,9 +617,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                             const SizedBox(height: 8),
                             buildCoachCard()!,
                           ],
-                          if (play.history.isEmpty && !settings.zenMode) ...[
+                          if (!settings.zenMode) ...[
                             const SizedBox(height: 8),
-                            _BossBattlesEntryCard(
+                            _PlayModeSwitcher(
                               isAr: isAr,
                               stars: ref.watch(
                                 userStatsProvider.select(
@@ -768,10 +747,10 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                         ),
                 ),
                 const SizedBox(height: 6),
-                if (play.history.isEmpty && !settings.zenMode)
+                if (!settings.zenMode)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                    child: _BossBattlesEntryCard(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                    child: _PlayModeSwitcher(
                       isAr: isAr,
                       stars: ref.watch(
                         userStatsProvider.select((s) => s.totalBossStars),
@@ -1615,9 +1594,9 @@ class _ToolButton extends StatelessWidget {
   }
 }
 
-/// Featured, full-width entry to Boss Battles (shown before the first move).
-class _BossBattlesEntryCard extends StatelessWidget {
-  const _BossBattlesEntryCard({required this.isAr, required this.stars});
+/// Quiet, minimal top mode switcher on `/play`: `vs Bot` · `King's Guard` · `Online`.
+class _PlayModeSwitcher extends StatelessWidget {
+  const _PlayModeSwitcher({required this.isAr, required this.stars});
 
   final bool isAr;
   final int stars;
@@ -1625,76 +1604,111 @@ class _BossBattlesEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final title = isAr ? 'معارك الزعماء' : 'Boss Battles';
-    final subtitle = isAr
-        ? '5 مراحل بقطع وقدرات خاصة'
-        : '5 stages with special pieces & powers';
-    return Semantics(
-      button: true,
-      label: '$title. $subtitle. ${isAr ? 'النجوم' : 'Stars'} $stars/15',
-      excludeSemantics: true,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => context.push('/boss-battles'),
-          child: Ink(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
-              border: Border.all(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.12),
+    final isDark = theme.brightness == Brightness.dark;
+    final activeColor = AppColors.ensureForegroundContrast(
+      theme.colorScheme.primary,
+      theme.colorScheme.surface,
+    );
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final hairline = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+
+    return Container(
+      key: const ValueKey('play_mode_switcher'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: hairline, width: 0.8),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              decoration: BoxDecoration(
+                color: activeColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
               ),
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 40),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.shield_moon_rounded,
-                    size: 26,
-                    color: AppColors.amber,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  isAr ? 'ضد البوت' : 'vs Bot',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: activeColor,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.star_rounded, size: 18, color: AppColors.amber),
-                  const SizedBox(width: 2),
-                  Text(
-                    '$stars/15',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  const Icon(Icons.chevron_right_rounded),
-                ],
+                ),
               ),
             ),
           ),
-        ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => context.push('/boss-battles'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.shield_moon_rounded,
+                        size: 14,
+                        color: AppColors.amber,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        isAr ? 'حراس الملك' : "King's Guard",
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '$stars/15',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => context.push('/multiplayer'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    isAr ? 'أونلاين' : 'Online',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: muted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
