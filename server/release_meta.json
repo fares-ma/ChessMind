@@ -11,8 +11,8 @@
       "filename": "ChessMind-v9.2.1-arm64.apk",
       "abi": "arm64-v8a",
       "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.1/ChessMind-v9.2.1-arm64.apk",
-      "size_bytes": 213000000,
-      "size_mb": "203.1",
+      "size_bytes": 204948782,
+      "size_mb": "195.5",
       "summary_ar": "Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة بالكامل أوفلاين",
       "summary_en": "Stockfish 19 Full Big NNUE (~3600 Elo) & complete AR/EN offline voice packs + Boss Battles"
     }
