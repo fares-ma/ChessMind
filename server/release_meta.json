@@ -1,18 +1,18 @@
 {
-  "version": "9.1.0",
-  "version_code": 19,
-  "updated_at": "2026-12-13",
-  "filename": "ChessMind-v9.1.0-arm64.apk",
-  "download_url": "https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk",
-  "notes_ar": "نسخة ChessMind v9.1: معارك زعماء موحّدة بتصميم Royal Obsidian وشروحات وتأثيرات قتالية متقدمة، دعم Android 16 ومحاذاة 16KB، وتنزيل سريع عبر GitHub Releases.",
-  "notes_en": "ChessMind v9.1: Unified Royal Obsidian Boss Battles with interactive coaching and High-Craft VFX, Android 16 & 16KB native alignment, and fast GitHub Releases downloads.",
+  "version": "9.2.0",
+  "version_code": 20,
+  "updated_at": "2026-12-17",
+  "filename": "ChessMind-v9.2.0-arm64.apk",
+  "download_url": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.0/ChessMind-v9.2.0-arm64.apk",
+  "notes_ar": "نسخة ChessMind v9.2.0: واجهة Royal Slate & Emerald المينيماليست، منتقي الافتتاحيات (3,864) والنهايات (+268)، تسريع الإقلاع والنهايات، توحيد المدرب الذكي مع حقائق الرقعة، تقليل حجم التطبيق بأكثر من 122 ميجا مع تحميل Big NNUE عند الطلب، ودعم كامل لمتطلبات Google Play (API 36 + 16KB).",
+  "notes_en": "ChessMind v9.2.0: Minimalist Royal Slate & Emerald UI, Pro Openings (3,864) & Endgames (268+) pickers, staggered cold startup & instant Endgame moves, unified grounded AI & offline coach, 122 MB APK bloat removal with on-demand Big NNUE, and full Google Play compliance (API 36 + 16KB).",
   "editions": {
     "full": {
-      "filename": "ChessMind-v9.1.0-arm64.apk",
+      "filename": "ChessMind-v9.2.0-arm64.apk",
       "abi": "arm64-v8a",
-      "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.1.0/ChessMind-v9.1.0-arm64.apk",
-      "size_bytes": 204801841,
-      "size_mb": "195.3",
+      "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.0/ChessMind-v9.2.0-arm64.apk",
+      "size_bytes": 55000000,
+      "size_mb": "52.5",
       "summary_ar": "Stockfish 19 NNUE (خفيف مدمج + Big NNUE عند الطلب) مع جميع الافتتاحيات والألغاز والدروس أوفلاين",
       "summary_en": "Stockfish 19 NNUE (offline Light + optional Big NNUE on-demand) + complete offline databases & Boss Battles"
     }

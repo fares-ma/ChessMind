@@ -13,8 +13,8 @@ class AppEditionConfig {
     defaultValue: 'full',
   );
 
-  static const String appVersionName = '9.1.0';
-  static const int appVersionCode = 19;
+  static const String appVersionName = '9.2.0';
+  static const int appVersionCode = 20;
 
   static AppEdition parse(String raw) => AppEdition.full;
 

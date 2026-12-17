@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release git tag (e.g. v9.1.0)'
+        description: 'Release git tag (e.g. v9.2.0)'
         required: true
-        default: 'v9.1.0'
+        default: 'v9.2.0'
 
 permissions:
   contents: write
@@ -54,7 +54,7 @@ jobs:
           PY
           test -s chessmind/android/app/chessmind-v8-release.jks
 
-      - name: Install Flutter packages & build signed arm64 APK
+      - name: Install Flutter packages & build signed arm64 APK + Play AAB
         working-directory: chessmind
         env:
           CHESSMIND_STORE_PASS: ${{ secrets.CHESSMIND_STORE_PASS }}
@@ -63,6 +63,8 @@ jobs:
         run: |
           flutter pub get
           flutter build apk --release --target-platform android-arm64
+          flutter build appbundle --release
+          test -s build/app/outputs/bundle/release/app-release.aab
 
       - name: Verify APK signature and 16KB ELF alignment of all arm64 .so libraries
         env:
@@ -100,17 +102,23 @@ jobs:
           print("SUCCESS: All bundled arm64-v8a libraries are >= 16KB ELF aligned.")
           PY
 
-      - name: Measure exact APK size, update release_meta.json & publish GitHub Release
+      - name: Measure exact APK/AAB sizes, update release_meta.json & publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           SRC_APK="chessmind/build/app/outputs/flutter-apk/app-release.apk"
+          SRC_AAB="chessmind/build/app/outputs/bundle/release/app-release.aab"
           OUT_APK="ChessMind-${TAG}-arm64.apk"
+          OUT_AAB="ChessMind-${TAG}-play.aab"
           cp "${SRC_APK}" "${OUT_APK}"
+          cp "${SRC_AAB}" "${OUT_AAB}"
           SIZE_BYTES=$(stat -c%s "${OUT_APK}")
           SIZE_MB=$(python3 -c "print(f'{${SIZE_BYTES} / (1024*1024):.1f}')")
+          AAB_BYTES=$(stat -c%s "${OUT_AAB}")
+          AAB_MB=$(python3 -c "print(f'{${AAB_BYTES} / (1024*1024):.1f}')")
           echo "Built ${OUT_APK}: ${SIZE_BYTES} bytes (${SIZE_MB} MB)"
+          echo "Built ${OUT_AAB}: ${AAB_BYTES} bytes (${AAB_MB} MB)"
 
           python3 - <<PY
           import json
@@ -144,26 +152,26 @@ jobs:
           fi
 
           cat > /tmp/release_notes.md <<'EOF'
-          ## ChessMind v9.1.0 — Royal Defenders & AI Overhaul
+          ## ChessMind v9.2.0 — Compact, Fast, Play-Ready Release
 
           ### العربية
-          - **نسخة Android واحدة موحّدة (Full)** بجميع الأصول ومحرك Stockfish + Big NNUE أوفلاين بدون تجزئة.
-          - **دعم Android 16 (API 36)** ومحاذاة **16 KB** لجميع المكتبات الأصلية (`libchessmind_rs.so`) مع حماية `catch_unwind` عبر Rust FFI.
-          - **معارك حماة الملك (Royal Obsidian)**: تصميم موحّد للبطاقات والرقعة، 5 أبطال حماة للملك الأبيض (*الفارس الداهية*، *طليعة الحرس*، *الحكيم الخيميائي*، *الراعي الحارس*، *الجدار الحصين*)، وتأثيرات قتالية وشرح تفاعلي.
-          - **ترقية ذكاء المدرب وخصم الأبطال والافتتاحيات**: إضافة Quiescence Search، إصلاح أسهم «لماذا؟» ونافذة «اسأل المدرب»، دمج كتاب الافتتاحيات الثنائي الكامل (983 ألف موقف)، وإصلاح التبييت والتكرار المتباعد SM-2.
-          - **ترقية السيرفر والموقع**: ترقية المحرك إلى Stockfish 19، تحميل الـ APK مباشرة عبر GitHub Releases، وكاش Cloudflare وبيانات SEO.
+          - **حجم أصغر بأكثر من 122 ميجابايت**: إزالة التكرار والملفات الضخمة، تشغيل محرك Stockfish 19 NNUE Light أوفلاين فوراً، مع خيار تحميل شبكة Big NNUE (~94 MB) عند الطلب من صفحة التشخيص.
+          - **واجهة Royal Slate & Emerald هادئة ومينيماليست**: شريط تنقل زجاجي مسطح، خطوط `Inter` و`Cairo` الواضحة، وتجربة تدريب بدون شاشات تعطل البداية.
+          - **أداء أسرع وسلاسة أكبر**: إقلاع متدرج غير حاجب، تقليل إعادة بناء الواجهة عبر selectors دقيقة، وتسريع ردود النهايات ومزامنة الأخطاء.
+          - **مدرب ذكي موحّد ومرتبط بالرقعة**: توحيد مسار المدرب السحابي/المحلي وتغذيته بحقائق الشطرنج الموثقة وشرح أخطاء المراجعة باللهجة المختارة.
+          - **توافق كامل مع Google Play**: استهداف Android 16 (API 36)، محاذاة 16 KB، حزمة Play Store `.aab` موقّعة، وتنظيف شامل للأصول والأسماء.
 
           ### English
-          - **Unified Full Android Edition**: Single `arm64-v8a` APK with Stockfish & Big NNUE bundled offline.
-          - **Android 16 (API 36) & 16 KB ELF Page Alignment** across all native libraries, plus `catch_unwind` safety at Rust FFI boundaries.
-          - **Royal Defenders Boss Battles Overhaul**: Unified Royal Obsidian Staunton artwork, 5 heroic defenders (*Royal Gambit*, *Emerald Vanguard*, *Royal Alchemist*, *Royal Shepherd*, *Royal Bastion*), contextual hints, and High-Craft combat VFX.
-          - **Coach, Review & Chess Intelligence Fixes**: Quiescence search + fixed root alpha-beta in Boss Battles, accurate live/review coach FEN & SAN context, BinaryOpeningBook integration in openings training, alternate checkmate acceptance, and canonical castling arrows.
-          - **Server Upgrades**: Stockfish 19 engine pool, fast GitHub Releases download redirects, Cloudflare caching headers, and SEO metadata.
+          - **122+ MB Smaller Footprint**: Removed redundant assets and external voice packs; runs Stockfish 19 NNUE Light offline out of the box with optional on-demand Big NNUE (~94 MB) download in App Health & Diagnostics.
+          - **Minimalist Royal Slate & Emerald UI**: Clean typography, hairline navigation bar, Pro 3,864 Openings & 268+ Endgames pickers, and friction-free training start.
+          - **Faster Startup & Responsiveness**: Staggered non-blocking initialization, narrow Riverpod selectors, pre-warmed Endgame evaluations, and batched flashcard persistence.
+          - **Unified Grounded Coach**: Single `ChessCoachOrchestrator` with `dartchess`-verified board facts, SAN conversions, refutation-aware review replies, and dialect consistency.
+          - **Google Play Ready**: Android 16 (API 36), 16 KB ELF page alignment, signed Play Store `.aab` bundle (`ChessMind-v9.2.0-play.aab`), and clean original/CC0 assets.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${OUT_APK}" --clobber
+            gh release upload "${TAG}" "${OUT_APK}" "${OUT_AAB}" --clobber
             gh release edit "${TAG}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
           else
-            gh release create "${TAG}" "${OUT_APK}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
+            gh release create "${TAG}" "${OUT_APK}" "${OUT_AAB}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
           fi
