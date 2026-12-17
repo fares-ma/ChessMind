@@ -28,10 +28,7 @@ def _probe_edition_file(
     else:
         download_path = default_download_path
     has_external = download_path.startswith("https://")
-    if has_file:
-        size_bytes = os.path.getsize(path)
-        size_mb = f"{size_bytes / (1024 * 1024):.1f}" if size_bytes > 0 else ""
-    elif has_external:
+    if has_external:
         raw_bytes = raw.get("size_bytes")
         size_bytes = int(raw_bytes) if isinstance(raw_bytes, (int, float)) and raw_bytes > 0 else 0
         raw_mb = str(raw.get("size_mb") or "").strip()
@@ -41,6 +38,9 @@ def _probe_edition_file(
             size_mb = f"{size_bytes / (1024 * 1024):.1f}"
         else:
             size_mb = ""
+    elif has_file:
+        size_bytes = os.path.getsize(path)
+        size_mb = f"{size_bytes / (1024 * 1024):.1f}" if size_bytes > 0 else ""
     else:
         size_bytes = 0
         size_mb = ""

@@ -1121,12 +1121,25 @@ def test_unified_full_release_manifest_redirects_cache_and_seo() -> None:
             syzygy_upstream_url="http://127.0.0.1:9",
             lichess_daily_url="http://127.0.0.1:9",
             max_body_bytes=1024 * 1024,
-            apk_download_path="",
-            apk_full_download_path="",
+            apk_download_path=full_apk,
+            apk_full_download_path=full_apk,
             apk_lite_download_path="",
             release_meta_path=ext_meta_file,
         )
         ext_client = TestClient(create_app(ext_cfg))
+        ext_rel = ext_client.get("/v1/release")
+        assert ext_rel.status_code == 200
+        ext_rel_json = ext_rel.json()
+        assert ext_rel_json["size_mb"] == "179.9"
+        assert ext_rel_json["editions"]["full"]["size_bytes"] == 188657302
+
+        assert ext_client.head("/").status_code == 200
+        assert ext_client.head("/v1/health").status_code == 200
+        assert ext_client.head("/v1/release").status_code == 200
+        r_head_dl = ext_client.head("/download/chessmind-latest.apk", follow_redirects=False)
+        assert r_head_dl.status_code == 302
+        assert r_head_dl.headers.get("location") == gh_url
+
         for ep in (
             "/download/chessmind-latest.apk",
             "/download/chessmind-full.apk",

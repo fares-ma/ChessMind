@@ -262,7 +262,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         req_id = getattr(request.state, "request_id", f"req_{uuid.uuid4().hex[:12]}")
         return _error_response(500, "INTERNAL_ERROR", f"Internal server error: {type(exc).__name__}", req_id)
 
-    @app.get("/v1/health")
+    @app.api_route("/v1/health", methods=["GET", "HEAD"])
     async def get_health(request: Request):
         try:
             c = await asyncio.to_thread(db.counts)
@@ -961,7 +961,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return _apk_response(path, filename)
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
     async def get_landing():
         counts = await asyncio.to_thread(db.counts)
         release = _current_release()
@@ -976,18 +976,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
-    @app.get("/v1/release")
+    @app.api_route("/v1/release", methods=["GET", "HEAD"])
     async def get_release_manifest():
         return _current_release()
 
-    @app.get("/download/chessmind-latest.apk")
+    @app.api_route("/download/chessmind-latest.apk", methods=["GET", "HEAD"])
     async def get_latest_apk():
         release = _current_release()
         full_path = cfg.apk_full_download_path.strip() or cfg.apk_download_path
         dl_name = str(release.get("filename") or "ChessMind-Latest-Release.apk")
         return _apk_download_response(full_path, dl_name, _external_apk_url(release))
 
-    @app.get("/download/chessmind-full.apk")
+    @app.api_route("/download/chessmind-full.apk", methods=["GET", "HEAD"])
     async def get_full_apk():
         release = _current_release()
         editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
@@ -996,7 +996,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dl_name = str(full_ed.get("filename") or release.get("filename") or "ChessMind-Full.apk")
         return _apk_download_response(full_path, dl_name, _external_apk_url(release))
 
-    @app.get("/download/chessmind-lite.apk")
+    @app.api_route("/download/chessmind-lite.apk", methods=["GET", "HEAD"])
     async def get_lite_apk():
         release = _current_release()
         editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
@@ -1020,7 +1020,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "download_path": "/download/nnue/nn-1a298aa575a0.nnue",
         }
 
-    @app.get("/download/nnue/nn-1a298aa575a0.nnue")
+    @app.api_route("/download/nnue/nn-1a298aa575a0.nnue", methods=["GET", "HEAD"])
     async def get_nnue_file():
         nnue_path = cfg.nnue_download_path.strip()
         if not nnue_path or not os.path.isfile(nnue_path):
