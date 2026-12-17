@@ -1,4 +1,4 @@
-"""Royal Obsidian bilingual (AR/EN) product page for ChessMind (chess.digitbox.tech)."""
+"""Royal Slate & Emerald bilingual (AR/EN) product page for ChessMind (chess.digitbox.tech)."""
 
 from __future__ import annotations
 
@@ -67,12 +67,12 @@ def load_release_metadata(
 ) -> dict[str, Any]:
     """Reads release metadata dynamically so GitHub Releases or disk APKs update the site."""
     meta: dict[str, Any] = {
-        "version": "9.1.0",
-        "version_code": 19,
+        "version": "9.2.0",
+        "version_code": 20,
         "updated_at": "",
-        "filename": "ChessMind-v9.1.0-arm64.apk",
-        "notes_ar": "نسخة ChessMind v9.1: معارك زعماء موحّدة بتصميم Royal Obsidian وشروحات وتأثيرات قتالية متقدمة، دعم Android 16 و16KB، وسرعة تحميل عالية عبر GitHub Releases.",
-        "notes_en": "ChessMind v9.1: Unified Royal Obsidian Boss Battles with interactive coaching and High-Craft VFX, Android 16 & 16KB native alignment, and fast GitHub Releases downloads.",
+        "filename": "ChessMind-v9.2.0-arm64.apk",
+        "notes_ar": "نسخة ChessMind v9.2.0: واجهة Royal Slate & Emerald المينيماليست، منتقي الافتتاحيات (3,864) والنهايات (+268)، تسريع الإقلاع والنهايات، توحيد المدرب الذكي مع حقائق الرقعة، وتقليل حجم التطبيق إلى 90.9 ميجا مع تحميل Big NNUE عند الطلب.",
+        "notes_en": "ChessMind v9.2.0: Minimalist Royal Slate & Emerald UI, Pro Openings (3,864) & Endgames (268+) pickers, faster startup & Endgame moves, grounded AI coach, and a compact 90.9 MB APK with optional on-demand Big NNUE.",
     }
     raw_editions: dict[str, Any] = {}
     resolved_meta_path = meta_path
@@ -106,8 +106,8 @@ def load_release_metadata(
         default_filename=meta["filename"],
         default_abi="arm64-v8a",
         default_download_path="/download/chessmind-full.apk",
-        default_summary_ar="Stockfish 19 Big NNUE للأجهزة القوية",
-        default_summary_en="Stockfish 19 Big NNUE for modern 64-bit phones",
+        default_summary_ar="Stockfish 19 NNUE (خفيف مدمج + Big NNUE عند الطلب) وجميع الألغاز والافتتاحيات أوفلاين",
+        default_summary_en="Stockfish 19 NNUE (offline Light + optional Big NNUE on-demand) & complete offline databases",
         raw_override=full_override,
     )
 
@@ -139,8 +139,8 @@ def render_landing_html(
     editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
     full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
     full_size_bytes = int(full_ed.get("size_bytes") or 0)
-    full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 Big NNUE للأجهزة الحديثة"))
-    full_summary_en = html.escape(str(full_ed.get("summary_en") or "Stockfish 19 Big NNUE for modern 64-bit devices"))
+    full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 NNUE أوفلاين مع خيار Big NNUE عند الطلب"))
+    full_summary_en = html.escape(str(full_ed.get("summary_en") or "Offline Stockfish 19 NNUE with optional on-demand Big NNUE"))
     raw_full_dl = str(full_ed.get("download_path") or "").strip()
 
     dl_label_ar = (
@@ -188,8 +188,8 @@ def render_landing_html(
         'M103.5,129 L85,179 L100,194 L84,206.5 L84,211 L172,211 L172,206.5 L156,194 '
         'L171,179 L152.5,129 L146.5,141 L146.5,159 L133.5,172 L131.5,198 L124.5,198 '
         'L122.5,172 L109.5,159 L109.5,141 Z" fill="currentColor"/>'
-        '<path d="M128,29 Q129.5,74.5 146.5,78 Q129.5,81.5 128,127 Q126.5,81.5 109.5,78 Q126.5,74.5 128,29 Z" fill="#E0A614"/>'
-        '<path d="M82,217.5 L174,217.5 L178,226.5 L78,226.5 Z" fill="#E0A614"/>'
+        '<path d="M128,29 Q129.5,74.5 146.5,78 Q129.5,81.5 128,127 Q126.5,81.5 109.5,78 Q126.5,74.5 128,29 Z" fill="#10B981"/>'
+        '<path d="M82,217.5 L174,217.5 L178,226.5 L78,226.5 Z" fill="#10B981"/>'
         "</svg>"
     )
 
@@ -205,7 +205,7 @@ def render_landing_html(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="theme-color" content="#0B0C0F" />
+<meta name="theme-color" content="#0D1117" />
 <meta name="author" content="Fares Mohamed — فارس محمد" />
 <meta name="description" content="ChessMind — تطبيق تدريب الشطرنج الهادئ للهاتف والتابلت. معايرة ومزامنة مع Chess.com وLichess، {puzzles_fmt} لغز أوفلاين، وStockfish 19 NNUE + Rust. تصميم وتطوير م. فارس محمد." />
 <link rel="canonical" href="https://chess.digitbox.tech/" />
@@ -214,33 +214,34 @@ def render_landing_html(
 <meta property="og:image" content="https://chess.digitbox.tech/static/hero_chess.jpg" />
 <meta property="og:type" content="website" />
 <script type="application/ld+json">{json_ld}</script>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='60' fill='%23121418'/%3E%3Cpath d='M113,34L99.5,52L103,71L113,62.5ZM143,34L156.5,52L153,71L143,62.5ZM98,84L116,102L121.5,148L115,148L115,141L98,110ZM158,84L140,102L134.5,148L141,148L141,141L158,110ZM115,155L141,155L136,166.5L120,166.5ZM103.5,129L85,179L100,194L84,206.5L84,211L172,211L172,206.5L156,194L171,179L152.5,129L146.5,141L146.5,159L133.5,172L131.5,198L124.5,198L122.5,172L109.5,159L109.5,141Z' fill='%23F5F6F8'/%3E%3Cpath d='M128,29Q129.5,74.5 146.5,78Q129.5,81.5 128,127Q126.5,81.5 109.5,78Q126.5,74.5 128,29Z' fill='%23E0A614'/%3E%3Cpath d='M82,217.5L174,217.5L178,226.5L78,226.5Z' fill='%23E0A614'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='60' fill='%230D1117'/%3E%3Cpath d='M113,34L99.5,52L103,71L113,62.5ZM143,34L156.5,52L153,71L143,62.5ZM98,84L116,102L121.5,148L115,148L115,141L98,110ZM158,84L140,102L134.5,148L141,148L141,141L158,110ZM115,155L141,155L136,166.5L120,166.5ZM103.5,129L85,179L100,194L84,206.5L84,211L172,211L172,206.5L156,194L171,179L152.5,129L146.5,141L146.5,159L133.5,172L131.5,198L124.5,198L122.5,172L109.5,159L109.5,141Z' fill='%23F7F6F3'/%3E%3Cpath d='M128,29Q129.5,74.5 146.5,78Q129.5,81.5 128,127Q126.5,81.5 109.5,78Q126.5,74.5 128,29Z' fill='%2310B981'/%3E%3Cpath d='M82,217.5L174,217.5L178,226.5L78,226.5Z' fill='%2310B981'/%3E%3C/svg%3E" />
 <title>ChessMind — عقل الشطرنج | م. فارس محمد</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Geist:wght@400;500;600;700&family=Readex+Pro:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
   :root {{
     color-scheme: dark;
-    --bg: #0B0C0F;
-    --surface: #12151C;
-    --surface-2: #181C26;
-    --line: #232836;
-    --line-strong: #343C4F;
-    --ink: #F5F6F9;
-    --body: #CBD1DC;
-    --muted: #8E96A8;
-    --on-ink: #0B0C0F;
-    --gold: #E0A614;
-    --emerald: #34D399;
-    --coral: #FB7185;
+    --bg: #0D1117;
+    --surface: #131922;
+    --surface-2: #1A222E;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --ink: #F7F6F3;
+    --body: #C9D1D9;
+    --muted: #8B949E;
+    --on-emerald: #071A12;
+    --emerald: #10B981;
+    --emerald-deep: #0F8A65;
+    --amber: #F59E0B;
+    --coral: #F87171;
   }}
 
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html {{
     scroll-behavior: smooth;
     background: var(--bg);
-    scrollbar-color: #2B303D #0B0C0F;
+    scrollbar-color: #263040 #0D1117;
     scrollbar-width: thin;
   }}
   @media (prefers-reduced-motion: reduce) {{
@@ -249,13 +250,13 @@ def render_landing_html(
   }}
   ::-webkit-scrollbar {{ width: 8px; height: 8px; }}
   ::-webkit-scrollbar-track {{ background: var(--bg); }}
-  ::-webkit-scrollbar-thumb {{ background: #2B303D; border-radius: 99px; }}
-  ::selection {{ background: var(--gold); color: #0B0C0F; }}
+  ::-webkit-scrollbar-thumb {{ background: #263040; border-radius: 99px; }}
+  ::selection {{ background: var(--emerald); color: var(--on-emerald); }}
 
   body {{
-    font-family: "Readex Pro", "Geist", sans-serif;
+    font-family: "Cairo", "Inter", sans-serif;
     background:
-      radial-gradient(900px 480px at 50% -120px, rgba(224, 166, 20, 0.08), transparent 65%),
+      radial-gradient(960px 500px at 50% -140px, rgba(16, 185, 129, 0.11), transparent 65%),
       var(--bg);
     color: var(--body);
     font-size: 16px;
@@ -264,16 +265,16 @@ def render_landing_html(
     text-rendering: optimizeLegibility;
     overflow-x: hidden;
   }}
-  html[lang="en"] body {{ font-family: "Geist", "Readex Pro", sans-serif; }}
+  html[lang="en"] body {{ font-family: "Inter", "Cairo", sans-serif; }}
   html[lang="en"] h1,
   html[lang="en"] h2,
   html[lang="en"] .brand-title {{
-    font-family: "Bricolage Grotesque", "Geist", sans-serif;
+    font-family: "Inter", "Cairo", sans-serif;
   }}
 
   a {{ color: inherit; text-decoration: none; }}
   button {{ font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }}
-  :focus-visible {{ outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 8px; }}
+  :focus-visible {{ outline: 2px solid var(--emerald); outline-offset: 3px; border-radius: 8px; }}
 
   .wrap {{
     width: 100%;
@@ -282,18 +283,16 @@ def render_landing_html(
     padding: 0 24px;
   }}
 
-  /* Sticky Top Navigation */
+  /* Sticky Minimal Top Navigation */
   .topbar {{
     position: sticky;
     top: 0;
     z-index: 30;
-    background: rgba(11, 12, 15, 0.88);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: rgba(13, 17, 23, 0.90);
     border-bottom: 1px solid var(--line);
   }}
   .topbar-inner {{
-    height: 66px;
+    height: 64px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -309,15 +308,15 @@ def render_landing_html(
     width: 36px;
     height: 36px;
     border-radius: 10px;
-    background: #12151C;
-    color: #F5F6F9;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
     display: grid;
     place-items: center;
     flex-shrink: 0;
   }}
   .brand-title {{
-    font-weight: 700;
+    font-weight: 800;
     font-size: 16.5px;
     letter-spacing: -0.02em;
     white-space: nowrap;
@@ -354,14 +353,14 @@ def render_landing_html(
   .top-dl {{
     padding: 8px 18px;
     border-radius: 999px;
-    background: var(--ink);
-    color: var(--on-ink);
+    background: var(--emerald);
+    color: var(--on-emerald);
     font-size: 13px;
     font-weight: 700;
     white-space: nowrap;
-    transition: opacity 0.16s ease;
+    transition: background 0.16s ease;
   }}
-  .top-dl:hover {{ opacity: 0.9; }}
+  .top-dl:hover {{ background: #34D399; }}
 
   /* Hero */
   .hero {{
@@ -423,16 +422,16 @@ def render_landing_html(
     gap: 9px;
     padding: 14px 26px;
     border-radius: 999px;
-    background: var(--ink);
-    color: var(--on-ink);
+    background: var(--emerald);
+    color: var(--on-emerald);
     font-size: 14.5px;
-    font-weight: 700;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease;
+    font-weight: 800;
+    box-shadow: 0 12px 30px rgba(16, 185, 129, 0.24);
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background 0.16s ease;
   }}
   .btn-download:hover {{
     transform: translateY(-2px);
-    opacity: 0.94;
+    background: #34D399;
   }}
   .btn-secondary {{
     display: inline-flex;
@@ -502,7 +501,7 @@ def render_landing_html(
     transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
   }}
   .move-tab:hover {{ color: var(--ink); border-color: var(--line-strong); }}
-  .move-tab.active {{ background: var(--ink); color: var(--on-ink); border-color: var(--ink); }}
+  .move-tab.active {{ background: var(--emerald); color: var(--on-emerald); border-color: var(--emerald); }}
   .workbench-note {{
     font-size: 14px;
     line-height: 1.65;
@@ -512,7 +511,7 @@ def render_landing_html(
   .workbench-verdict {{ display: inline-block; font-weight: 700; margin-bottom: 4px; }}
   .workbench-verdict.good {{ color: var(--emerald); }}
   .workbench-verdict.warn {{ color: var(--coral); }}
-  .workbench-verdict.calm {{ color: var(--gold); }}
+  .workbench-verdict.calm {{ color: var(--amber); }}
 
   /* Stats Strip */
   .stats-band {{
@@ -581,8 +580,8 @@ def render_landing_html(
   .feature-tag {{
     display: inline-block;
     font-size: 12px;
-    font-weight: 600;
-    color: var(--gold);
+    font-weight: 700;
+    color: var(--emerald);
     margin-bottom: 10px;
   }}
   .feature-card h3 {{
@@ -626,8 +625,8 @@ def render_landing_html(
   }}
   .creator-sub {{
     font-size: 14px;
-    color: var(--gold);
-    font-weight: 500;
+    color: var(--emerald);
+    font-weight: 600;
     margin-bottom: 16px;
   }}
   .creator-copy p {{
@@ -806,8 +805,8 @@ def render_landing_html(
             </a>
           </div>
           <div class="hero-subnote">
-            <span class="ar">يعمل 100% أوفلاين على الهاتف والتابلت · بدون إعلانات</span>
-            <span class="en">100% offline on phone &amp; tablet · zero ads</span>
+            <span class="ar">يعمل 100% أوفلاين على الهاتف والتابلت · السيرفر اختياري للأونلاين فقط</span>
+            <span class="en">100% offline on phone &amp; tablet · optional server only for online matches</span>
           </div>
         </div>
 
@@ -880,21 +879,21 @@ def render_landing_html(
           </article>
 
           <article class="feature-card">
-            <span class="feature-tag"><span class="ar">المنهج والتحدي</span><span class="en">Path &amp; Bosses</span></span>
-            <h3><span class="ar">سلم الدروس ومعارك الزعماء</span><span class="en">14-Stage Path &amp; Boss Battles</span></h3>
-            <p><span class="ar">178 درساً و268 نهاية متدرّجة الصعوبة، مع معارك زعماء بقطع Staunton الكلاسيكية وقدرات تكتيكية وتحديات أصدقاء.</span><span class="en">178 lessons and 268 endgame drills paired with Classic Staunton Boss Battles, tactical focus abilities, and friend score challenges.</span></p>
+            <span class="feature-tag"><span class="ar">المنهج والافتتاحيات</span><span class="en">Openings &amp; Endgames</span></span>
+            <h3><span class="ar">سلم الدروس، 3,864 افتتاحاً و268 نهاية</span><span class="en">Pro Openings Picker, Endgames &amp; Bosses</span></h3>
+            <p><span class="ar">منتقي افتتاحيات ذكي (3,864 خطاً) ومنتقي نهايات (+268 تدريباً) مع نظام إعادة التكرار عند الخطأ، 16 فصلاً تفاعلياً، ومعارك أبطال الشطرنج.</span><span class="en">3,864 opening lines and 268+ endgame drills with smart mastery re-queuing, 16 structured chapters, and Royal Defenders Boss Battles.</span></p>
           </article>
 
           <article class="feature-card">
             <span class="feature-tag"><span class="ar">الأداء الأوفلاين</span><span class="en">Offline Core</span></span>
             <h3><span class="ar">محرك Stockfish 19 + نواة Rust</span><span class="en">100% Offline Stockfish 19 + Rust</span></h3>
-            <p><span class="ar">تحليل فائق السرعة بـ Stockfish 19 Full Big NNUE ونواة Rust أصلية مع قاعدة ألغاز وافتتاحيات تعمل بالكامل دون إنترنت.</span><span class="en">Multi-core Stockfish 19 Big NNUE analysis and a native Rust Zobrist/bitboard core backed by local SQLite puzzles and binary opening books.</span></p>
+            <p><span class="ar">تحليل فائق السرعة بـ Stockfish 19 NNUE ونواة Rust أصلية مع قاعدة ألغاز وافتتاحيات تعمل بالكامل دون إنترنت، وخيار تحميل Big NNUE (~94 ميجا) عند الطلب.</span><span class="en">Multi-core Stockfish 19 NNUE analysis and native Rust Zobrist/bitboard core backed by local SQLite puzzles and binary opening books, plus optional on-demand Big NNUE (~94 MB).</span></p>
           </article>
 
           <article class="feature-card">
-            <span class="feature-tag"><span class="ar">اللعب الأونلاين</span><span class="en">Live &amp; Social</span></span>
-            <h3><span class="ar">غرف خاصة، Chess960 والأصدقاء</span><span class="en">Online Play, Chess960 &amp; Clubs</span></h3>
-            <p><span class="ar">العب أونلاين بساعات دقيقة، أنشئ غرفاً خاصة للأصدقاء، نافس في لوحة الصدارة والأندية، وشارك مبارياتك برابط ويب تفاعلي.</span><span class="en">Play rated or private matches with authoritative clocks and Chess960 support, join clubs, climb leaderboards, and share web game replays.</span></p>
+            <span class="feature-tag"><span class="ar">الأونلاين الاختياري</span><span class="en">Optional Online</span></span>
+            <h3><span class="ar">غرف خاصة، Chess960 والأصدقاء</span><span class="en">Online Rooms, Sync &amp; Friends</span></h3>
+            <p><span class="ar">سيرفر خفيف ومستقل يُستخدم فقط للمباريات الأونلاين وغرف الأصدقاء والمزامنة السحابية الاختيارية — بينما يظل التدريب واللعب والتحليل أوفلاين بالكامل.</span><span class="en">Lightweight optional server strictly for online rooms, friend challenges, and cloud sync—while all training, puzzles, and Stockfish analysis work 100% offline.</span></p>
           </article>
         </div>
       </div>
@@ -954,12 +953,12 @@ def render_landing_html(
 
         <div class="edition-cards">
           <div class="edition-box">
-            <strong><span class="ar">النسخة الكاملة (Full · arm64-v8a)</span><span class="en">Full Edition (arm64-v8a)</span></strong>
-            <p><span class="ar">{full_summary_ar} — جاهزة أوفلاين بالكامل فور التثبيت.</span><span class="en">{full_summary_en} — ready 100% offline right after install.</span></p>
+            <strong><span class="ar">نسخة Android الخفيفة (v{version} · arm64-v8a)</span><span class="en">Android App (v{version} · arm64-v8a)</span></strong>
+            <p><span class="ar">{full_summary_ar} — تعمل 100% أوفلاين فور التثبيت، مع زر تحميل شبكة Big NNUE (~94 ميجا) عند الطلب داخل صفحة التشخيص.</span><span class="en">{full_summary_en} — works 100% offline immediately, with optional 1-tap Big NNUE (~94 MB) download in App Diagnostics.</span></p>
           </div>
           <div class="edition-box">
-            <strong><span class="ar">نسخة الآيفون (iOS)</span><span class="en">iPhone &amp; iPad (iOS)</span></strong>
-            <p><span class="ar">متوفرة للبناء والتشغيل المباشر عبر Xcode / Mac أو ملف IPA من GitHub Actions.</span><span class="en">Supported via Xcode / Mac direct build or unsigned IPA via GitHub Actions.</span></p>
+            <strong><span class="ar">دور السيرفر الأونلاين (اختياري)</span><span class="en">Optional Online Server</span></strong>
+            <p><span class="ar">يخدم فقط غرف اللعب الأونلاين وتحديات الأصدقاء والمزامنة الاختيارية؛ ولا يحتاج التطبيق إليه للتدريب أو التحليل اليومي.</span><span class="en">Powers live online rooms, friend challenges, and optional cloud sync—never required for daily offline training or analysis.</span></p>
           </div>
         </div>
       </div>
