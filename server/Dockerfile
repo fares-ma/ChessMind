@@ -7,10 +7,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STOCKFISH_PATH=/usr/local/bin/stockfish
 
 ARG TARGETARCH
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates tar \
+RUN ((apt-get -o Acquire::http::Timeout=8 -o Acquire::Retries=0 update \
+      && apt-get -o Acquire::http::Timeout=8 install -y --no-install-recommends curl ca-certificates tar) \
+     || (sed -i 's|deb\.debian\.org|ftp.de.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+         && apt-get update \
+         && apt-get install -y --no-install-recommends curl ca-certificates tar)) \
     && if [ "$TARGETARCH" = "amd64" ]; then \
-         curl -fsSL -o /tmp/sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz" \
+         curl -fsSL --http1.1 --retry 3 --retry-delay 2 -o /tmp/sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz" \
          && echo "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f  /tmp/sf.tar.gz" | sha256sum -c - \
          && mkdir -p /tmp/sf && tar -xzf /tmp/sf.tar.gz -C /tmp/sf \
          && SF_BIN="$(find /tmp/sf -type f -name 'stockfish*' ! -name '*.tar*' | head -n 1)" \
@@ -18,7 +21,7 @@ RUN apt-get update \
          && chmod +x /usr/local/bin/stockfish \
          && rm -rf /tmp/sf.tar.gz /tmp/sf; \
        elif [ "$TARGETARCH" = "arm64" ]; then \
-         curl -fsSL -o /tmp/sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz" \
+         curl -fsSL --http1.1 --retry 3 --retry-delay 2 -o /tmp/sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz" \
          && echo "fe26cfd1d9db4c8af3d21e24d9ff34cacb31c1f940085a7583da11796f2bac01  /tmp/sf.tar.gz" | sha256sum -c - \
          && mkdir -p /tmp/sf && tar -xzf /tmp/sf.tar.gz -C /tmp/sf \
          && SF_BIN="$(find /tmp/sf -type f -name 'stockfish*' ! -name '*.tar*' | head -n 1)" \
