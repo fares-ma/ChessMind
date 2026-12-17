@@ -17,6 +17,7 @@ import '../../data/openings_data.dart';
 import '../account/connect_accounts_sheet.dart';
 import 'lichess_explorer_service.dart';
 import 'openings_controller.dart';
+import 'pro_opening_picker_sheet.dart';
 import 'training/crushing_lines.dart';
 import 'training/flash_session.dart';
 import 'training/move_ideas.dart';
@@ -1044,6 +1045,17 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                               : s.practiceAllCards),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('openings_rep_browse_catalog_btn'),
+                    onPressed: () => showProOpeningPickerSheet(context),
+                    icon: const Icon(Icons.explore_rounded, size: 18),
+                    label: Text(
+                      isAr
+                          ? 'اختر من ${oState.ecoDb.allLines.length} افتتاحية'
+                          : 'Browse ${oState.ecoDb.allLines.length} Openings',
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1580,11 +1592,17 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         color = AppColors.emerald;
         icon = Icons.school_rounded;
       } else {
-        text = isAr
-            ? 'أحسنت! تم تحديث ثقة مواقف هذا الخط.'
-            : 'Well done! The confidence of this line\'s positions was updated.';
-        color = AppColors.emerald;
-        icon = Icons.check_circle_rounded;
+        text = oState.lastItemRequeued
+            ? (isAr
+                ? 'أحسنت! تمت إعادة هذا الخط داخل الجلسة لتثبيته بدون أخطاء.'
+                : 'Completed! Re-queued in this session to lock it in cleanly.')
+            : (isAr
+                ? 'أحسنت! تم تحديث ثقة مواقف هذا الخط.'
+                : 'Well done! The confidence of this line\'s positions was updated.');
+        color = oState.lastItemRequeued ? AppColors.amber : AppColors.emerald;
+        icon = oState.lastItemRequeued
+            ? Icons.replay_rounded
+            : Icons.check_circle_rounded;
       }
     } else if (status == FlashStatus.wrong && verdict != null) {
       text = '${verdict.title(isAr)}: ${verdict.message(isAr)}';
@@ -1756,10 +1774,16 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
               ),
             ],
           ),
-          if (isCrushingLine(card) && item.mode == FlashItemMode.learn) ...[
+          if (item.mode != FlashItemMode.rankTest &&
+              ((item.mode == FlashItemMode.learn &&
+                      (oState.learnPhase == LearnPhase.guided ||
+                          isCrushingLine(card))) ||
+                  isWrong)) ...[
             const SizedBox(height: 8),
             Text(
               card.idea(isAr),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 color: Theme.of(context).hintColor,
@@ -2068,6 +2092,17 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                       label: Text(s.practiceAllCards),
                     ),
                   ],
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('openings_flash_browse_catalog_btn'),
+                    onPressed: () => showProOpeningPickerSheet(context),
+                    icon: const Icon(Icons.explore_rounded, size: 18),
+                    label: Text(
+                      isAr
+                          ? 'اختر افتتاحية من ${oState.ecoDb.allLines.length} خط'
+                          : 'Pick from ${oState.ecoDb.allLines.length} Openings',
+                    ),
+                  ),
                   if (!canStart)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../features/endgames/endgame_mastery.dart';
 import '../../features/profile/player_rarity.dart';
 import '../../features/profile/ranks_and_badges.dart';
 import '../../features/train/mistake_flashcards_service.dart';
@@ -25,6 +26,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
   static const _kBestStreak = 'stats_best_streak';
   static const _kSolved = 'stats_puzzles_solved';
   static const _kEndgames = 'stats_endgames_done';
+  static const _kEndgameMastery = 'user_endgame_mastery_v1';
   static const _kGames = 'stats_saved_games';
   static const _kXp = 'stats_xp';
   static const _kDailyActivity = 'stats_daily_activity';
@@ -138,6 +140,24 @@ class UserStatsNotifier extends Notifier<UserStats> {
       () => const BossStageProgress(unlocked: true),
     );
 
+    final endgameMastery = <String, EndgameMasteryRecord>{};
+    final rawEndgameMastery = prefs.getString(_kEndgameMastery);
+    if (rawEndgameMastery != null && rawEndgameMastery.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawEndgameMastery) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (entry.value is Map<String, dynamic>) {
+            final rec = EndgameMasteryRecord.fromJson(
+              entry.value as Map<String, dynamic>,
+            );
+            if (rec.id.isNotEmpty) {
+              endgameMastery[rec.id] = rec;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     return UserStats(
       puzzleElo: prefs.getInt(_kElo) ?? 200,
       puzzleStreak: prefs.getInt(_kStreak) ?? 0,
@@ -145,6 +165,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
       puzzlesSolvedIds: (prefs.getStringList(_kSolved) ?? const []).toSet(),
       completedEndgameIds:
           (prefs.getStringList(_kEndgames) ?? const []).toSet(),
+      endgameMastery: endgameMastery,
       savedGames: games,
       xp: prefs.getInt(_kXp) ?? 0,
       dailyActivity: activity,
@@ -337,13 +358,33 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _markDirty();
   }
 
-  void markEndgameMastered(String id) {
-    final next = {...state.completedEndgameIds, id};
-    final newlyMastered = !state.completedEndgameIds.contains(id);
+  void markEndgameMastered(String id) =>
+      recordEndgameAttempt(id, clean: true, mistakeCount: 0);
+
+  void recordEndgameAttempt(
+    String id, {
+    required bool clean,
+    int mistakeCount = 0,
+  }) {
+    final prevRec =
+        state.endgameMastery[id] ?? EndgameMasteryRecord(id: id);
+    final nextRec = prevRec.recordOutcome(
+      clean: clean,
+      mistakeCount: mistakeCount,
+    );
+    final nextMastery = {
+      ...state.endgameMastery,
+      id: nextRec,
+    };
+    final nextCompleted = clean
+        ? {...state.completedEndgameIds, id}
+        : state.completedEndgameIds;
+    final newlyMastered = clean && !state.completedEndgameIds.contains(id);
     final nextXp = state.xp + (newlyMastered ? 30 : 5);
     final act = _recordTodayActivity(state);
     state = state.copyWith(
-      completedEndgameIds: next,
+      completedEndgameIds: nextCompleted,
+      endgameMastery: nextMastery,
       xp: nextXp,
       dailyActivity: act.activity,
       streakScore: act.streakScore,
@@ -351,7 +392,15 @@ class UserStatsNotifier extends Notifier<UserStats> {
       trainedDates: act.trainedDates,
       pendingSyncDirty: true,
     );
-    _prefs.setStringList(_kEndgames, next.toList());
+    if (clean) {
+      _prefs.setStringList(_kEndgames, nextCompleted.toList());
+    }
+    _prefs.setString(
+      _kEndgameMastery,
+      jsonEncode({
+        for (final e in nextMastery.entries) e.key: e.value.toJson(),
+      }),
+    );
     _prefs.setInt(_kXp, nextXp);
     _markDirty();
   }

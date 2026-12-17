@@ -324,6 +324,7 @@ class UserStats {
     this.bestStreak = 0,
     this.puzzlesSolvedIds = const {},
     this.completedEndgameIds = const {},
+    this.endgameMastery = const {},
     this.savedGames = const [],
     this.xp = 0,
     this.dailyActivity = const {},
@@ -355,6 +356,7 @@ class UserStats {
   final int bestStreak;
   final Set<String> puzzlesSolvedIds;
   final Set<String> completedEndgameIds;
+  final Map<String, EndgameMasteryRecord> endgameMastery;
   final List<SavedGame> savedGames;
   final int xp;
   final Map<String, int> dailyActivity;
@@ -503,6 +505,7 @@ class UserStats {
     int? bestStreak,
     Set<String>? puzzlesSolvedIds,
     Set<String>? completedEndgameIds,
+    Map<String, EndgameMasteryRecord>? endgameMastery,
     List<SavedGame>? savedGames,
     int? xp,
     Map<String, int>? dailyActivity,
@@ -534,6 +537,7 @@ class UserStats {
         bestStreak: bestStreak ?? this.bestStreak,
         puzzlesSolvedIds: puzzlesSolvedIds ?? this.puzzlesSolvedIds,
         completedEndgameIds: completedEndgameIds ?? this.completedEndgameIds,
+        endgameMastery: endgameMastery ?? this.endgameMastery,
         savedGames: savedGames ?? this.savedGames,
         xp: xp ?? this.xp,
         dailyActivity: dailyActivity ?? this.dailyActivity,

@@ -217,6 +217,7 @@ class OpeningsState {
     this.sessionMistakes = 0,
     this.sessionAlternatives = 0,
     this.sessionNewLearned = 0,
+    this.lastItemRequeued = false,
   });
 
   final int activeSubTab;
@@ -268,6 +269,7 @@ class OpeningsState {
   final int sessionMistakes;
   final int sessionAlternatives;
   final int sessionNewLearned;
+  final bool lastItemRequeued;
 
   EcoDatabase get ecoDb => ecoDatabase ?? EcoDatabase.fallback;
 
@@ -467,6 +469,7 @@ class OpeningsState {
     int? sessionMistakes,
     int? sessionAlternatives,
     int? sessionNewLearned,
+    bool? lastItemRequeued,
   }) =>
       OpeningsState(
         activeSubTab: activeSubTab ?? this.activeSubTab,
@@ -516,6 +519,7 @@ class OpeningsState {
         sessionMistakes: sessionMistakes ?? this.sessionMistakes,
         sessionAlternatives: sessionAlternatives ?? this.sessionAlternatives,
         sessionNewLearned: sessionNewLearned ?? this.sessionNewLearned,
+        lastItemRequeued: lastItemRequeued ?? this.lastItemRequeued,
       );
 }
 
@@ -1036,10 +1040,16 @@ class OpeningsController extends Notifier<OpeningsState> {
     }
   }
 
+  final Set<int> _fixMistakeRetried = <int>{};
+  final Set<int> _replayMissed = <int>{};
+  final Map<String, int> _reviewRequeueCount = <String, int>{};
+  final Set<int> _reviewMissedPlies = <int>{};
+
   void _resetSessionTracking() {
     _gradedThisSession.clear();
     _masteryBefore.clear();
     _touchedLines.clear();
+    _reviewRequeueCount.clear();
   }
 
   /// Starts a session. Rehearse = learned lines with due positions (capped);
@@ -1176,6 +1186,9 @@ class OpeningsController extends Notifier<OpeningsState> {
     final item = items[index];
     _hintedInCard.clear();
     _altInCard.clear();
+    _fixMistakeRetried.clear();
+    _replayMissed.clear();
+    _reviewMissedPlies.clear();
     _cardHadMistake = false;
     _cardGraded = false;
     _touchedLines.add(item.line.id);
@@ -1183,12 +1196,16 @@ class OpeningsController extends Notifier<OpeningsState> {
 
     var startPly = 0;
     if (item.mode == FlashItemMode.review) {
-      final now = DateTime.now();
-      final due = base.deck
-          .duePliesOfLine(item.line, now)
-          .where((p) => !_isGradedPly(item.line, p))
-          .toList();
-      if (due.isNotEmpty) startPly = due.first;
+      if (item.isRequeued) {
+        startPly = item.startPly;
+      } else {
+        final now = DateTime.now();
+        final due = base.deck
+            .duePliesOfLine(item.line, now)
+            .where((p) => !_isGradedPly(item.line, p))
+            .toList();
+        if (due.isNotEmpty) startPly = due.first;
+      }
     } else if (item.mode == FlashItemMode.rankTest) {
       startPly = item.startPly;
     }
@@ -1212,6 +1229,7 @@ class OpeningsController extends Notifier<OpeningsState> {
       learnMissed: const <int>{},
       learnFixQueue: const <int>[],
       judging: false,
+      lastItemRequeued: false,
     );
   }
 
@@ -1254,8 +1272,24 @@ class OpeningsController extends Notifier<OpeningsState> {
           hapticsEnabled: settings.hapticsEnabled,
         );
     _hintedInCard.add(BinaryOpeningBook.normalizeFen4(state.flashPos.fen));
+    var nextMissed = state.learnMissed;
+    if (item.mode == FlashItemMode.learn) {
+      switch (state.learnPhase) {
+        case LearnPhase.guided:
+          break;
+        case LearnPhase.unguided:
+          nextMissed = {...nextMissed, state.flashCursor};
+        case LearnPhase.fixMistakes:
+          _fixMistakeRetried.add(state.flashCursor);
+        case LearnPhase.replay:
+          nextMissed = {...nextMissed, state.flashCursor};
+          _replayMissed.add(state.flashCursor);
+      }
+    } else if (item.mode == FlashItemMode.review) {
+      _reviewMissedPlies.add(state.flashCursor);
+    }
     final nextHint = (state.flashHintStep + 1).clamp(1, 2);
-    state = state.copyWith(flashHintStep: nextHint);
+    state = state.copyWith(flashHintStep: nextHint, learnMissed: nextMissed);
   }
 
   void retryFlashCard() {
@@ -1291,10 +1325,13 @@ class OpeningsController extends Notifier<OpeningsState> {
   void nextFlashCard() {
     if (state.flashItems.isEmpty) return;
     var nextIdx = state.flashIndex + 1;
-    // Skip review items whose due positions were all graded via other lines.
+    // Skip review items whose due positions were all graded via other lines,
+    // except re-queued mistake/hinted items that must be drilled cleanly.
     while (nextIdx < state.flashItems.length) {
       final it = state.flashItems[nextIdx];
-      if (it.mode != FlashItemMode.review || _practiceAll) break;
+      if (it.mode != FlashItemMode.review || _practiceAll || it.isRequeued) {
+        break;
+      }
       final pending = state.deck
           .duePliesOfLine(it.line, DateTime.now())
           .where((p) => !_isGradedPly(it.line, p));
@@ -1574,16 +1611,22 @@ class OpeningsController extends Notifier<OpeningsState> {
         hapticsEnabled: settings.hapticsEnabled,
       );
       var missed = state.learnMissed;
-      if (item.mode == FlashItemMode.learn &&
-          (state.learnPhase == LearnPhase.unguided ||
-              state.learnPhase == LearnPhase.replay)) {
-        missed = {...missed, cursor};
+      if (item.mode == FlashItemMode.learn) {
+        if (state.learnPhase == LearnPhase.unguided) {
+          missed = {...missed, cursor};
+        } else if (state.learnPhase == LearnPhase.fixMistakes) {
+          _fixMistakeRetried.add(cursor);
+        } else if (state.learnPhase == LearnPhase.replay) {
+          missed = {...missed, cursor};
+          _replayMissed.add(cursor);
+        }
       }
       if (item.mode == FlashItemMode.review) {
         if (verdict.isAlternative) {
           _altInCard.add(fen4);
         } else {
           _cardHadMistake = true;
+          _reviewMissedPlies.add(cursor);
           _grade(fen4, PositionAnswer.mistake);
           _recordMistakeCard(card, pos, playedNorm, cursor, verdict);
         }
@@ -1614,10 +1657,14 @@ class OpeningsController extends Notifier<OpeningsState> {
       if (canGrade) _grade(fen4, answer);
     }
 
-    // Fix-mistakes step: one position at a time.
+    // Fix-mistakes step: one position at a time; re-append positions retried
+    // with an error or hint so mastery is proved cleanly before full replay.
     if (item.mode == FlashItemMode.learn &&
         state.learnPhase == LearnPhase.fixMistakes) {
       final queue = [...state.learnFixQueue]..remove(cursor);
+      if (_fixMistakeRetried.remove(cursor)) {
+        queue.add(cursor);
+      }
       _playMoveSound(pos, playedNorm, pos.playUnchecked(playedNorm));
       if (queue.isNotEmpty) {
         final (p2, c2, last2) = _replayTo(card, queue.first);
@@ -1693,6 +1740,10 @@ class OpeningsController extends Notifier<OpeningsState> {
   }
 
   void _startLearnPhase(OpeningLine line, LearnPhase phase) {
+    _fixMistakeRetried.clear();
+    if (phase == LearnPhase.replay) {
+      _replayMissed.clear();
+    }
     final (pos, cursor, last) = _replayTo(line, 0);
     state = state.copyWith(
       judging: false,
@@ -1743,6 +1794,24 @@ class OpeningsController extends Notifier<OpeningsState> {
           _startLearnPhase(card, LearnPhase.replay);
           return;
         case LearnPhase.replay:
+          if (_replayMissed.isNotEmpty) {
+            final queue = _replayMissed.toList()..sort();
+            _replayMissed.clear();
+            _fixMistakeRetried.clear();
+            final (pos, c, last) = _replayTo(card, queue.first);
+            state = state.copyWith(
+              learnPhase: LearnPhase.fixMistakes,
+              learnFixQueue: queue,
+              flashPos: pos,
+              flashCursor: c,
+              flashLastMove: last,
+              clearFlashLastMove: last == null,
+              flashStatus: FlashStatus.playing,
+              flashHintStep: 0,
+              clearVerdict: true,
+            );
+            return;
+          }
           _completeLearning(card, finalPos, cursor, lastMove);
           return;
       }
@@ -1813,7 +1882,28 @@ class OpeningsController extends Notifier<OpeningsState> {
       ref.read(guidedChainProgressProvider.notifier).markDone('weak_opening');
     }
     final next = state.deck.nextDueOfLine(card);
+    final needsRetry = _cardHadMistake || _hintedInCard.isNotEmpty;
+    var nextItems = state.flashItems;
+    var requeued = false;
+    if (needsRetry && (_reviewRequeueCount[card.id] ?? 0) < 3) {
+      _reviewRequeueCount[card.id] = (_reviewRequeueCount[card.id] ?? 0) + 1;
+      final firstMissed = _reviewMissedPlies.isEmpty
+          ? 0
+          : (_reviewMissedPlies.toList()..sort()).first;
+      nextItems = [
+        ...nextItems,
+        FlashItem(
+          line: card,
+          mode: FlashItemMode.review,
+          startPly: firstMissed,
+          isRequeued: true,
+        ),
+      ];
+      requeued = true;
+    }
     state = state.copyWith(
+      flashItems: nextItems,
+      lastItemRequeued: requeued,
       flashPos: finalPos,
       flashCursor: cursor,
       flashStatus: FlashStatus.completed,

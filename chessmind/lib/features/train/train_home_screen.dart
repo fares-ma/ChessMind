@@ -23,8 +23,10 @@ import '../courses/courses_controller.dart';
 import '../courses/courses_screen.dart';
 import '../courses/lotus_lesson_player.dart';
 import '../endgames/endgames_screen.dart';
+import '../endgames/pro_endgame_picker_sheet.dart';
 import '../openings/dynamic_opening_course_service.dart';
 import '../openings/openings_controller.dart';
+import '../openings/pro_opening_picker_sheet.dart';
 import '../profile/ranks_and_badges.dart';
 
 /// Tab 1: Lotus-Inspired Board-First Learn Home.
@@ -916,6 +918,7 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
   ];
 
   int _categoryIndex = 0;
+  bool _showingRepertoire = false;
   Side? _sideFilter;
   List<OpeningLine> _personalLines = const [];
   String _personalKey = '';
@@ -956,10 +959,11 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
     }
   }
 
-  void _openCategoryPicker(BuildContext context) {
+  void _openCategoryPicker(BuildContext context, int totalCatalog) {
     final isAr = widget.isAr;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final openingsState = ref.read(openingsControllerProvider);
     final sectionColor = widget.accent
         .sectionColor(LotusSection.openings, isDark: isDark);
 
@@ -980,21 +984,53 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
             ),
             const SizedBox(height: 12),
             LotusGroupedList(
-              children: List.generate(_categories.length, (i) {
-                final cat = _categories[i];
-                final count =
-                    kOpeningLines.where((l) => l.category == cat).length;
-                return LotusListRow(
-                  icon: Icons.menu_book_rounded,
-                  iconColor: i == _categoryIndex ? sectionColor : null,
-                  title: openingCategoryLabel(cat, isAr),
-                  trailingText: '$count',
-                  onTap: () {
-                    setState(() => _categoryIndex = i);
-                    Navigator.of(ctx).pop();
-                  },
+              children: [
+                if (openingsState.repertoireLines.isNotEmpty)
+                  LotusListRow(
+                    icon: Icons.bookmark_added_rounded,
+                    iconColor: _showingRepertoire ? sectionColor : null,
+                    title: isAr ? 'افتتاحياتي المختارة' : 'My Selected Openings',
+                    trailingText: '${openingsState.repertoireLines.length}',
+                    onTap: () {
+                      setState(() => _showingRepertoire = true);
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                for (var i = 0; i < _categories.length; i++)
+                  LotusListRow(
+                    icon: Icons.menu_book_rounded,
+                    iconColor:
+                        !_showingRepertoire && i == _categoryIndex
+                            ? sectionColor
+                            : null,
+                    title: openingCategoryLabel(_categories[i], isAr),
+                    trailingText:
+                        '${kOpeningLines.where((l) => l.category == _categories[i]).length}',
+                    onTap: () {
+                      setState(() {
+                        _showingRepertoire = false;
+                        _categoryIndex = i;
+                      });
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                showProOpeningPickerSheet(
+                  context,
+                  onStartedTraining: () => context.push('/openings'),
                 );
-              }),
+              },
+              icon: const Icon(Icons.explore_rounded, size: 18),
+              label: Text(
+                isAr
+                    ? 'اختر من $totalCatalog افتتاحية'
+                    : 'Browse $totalCatalog Openings',
+              ),
             ),
           ],
         ),
@@ -1025,12 +1061,15 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
       });
     }
     final activeCat = _categories[_categoryIndex];
-    final catLines = kOpeningLines
-        .where((l) => l.category == activeCat)
-        .toList(growable: false);
+    final totalCatalog = openingsState.ecoDb.allLines.length;
+    final baseLines = _showingRepertoire && openingsState.repertoireLines.isNotEmpty
+        ? openingsState.repertoireLines
+        : kOpeningLines
+            .where((l) => l.category == activeCat)
+            .toList(growable: false);
     final lines = _sideFilter == null
-        ? catLines
-        : catLines.where((l) => l.side == _sideFilter).toList(growable: false);
+        ? baseLines
+        : baseLines.where((l) => l.side == _sideFilter).toList(growable: false);
 
     final sectionColor = widget.accent
         .sectionColor(LotusSection.openings, isDark: isDark);
@@ -1038,6 +1077,7 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
         .sectionColorDeep(LotusSection.openings, isDark: isDark);
 
     bool isLineDone(OpeningLine line) {
+      if (openingsState.isLearned(line.id)) return true;
       final card = openingsState.sm2Cards[line.id];
       return card != null && (card.repetitions > 0 || card.correctReviews > 0);
     }
@@ -1055,18 +1095,23 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
       padding: const EdgeInsets.only(top: 2, bottom: 44),
       children: [
         _SectionBanner(
-          eyebrow: isAr
-              ? 'القسم ${_categoryIndex + 1}'
-              : 'Section ${_categoryIndex + 1}',
-          title: openingCategoryLabel(activeCat, isAr),
+          eyebrow: _showingRepertoire
+              ? (isAr ? 'مسارك المختار' : 'My Repertoire')
+              : (isAr
+                  ? 'القسم ${_categoryIndex + 1}'
+                  : 'Section ${_categoryIndex + 1}'),
+          title: _showingRepertoire
+              ? (isAr ? 'افتتاحياتي المختارة' : 'My Selected Openings')
+              : openingCategoryLabel(activeCat, isAr),
           color: sectionColor,
           colorDeep: sectionColorDeep,
-          onTap: () => _openCategoryPicker(context),
+          onTap: () => _openCategoryPicker(context, totalCatalog),
         ),
         const SizedBox(height: 10),
         Wrap(
           alignment: WrapAlignment.center,
           spacing: 8,
+          runSpacing: 6,
           children: [
             ChoiceChip(
               label: Text(isAr ? 'الكل' : 'All'),
@@ -1083,6 +1128,29 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
               selected: _sideFilter == Side.black,
               onSelected: (_) => setState(() => _sideFilter = Side.black),
             ),
+            ActionChip(
+              key: const ValueKey('train_browse_openings_chip'),
+              avatar: Icon(Icons.tune_rounded, size: 16, color: sectionColor),
+              label: Text(
+                isAr
+                    ? 'اختر من $totalCatalog افتتاحية'
+                    : 'Browse $totalCatalog Openings',
+              ),
+              onPressed: () => showProOpeningPickerSheet(
+                context,
+                onStartedTraining: () => context.push('/openings'),
+              ),
+            ),
+            if (openingsState.repertoireLines.isNotEmpty)
+              FilterChip(
+                label: Text(
+                  isAr
+                      ? 'افتتاحياتي (${openingsState.repertoireLines.length})'
+                      : 'Mine (${openingsState.repertoireLines.length})',
+                ),
+                selected: _showingRepertoire,
+                onSelected: (v) => setState(() => _showingRepertoire = v),
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -1135,9 +1203,10 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
                       InkWell(
                         borderRadius: BorderRadius.circular(10),
                         onTap: () {
-                          ref
-                              .read(openingsControllerProvider.notifier)
-                              .loadLineInExplorer(line);
+                          final ctrl =
+                              ref.read(openingsControllerProvider.notifier);
+                          ctrl.addLineToRepertoire(line);
+                          ctrl.startLearnLine(line);
                           context.push('/openings');
                         },
                         child: Padding(
@@ -1227,9 +1296,9 @@ class _OpeningsSnakeViewState extends ConsumerState<_OpeningsSnakeView> {
                 completed: isLineDone(lines[i]),
                 isPractice: i.isOdd,
                 onTap: () {
-                  ref
-                      .read(openingsControllerProvider.notifier)
-                      .loadLineInExplorer(lines[i]);
+                  final ctrl = ref.read(openingsControllerProvider.notifier);
+                  ctrl.addLineToRepertoire(lines[i]);
+                  ctrl.startLearnLine(lines[i]);
                   context.push('/openings');
                 },
               ),
@@ -1359,6 +1428,14 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
     }
     activeId ??= drills.isNotEmpty ? drills.first.id : null;
 
+    final now = DateTime.now().toUtc();
+    final dueReviewDrills = allDrills
+        .where((d) {
+          final rec = stats.endgameMastery[d.id];
+          return rec != null && (rec.needsRedrill || rec.isDue(now));
+        })
+        .toList(growable: false);
+
     return ListView(
       padding: const EdgeInsets.only(top: 2, bottom: 44),
       children: [
@@ -1376,7 +1453,49 @@ class _EndgamesSnakeViewState extends ConsumerState<_EndgamesSnakeView> {
             stats.completedEndgameIds,
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ActionChip(
+              key: const ValueKey('train_browse_endgames_chip'),
+              avatar: Icon(Icons.tune_rounded, size: 16, color: sectionColor),
+              label: Text(
+                isAr
+                    ? 'اختر من ${allDrills.length} نهاية'
+                    : 'Browse ${allDrills.length} Endgames',
+              ),
+              onPressed: () => showProEndgamePickerSheet(
+                context,
+                allDrills: allDrills,
+              ),
+            ),
+            if (dueReviewDrills.isNotEmpty)
+              ActionChip(
+                key: const ValueKey('train_review_endgames_chip'),
+                avatar: Icon(Icons.replay_rounded, size: 16, color: sectionColor),
+                label: Text(
+                  isAr
+                      ? 'مراجعة النهايات (${dueReviewDrills.length})'
+                      : 'Review Endgames (${dueReviewDrills.length})',
+                ),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => EndgamePlayScreen(
+                        drill: dueReviewDrills.first,
+                        allDrills: allDrills,
+                        sessionQueue: dueReviewDrills.take(8).toList(),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
         _SnakeChapterPath(
           nodes: [
             for (var i = 0; i < drills.length; i++)

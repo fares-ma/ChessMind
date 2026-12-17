@@ -51,16 +51,20 @@ class FlashItem {
     required this.mode,
     this.startPly = 0,
     this.fen = '',
+    this.isRequeued = false,
   });
 
   final OpeningLine line;
   final FlashItemMode mode;
 
-  /// Review: first due ply. Rank test: ply of the tested position.
+  /// Review: first due ply (or missed ply if re-queued). Rank test: ply of the tested position.
   final int startPly;
 
   /// Rank test: FEN of the tested position.
   final String fen;
+
+  /// True when this item was re-queued in-session after a mistake or hint.
+  final bool isRequeued;
 }
 
 /// Shown at the end of every session.

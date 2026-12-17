@@ -21,6 +21,8 @@ import '../../core/widgets/lotus_components.dart';
 import '../../data/endgames_data.dart';
 import '../courses/lesson_playout_logic.dart';
 import '../train/playout_and_position_lab_screen.dart';
+import 'endgame_mastery.dart';
+import 'pro_endgame_picker_sheet.dart';
 
 class EndgamesScreen extends ConsumerWidget {
   const EndgamesScreen({super.key, this.embedded = false});
@@ -59,6 +61,23 @@ class EndgamesScreen extends ConsumerWidget {
                     s.endgamesSubtitle,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).hintColor,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('endgames_browse_picker_btn'),
+                      onPressed: () => showProEndgamePickerSheet(
+                        context,
+                        allDrills: drillsList,
+                      ),
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: Text(
+                        isAr
+                            ? 'بحث واختيار من ${drillsList.length} نهاية'
+                            : 'Browse & Choose (${drillsList.length})',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -130,6 +149,14 @@ class EndgamesScreen extends ConsumerWidget {
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
+          IconButton(
+            tooltip: isAr ? 'اختر نهاية' : 'Choose Endgame',
+            onPressed: () => showProEndgamePickerSheet(
+              context,
+              allDrills: drillsList,
+            ),
+            icon: const Icon(Icons.tune_rounded),
+          ),
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 18),
             child: Center(
@@ -317,10 +344,12 @@ class EndgamePlayScreen extends ConsumerStatefulWidget {
     super.key,
     required this.drill,
     this.allDrills = kEndgameDrills,
+    this.sessionQueue,
   });
 
   final EndgameDrill drill;
   final List<EndgameDrill> allDrills;
+  final List<EndgameDrill>? sessionQueue;
 
   @override
   ConsumerState<EndgamePlayScreen> createState() => _EndgamePlayScreenState();
@@ -355,9 +384,12 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   /// Fact-based sentence for the refutation shown by "Show why".
   CoachLine? _showWhyLine;
   bool _thinking = false;
-  bool _showTip = false;
+  bool _showTip = true;
   String? _resultBanner;
   bool _succeeded = false;
+  bool _needsCleanReplay = false;
+  int _attemptMistakes = 0;
+  EndgameSessionQueue? _queue;
   int _sessionToken = 0;
   ApiSyzygyProbeResponse? _syzygyStatus;
   String _syzygyFenKey = '';
@@ -381,6 +413,10 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
   @override
   void initState() {
     super.initState();
+    final q = widget.sessionQueue;
+    if (q != null && q.isNotEmpty) {
+      _queue = EndgameSessionQueue(q);
+    }
     _loadDrill(widget.drill, fromInit: true);
   }
 
@@ -407,6 +443,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     _hintStage = 0;
     _hintMate = null;
     _attemptMaxHint = 0;
+    _attemptMistakes = 0;
+    _needsCleanReplay = false;
     _mistakeMove = null;
     _showWhyLine = null;
     _thinking = false;
@@ -624,12 +662,14 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       _succeeded = true;
       _resultBanner = CoachPhrases.drawSurvived(_drawSurviveTargetMoves)
           .of(settings);
-      _markMasteredIfEarned();
-      ref.read(soundServiceProvider).play(
-        ChessSoundType.correct,
-        soundEnabled: settings.soundEnabled,
-        hapticsEnabled: settings.hapticsEnabled,
-      );
+      _markMasteredIfEarned(success: true);
+      if (_succeeded) {
+        ref.read(soundServiceProvider).play(
+          ChessSoundType.correct,
+          soundEnabled: settings.soundEnabled,
+          hapticsEnabled: settings.hapticsEnabled,
+        );
+      }
       setState(() {});
       return;
     }
@@ -664,6 +704,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           if (bRank != null && aRank != null && aRank < bRank) {
             setState(() {
               _thinking = false;
+              _attemptMistakes++;
               _posBeforeMistake = prevPos;
               _mistakeMove = norm;
               _recommendedBeforeMistake = syzBefore.bestMoveUci != null
@@ -699,6 +740,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
             !isSameMove(prevPos, evBefore.bestMoveUci, norm.uci)) {
           setState(() {
             _thinking = false;
+            _attemptMistakes++;
             _posBeforeMistake = prevPos;
             _mistakeMove = norm;
             _recommendedBeforeMistake = evBefore.bestMoveUci != null
@@ -782,13 +824,17 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       _resultBanner = playoutVerdictLine(verdict.reason)
           .of(ref.read(settingsProvider));
       if (success) {
-        _markMasteredIfEarned();
-        final settings = ref.read(settingsProvider);
-        ref.read(soundServiceProvider).play(
-          ChessSoundType.correct,
-          soundEnabled: settings.soundEnabled,
-          hapticsEnabled: settings.hapticsEnabled,
-        );
+        _markMasteredIfEarned(success: true);
+        if (_succeeded) {
+          final settings = ref.read(settingsProvider);
+          ref.read(soundServiceProvider).play(
+            ChessSoundType.correct,
+            soundEnabled: settings.soundEnabled,
+            hapticsEnabled: settings.hapticsEnabled,
+          );
+        }
+      } else {
+        _markMasteredIfEarned(success: false);
       }
       setState(() {});
       return true;
@@ -826,8 +872,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           .of(settings);
     }
     _succeeded = success;
-    if (success) {
-      _markMasteredIfEarned();
+    _markMasteredIfEarned(success: success);
+    if (_succeeded) {
       final settings = ref.read(settingsProvider);
       ref.read(soundServiceProvider).play(
         ChessSoundType.correct,
@@ -839,16 +885,71 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     return true;
   }
 
-  /// Marks the drill mastered unless the move was shown in this attempt
-  /// (graded hints: idea and piece are free, the shown move is not).
-  void _markMasteredIfEarned() {
-    if (HintScoring.endgameCountsAsMastered(_attemptMaxHint)) {
-      ref.read(userStatsProvider.notifier).markEndgameMastered(_drill.id);
+  static String _mistakesLabelAr(int count) {
+    if (count == 1) return 'خطأ واحد';
+    if (count == 2) return 'خطأين';
+    if (count >= 3 && count <= 10) return '$count أخطاء';
+    return '$count خطأ';
+  }
+
+  /// Records clean vs non-clean attempt in [UserStatsNotifier] and session
+  /// re-queue loop; requires zero mistakes and zero shown moves for mastery.
+  void _markMasteredIfEarned({required bool success}) {
+    final hintClean = HintScoring.endgameCountsAsMastered(_attemptMaxHint);
+    final isClean = success && _attemptMistakes == 0 && hintClean;
+    ref.read(userStatsProvider.notifier).recordEndgameAttempt(
+          _drill.id,
+          clean: isClean,
+          mistakeCount: _attemptMistakes,
+        );
+    final settings = ref.read(settingsProvider);
+    if (isClean) {
+      _needsCleanReplay = false;
+      _queue?.recordDrillOutcome(_drill, clean: true);
       return;
     }
-    // Replace the success line (it would claim mastery).
-    _resultBanner =
-        CoachPhrases.endgameSolvedWithMoveShown.of(ref.read(settingsProvider));
+    if (!success) {
+      _succeeded = false;
+      _needsCleanReplay = false;
+      _queue?.recordDrillOutcome(_drill, clean: false);
+      return;
+    }
+    // Finished the position, yet had mistakes or asked the engine for the move.
+    _succeeded = false;
+    _needsCleanReplay = true;
+    _queue?.recordDrillOutcome(_drill, clean: false);
+    if (_attemptMistakes > 0) {
+      final enCount =
+          _attemptMistakes == 1 ? '1 mistake' : '$_attemptMistakes mistakes';
+      _resultBanner = CoachLine(
+        fusha:
+            'أكملت الموقف مع ${_mistakesLabelAr(_attemptMistakes)} — أعد اللعب نظيفاً من البداية لتثبيت الإتقان.',
+        egy:
+            'خلصت الموقف بس كان فيه ${_mistakesLabelAr(_attemptMistakes)} — عيده نظيف من الأول عشان يتثبّت.',
+        en:
+            'Solved with $enCount — replay cleanly from the start to lock mastery.',
+      ).of(settings);
+    } else {
+      _resultBanner = CoachPhrases.endgameSolvedWithMoveShown.of(settings);
+    }
+  }
+
+  void _advanceToNextDrill() {
+    if (_queue != null) {
+      final nextQueued = _queue!.advance();
+      if (nextQueued != null) {
+        _loadDrill(nextQueued);
+        return;
+      }
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+        return;
+      }
+    }
+    final pool = widget.allDrills.isNotEmpty ? widget.allDrills : kEndgameDrills;
+    final curIdx = pool.indexWhere((d) => d.id == _drill.id);
+    final next = pool[(curIdx + 1) % pool.length];
+    _loadDrill(next);
   }
 
   /// Graded hint: 1 = idea, 2 = piece, 3 = move (engine / tablebase move).
@@ -1244,6 +1345,37 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
         ],
       );
     }
+    if (_needsCleanReplay && _resultBanner != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('endgame_next_after_mistake'),
+              onPressed: _advanceToNextDrill,
+              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              label: Text(
+                s.nextDrill,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton.icon(
+              key: const ValueKey('endgame_replay_clean_btn'),
+              onPressed: () => _loadDrill(_drill),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(
+                s.isArabic ? 'أعد بدون أخطاء' : 'Replay Cleanly',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Row(
       children: [
         Expanded(
@@ -1265,12 +1397,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           child: FilledButton.icon(
             onPressed: () {
               if (_succeeded) {
-                final pool = widget.allDrills.isNotEmpty
-                    ? widget.allDrills
-                    : kEndgameDrills;
-                final curIdx = pool.indexWhere((d) => d.id == _drill.id);
-                final next = pool[(curIdx + 1) % pool.length];
-                _loadDrill(next);
+                _advanceToNextDrill();
               } else {
                 _loadDrill(_drill);
               }
