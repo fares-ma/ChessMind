@@ -111,12 +111,25 @@ def load_release_metadata(
         raw_override=full_override,
     )
 
+    editions_out: dict[str, Any] = {"full": full_info}
+    arm32_raw = raw_editions.get("arm32")
+    if isinstance(arm32_raw, dict):
+        ver = meta["version"]
+        arm32_info = _probe_edition_file(
+            "",
+            default_filename=f"ChessMind-v{ver}-arm32.apk",
+            default_abi="armeabi-v7a",
+            default_download_path=f"https://github.com/fares-ma/ChessMind/releases/download/v{ver}/ChessMind-v{ver}-arm32.apk",
+            default_summary_ar="نسخة 32-bit للأجهزة والتابلت (armeabi-v7a) مع Stockfish 19 Big NNUE وحزم الصوت أوفلاين بالكامل",
+            default_summary_en="32-bit armeabi-v7a edition for tablets & 32-bit devices with Stockfish 19 Big NNUE & AR/EN voice packs",
+            raw_override=arm32_raw,
+        )
+        editions_out["arm32"] = arm32_info
+
     has_apk = full_info["available"] or (bool(apk_path) and os.path.isfile(apk_path))
     meta["has_apk"] = has_apk
     meta["size_mb"] = full_info["size_mb"]
-    meta["editions"] = {
-        "full": full_info,
-    }
+    meta["editions"] = editions_out
     return meta
 
 
@@ -142,6 +155,21 @@ def render_landing_html(
     full_summary_ar = html.escape(str(full_ed.get("summary_ar") or "Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة أوفلاين"))
     full_summary_en = html.escape(str(full_ed.get("summary_en") or "Offline Stockfish 19 Full Big NNUE (~3600 Elo) & AR/EN voice packs bundled"))
     raw_full_dl = str(full_ed.get("download_path") or "").strip()
+    arm32_ed = editions.get("arm32") if isinstance(editions.get("arm32"), dict) else {}
+    arm32_dl_raw = str(arm32_ed.get("download_path") or "").strip()
+    arm32_size_mb = html.escape(str(arm32_ed.get("size_mb") or "").strip())
+    arm32_href = html.escape(arm32_dl_raw) if arm32_dl_raw.startswith("https://") else ""
+    arm32_label_ar = (
+        f"نسخة التابلت 32-bit (armeabi-v7a · {arm32_size_mb} MB)"
+        if arm32_size_mb
+        else "نسخة التابلت 32-bit (armeabi-v7a)"
+    )
+    arm32_label_en = (
+        f"32-bit Tablet APK (armeabi-v7a · {arm32_size_mb} MB)"
+        if arm32_size_mb
+        else "32-bit Tablet APK (armeabi-v7a)"
+    )
+    release_tag_url = html.escape(f"https://github.com/fares-ma/ChessMind/releases/tag/v{version}")
 
     dl_label_ar = (
         f"تحميل التطبيق · v{version} ({size_mb} MB)"
@@ -807,6 +835,7 @@ def render_landing_html(
           <div class="hero-subnote">
             <span class="ar">يعمل 100% أوفلاين على الهاتف والتابلت · السيرفر اختياري للأونلاين فقط</span>
             <span class="en">100% offline on phone &amp; tablet · optional server only for online matches</span>
+            {(f'<div style="margin-top:8px;"><a href="{arm32_href}" style="color:var(--emerald);font-weight:700;text-decoration:underline;text-underline-offset:4px;"><span class="ar">هل تستخدم تابلت أو جهازاً أقدم (32-bit)؟ حمّل {arm32_label_ar}</span><span class="en">Older tablet or 32-bit Android? Download {arm32_label_en}</span></a></div>' if arm32_href else '')}
           </div>
         </div>
 
@@ -948,6 +977,7 @@ def render_landing_html(
               <span class="ar">{dl_label_ar}</span>
               <span class="en">{dl_label_en}</span>
             </a>
+            {(f'<a class="btn-secondary" href="{arm32_href}">{dl_icon_svg}<span class="ar">{arm32_label_ar}</span><span class="en">{arm32_label_en}</span></a>' if arm32_href else '')}
           </div>
         </div>
 
@@ -955,6 +985,11 @@ def render_landing_html(
           <div class="edition-box">
             <strong><span class="ar">النسخة المتكاملة أوفلاين (v{version} · arm64-v8a)</span><span class="en">Self-Contained Offline APK (v{version} · arm64-v8a)</span></strong>
             <p><span class="ar">{full_summary_ar} — كل المحركات والأصوات وقواعد البيانات مدمجة بالكامل داخل التطبيق دون الحاجة لأي تحميل إضافي من السيرفر.</span><span class="en">{full_summary_en} — complete engine weights, voice packs, and chess databases are bundled inside the APK with zero server downloads required.</span></p>
+          </div>
+          {(f'<div class="edition-box"><strong><span class="ar">نسخة الأجهزة والتابلت 32-bit (v{version} · armeabi-v7a)</span><span class="en">32-bit Tablet APK (v{version} · armeabi-v7a)</span></strong><p><span class="ar">مخصّصة للتابلت والهواتف بمعالج 32-bit (مثل Galaxy Tab A) مع نفس المحرك الكامل وحزم الصوت أوفلاين.</span><span class="en">Built for 32-bit Android tablets &amp; phones (such as Galaxy Tab A) with the same full offline engine and voice packs.</span></p></div>' if arm32_href else '')}
+          <div class="edition-box">
+            <strong><span class="ar">تنبيه متصفح Chrome عند التحميل المباشر</span><span class="en">Chrome Sideloading Guide</span></strong>
+            <p><span class="ar">يعرض متصفح Chrome تحذير «قد يكون هذا الملف ضارًا» تلقائياً لأي ملف APK يتم تحميله من خارج متجر Play — اختر <strong>«التنزيل على أي حال»</strong> ثم فعّل <strong>«السماح من هذا المصدر»</strong> عند التثبيت. يمكنك أيضاً التحقق مباشرة من <a href="{release_tag_url}" style="color:var(--emerald);text-decoration:underline;">صفحة الإصدار الرسمية على GitHub</a>.</span><span class="en">Chrome displays a standard &ldquo;File might be harmful&rdquo; prompt for all APKs downloaded outside Google Play — tap <strong>Download anyway</strong> and allow <strong>Install unknown apps</strong> once. You can also inspect the signed build on the <a href="{release_tag_url}" style="color:var(--emerald);text-decoration:underline;">official GitHub Release page</a>.</span></p>
           </div>
           <div class="edition-box">
             <strong><span class="ar">دور السيرفر الأونلاين (اختياري)</span><span class="en">Optional Online Server</span></strong>
