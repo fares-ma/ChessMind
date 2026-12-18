@@ -7,6 +7,11 @@ on:
         description: 'Release git tag (e.g. v9.2.1)'
         required: true
         default: 'v9.2.1'
+      arm32_only:
+        description: 'Build and upload only the 32-bit armeabi-v7a APK to the release'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -54,31 +59,48 @@ jobs:
           PY
           test -s chessmind/android/app/chessmind-v8-release.jks
 
-      - name: Install Flutter packages & build signed arm64 APK + Play AAB
+      - name: Install Flutter packages & build signed APKs + Play AAB
         working-directory: chessmind
         env:
           CHESSMIND_STORE_PASS: ${{ secrets.CHESSMIND_STORE_PASS }}
           CHESSMIND_KEY_ALIAS: ${{ secrets.CHESSMIND_KEY_ALIAS }}
           CHESSMIND_KEY_PASS: ${{ secrets.CHESSMIND_KEY_PASS }}
+          ARM32_ONLY: ${{ inputs.arm32_only }}
         run: |
           flutter pub get
-          flutter build apk --release --target-platform android-arm64
-          flutter build appbundle --release
-          test -s build/app/outputs/bundle/release/app-release.aab
+          mkdir -p dist_outputs
+          if [ "${ARM32_ONLY}" = "true" ]; then
+            flutter build apk --release --target-platform android-arm
+            cp build/app/outputs/flutter-apk/app-release.apk dist_outputs/app-arm32-release.apk
+            test -s dist_outputs/app-arm32-release.apk
+          else
+            flutter build apk --release --target-platform android-arm64
+            cp build/app/outputs/flutter-apk/app-release.apk dist_outputs/app-arm64-release.apk
+            flutter build apk --release --target-platform android-arm
+            cp build/app/outputs/flutter-apk/app-release.apk dist_outputs/app-arm32-release.apk
+            flutter build appbundle --release
+            cp build/app/outputs/bundle/release/app-release.aab dist_outputs/app-release.aab
+            test -s dist_outputs/app-arm64-release.apk
+            test -s dist_outputs/app-arm32-release.apk
+            test -s dist_outputs/app-release.aab
+          fi
 
-      - name: Verify APK signature and 16KB ELF alignment of all arm64 .so libraries
+      - name: Verify APK signatures, native ABIs, NNUE bundle & 16KB ELF alignment
         env:
           TAG: ${{ inputs.tag }}
+          ARM32_ONLY: ${{ inputs.arm32_only }}
         run: |
-          APK="chessmind/build/app/outputs/flutter-apk/app-release.apk"
-          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --print-certs "${APK}"
-
-          python3 - <<'PY'
+          if [ -f "chessmind/dist_outputs/app-arm64-release.apk" ]; then
+            APK64="chessmind/dist_outputs/app-arm64-release.apk"
+            "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --print-certs "${APK64}"
+            python3 - <<'PY'
           import os, struct, zipfile, sys
-          apk = "chessmind/build/app/outputs/flutter-apk/app-release.apk"
+          apk = "chessmind/dist_outputs/app-arm64-release.apk"
           bad = []
           with zipfile.ZipFile(apk) as z:
-              libs = [n for n in z.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]
+              names = set(z.namelist())
+              assert "assets/flutter_assets/assets/engine/nn-1a298aa575a0.nnue" in names, "Missing Big NNUE in arm64 APK!"
+              libs = [n for n in names if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]
               assert libs, "No arm64-v8a .so files found in APK!"
               for name in sorted(libs):
                   data = z.read(name)
@@ -101,42 +123,104 @@ jobs:
               sys.exit(1)
           print("SUCCESS: All bundled arm64-v8a libraries are >= 16KB ELF aligned.")
           PY
+          fi
+
+          if [ -f "chessmind/dist_outputs/app-arm32-release.apk" ]; then
+            APK32="chessmind/dist_outputs/app-arm32-release.apk"
+            "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --print-certs "${APK32}"
+            python3 - <<'PY'
+          import zipfile
+          apk = "chessmind/dist_outputs/app-arm32-release.apk"
+          with zipfile.ZipFile(apk) as z:
+              names = set(z.namelist())
+              required = [
+                  "lib/armeabi-v7a/libchessmind_rs.so",
+                  "lib/armeabi-v7a/libmultistockfish_chess.so",
+                  "lib/armeabi-v7a/libflutter.so",
+                  "assets/flutter_assets/assets/engine/nn-1a298aa575a0.nnue",
+              ]
+              missing = [r for r in required if r not in names]
+              assert not missing, f"Missing required arm32 entries: {missing}"
+              libs = sorted(n for n in names if n.startswith("lib/") and n.endswith(".so"))
+              print("Verified arm32 APK libs:", libs)
+          PY
+          fi
 
       - name: Measure exact APK/AAB sizes, update release_meta.json & publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          ARM32_ONLY: ${{ inputs.arm32_only }}
         run: |
-          SRC_APK="chessmind/build/app/outputs/flutter-apk/app-release.apk"
-          SRC_AAB="chessmind/build/app/outputs/bundle/release/app-release.aab"
-          OUT_APK="ChessMind-${TAG}-arm64.apk"
-          OUT_AAB="ChessMind-${TAG}-play.aab"
-          cp "${SRC_APK}" "${OUT_APK}"
-          cp "${SRC_AAB}" "${OUT_AAB}"
-          SIZE_BYTES=$(stat -c%s "${OUT_APK}")
-          SIZE_MB=$(python3 -c "print(f'{${SIZE_BYTES} / (1024*1024):.1f}')")
-          AAB_BYTES=$(stat -c%s "${OUT_AAB}")
-          AAB_MB=$(python3 -c "print(f'{${AAB_BYTES} / (1024*1024):.1f}')")
-          echo "Built ${OUT_APK}: ${SIZE_BYTES} bytes (${SIZE_MB} MB)"
-          echo "Built ${OUT_AAB}: ${AAB_BYTES} bytes (${AAB_MB} MB)"
+          UPLOAD_FILES=()
+          SIZE64_BYTES=0
+          SIZE64_MB=""
+          SIZE32_BYTES=0
+          SIZE32_MB=""
+
+          if [ -f "chessmind/dist_outputs/app-arm64-release.apk" ]; then
+            OUT_APK64="ChessMind-${TAG}-arm64.apk"
+            cp "chessmind/dist_outputs/app-arm64-release.apk" "${OUT_APK64}"
+            SIZE64_BYTES=$(stat -c%s "${OUT_APK64}")
+            SIZE64_MB=$(python3 -c "print(f'{${SIZE64_BYTES} / (1024*1024):.1f}')")
+            echo "Built ${OUT_APK64}: ${SIZE64_BYTES} bytes (${SIZE64_MB} MB)"
+            UPLOAD_FILES+=("${OUT_APK64}")
+          fi
+
+          if [ -f "chessmind/dist_outputs/app-arm32-release.apk" ]; then
+            OUT_APK32="ChessMind-${TAG}-arm32.apk"
+            cp "chessmind/dist_outputs/app-arm32-release.apk" "${OUT_APK32}"
+            SIZE32_BYTES=$(stat -c%s "${OUT_APK32}")
+            SIZE32_MB=$(python3 -c "print(f'{${SIZE32_BYTES} / (1024*1024):.1f}')")
+            echo "Built ${OUT_APK32}: ${SIZE32_BYTES} bytes (${SIZE32_MB} MB)"
+            UPLOAD_FILES+=("${OUT_APK32}")
+          fi
+
+          if [ -f "chessmind/dist_outputs/app-release.aab" ]; then
+            OUT_AAB="ChessMind-${TAG}-play.aab"
+            cp "chessmind/dist_outputs/app-release.aab" "${OUT_AAB}"
+            AAB_BYTES=$(stat -c%s "${OUT_AAB}")
+            AAB_MB=$(python3 -c "print(f'{${AAB_BYTES} / (1024*1024):.1f}')")
+            echo "Built ${OUT_AAB}: ${AAB_BYTES} bytes (${AAB_MB} MB)"
+            UPLOAD_FILES+=("${OUT_AAB}")
+          fi
 
           python3 - <<PY
           import json
           path = "server/release_meta.json"
           with open(path, "r", encoding="utf-8") as f:
               data = json.load(f)
-          size_bytes = int("${SIZE_BYTES}")
-          size_mb = "${SIZE_MB}"
           ver = "${TAG}".lstrip("v")
-          dl_url = f"https://github.com/fares-ma/ChessMind/releases/download/${TAG}/${OUT_APK}"
           data["version"] = ver
-          data["filename"] = "${OUT_APK}"
-          data["download_url"] = dl_url
-          if "editions" in data and "full" in data["editions"]:
-              data["editions"]["full"]["filename"] = "${OUT_APK}"
-              data["editions"]["full"]["download_path"] = dl_url
-              data["editions"]["full"]["size_bytes"] = size_bytes
-              data["editions"]["full"]["size_mb"] = size_mb
+          editions = data.setdefault("editions", {})
+
+          s64 = int("${SIZE64_BYTES}")
+          if s64 > 0:
+              out64 = "ChessMind-${TAG}-arm64.apk"
+              dl64 = f"https://github.com/fares-ma/ChessMind/releases/download/${TAG}/{out64}"
+              data["filename"] = out64
+              data["download_url"] = dl64
+              full_ed = editions.setdefault("full", {})
+              full_ed["filename"] = out64
+              full_ed["abi"] = "arm64-v8a"
+              full_ed["download_path"] = dl64
+              full_ed["size_bytes"] = s64
+              full_ed["size_mb"] = "${SIZE64_MB}"
+
+          s32 = int("${SIZE32_BYTES}")
+          if s32 > 0:
+              out32 = "ChessMind-${TAG}-arm32.apk"
+              dl32 = f"https://github.com/fares-ma/ChessMind/releases/download/${TAG}/{out32}"
+              editions["arm32"] = {
+                  "filename": out32,
+                  "abi": "armeabi-v7a",
+                  "download_path": dl32,
+                  "size_bytes": s32,
+                  "size_mb": "${SIZE32_MB}",
+                  "summary_ar": "نسخة 32-bit للأجهزة والتابلت (armeabi-v7a) مع Stockfish 19 Big NNUE وحزم الصوت أوفلاين بالكامل",
+                  "summary_en": "32-bit armeabi-v7a edition for tablets & 32-bit devices with Stockfish 19 Big NNUE & AR/EN voice packs"
+              }
+
           with open(path, "w", encoding="utf-8") as f:
               json.dump(data, f, ensure_ascii=False, indent=2)
               f.write("\n")
@@ -146,7 +230,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet server/release_meta.json; then
             git add server/release_meta.json
-            git commit -m "chore(release): record ${TAG} APK byte size (${SIZE_BYTES} bytes)"
+            git commit -m "chore(release): record ${TAG} APK byte sizes"
             git pull --rebase origin main
             git push origin main
           fi
@@ -156,20 +240,22 @@ jobs:
 
           ### العربية
           - **تطبيق متكامل 100% أوفلاين بدون أي اعتماد على السيرفر**: دمج شبكة المحرك الكاملة `Stockfish 19 Full Big NNUE` (~3600 إيلو) وحزم التعليق الصوتي الإنجليزية والعربية (`AR` / `AR_EG` / `EN`) بالكامل داخل الـ APK دون حاجة لأي تنزيل إضافي؛ ويظل السيرفر اختيارياً فقط للأونلاين والأصدقاء.
+          - **دعم الأجهزة 64-bit و32-bit**: تتوفر نسخة `arm64-v8a` للهواتف الحديثة ونسخة `armeabi-v7a` (`arm32`) للأجهزة اللوحية والتابلت الأقدم.
           - **تصميم Royal Slate & Emerald المينيماليست وإصلاحات الفحص الشامل**: دائرة بيضاء كاملة للوجو المسار بإطار زمردي مضيء، إزالة التداخل الشفاف بين المسارات، ضبط مقاسات اللوح في الافتتاحيات والألغاز، منع قصّ أسماء الأبطال وعنوان التشخيص، وضبط إدخال الـ PGN وزر «اسأل المدرب» المباشر.
           - **أداء أسرع وسلاسة أكبر**: إقلاع متدرج غير حاجب، تقليل إعادة بناء الواجهة عبر selectors دقيقة، وتسريع ردود النهايات ومزامنة الأخطاء.
           - **توافق كامل مع Android 16 (API 36) ومحاذاة 16 KB**: مع حزمة `.aab` موقّعة واختبارات شاملة.
 
           ### English
           - **100% Self-Contained Offline APK**: Bundles `Stockfish 19 Full Big NNUE` (~3600 Elo, 94 MB) and complete `EN` + `AR` + `AR_EG` offline review voice packs right inside the APK—zero server dependency required for training, analysis, or coaching. The server remains strictly optional for online matches & sync.
+          - **Both `arm64-v8a` & `armeabi-v7a` (`arm32`) APKs**: Full support for modern 64-bit phones as well as 32-bit Android tablets.
           - **Live Visual & UX Audit Polish**: Full pure-white circular mascot badge with emerald halo, opaque route transitions, non-clipping Openings & Puzzles layouts, untruncated Boss Battle & Diagnostics headers, LTR PGN input, and 1-tap Coach access on Play.
           - **Faster Startup & Unified Grounded Coach**: Staggered initialization, narrow Riverpod selectors, pre-warmed Endgame evals, and `dartchess`-verified board facts.
           - **Android 16 (API 36) & 16 KB ELF Alignment**: Verified signed `.apk` and `.aab` outputs.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${OUT_APK}" "${OUT_AAB}" --clobber
+            gh release upload "${TAG}" "${UPLOAD_FILES[@]}" --clobber
             gh release edit "${TAG}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
           else
-            gh release create "${TAG}" "${OUT_APK}" "${OUT_AAB}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
+            gh release create "${TAG}" "${UPLOAD_FILES[@]}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
           fi
