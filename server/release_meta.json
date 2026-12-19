@@ -1,7 +1,7 @@
 {
   "version": "9.2.1",
   "version_code": 21,
-  "updated_at": "2026-12-17",
+  "updated_at": "2026-12-19",
   "filename": "ChessMind-v9.2.1-arm64.apk",
   "download_url": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.1/ChessMind-v9.2.1-arm64.apk",
   "notes_ar": "نسخة ChessMind v9.2.1 المتكاملة 100% أوفلاين: واجهة Royal Slate & Emerald المينيماليست، محرك Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة بالكامل في الـ APK دون الحاجة للسيرفر.",
@@ -11,7 +11,7 @@
       "filename": "ChessMind-v9.2.1-arm64.apk",
       "abi": "arm64-v8a",
       "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.1/ChessMind-v9.2.1-arm64.apk",
-      "size_bytes": 204948782,
+      "size_bytes": 204947685,
       "size_mb": "195.5",
       "summary_ar": "Stockfish 19 Full Big NNUE (~3600 إيلو) وحزم الصوت العربية والإنجليزية مدمجة بالكامل أوفلاين",
       "summary_en": "Stockfish 19 Full Big NNUE (~3600 Elo) & complete AR/EN offline voice packs + Boss Battles"
@@ -20,7 +20,7 @@
       "filename": "ChessMind-v9.2.1-arm32.apk",
       "abi": "armeabi-v7a",
       "download_path": "https://github.com/fares-ma/ChessMind/releases/download/v9.2.1/ChessMind-v9.2.1-arm32.apk",
-      "size_bytes": 207439137,
+      "size_bytes": 207438136,
       "size_mb": "197.8",
       "summary_ar": "نسخة 32-bit للأجهزة والتابلت (armeabi-v7a) مع Stockfish 19 Big NNUE وحزم الصوت أوفلاين بالكامل",
       "summary_en": "32-bit armeabi-v7a edition for tablets & 32-bit devices with Stockfish 19 Big NNUE & AR/EN voice packs"
