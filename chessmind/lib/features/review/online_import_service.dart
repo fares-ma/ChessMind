@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -51,6 +52,7 @@ class OnlineImportedGame {
 
 class OnlineImportService {
   static const Duration _timeout = Duration(seconds: 30);
+  static const Duration _archiveTimeout = Duration(seconds: 90);
   static const String _userAgent = 'ChessMind/2.0';
 
   static List<OnlineImportedGame> parseLichessNdjson(String ndjson) {
@@ -225,6 +227,13 @@ class OnlineImportService {
     return parseLichessNdjson(body);
   }
 
+  /// Ensures Chess.com monthly archive URLs stay on `https://api.chess.com`
+  /// so a tampered or redirected archive list cannot steer requests elsewhere.
+  static bool isTrustedChessComArchiveUri(Uri? uri) {
+    if (uri == null) return false;
+    return uri.scheme == 'https' && uri.host.toLowerCase() == 'api.chess.com';
+  }
+
   Future<List<OnlineImportedGame>> fetchChessComGames(
     String username, {
     int maxGames = 20,
@@ -253,9 +262,16 @@ class OnlineImportService {
         i >= minArchiveIdx && collected.length < maxGames;
         i--) {
       final archiveUri = Uri.tryParse(archiveUrls[i]);
-      if (archiveUri == null) continue;
+      if (!isTrustedChessComArchiveUri(archiveUri)) continue;
+      final trustedUri = archiveUri!;
       try {
-        final archiveBody = await _getText(archiveUri);
+        String archiveBody;
+        try {
+          archiveBody = await _getText(trustedUri, timeout: _archiveTimeout);
+        } on TimeoutException {
+          // Retry once for large monthly Chess.com archives (e.g. active GMs).
+          archiveBody = await _getText(trustedUri, timeout: _archiveTimeout);
+        }
         final remaining = maxGames - collected.length;
         collected.addAll(
           parseChessComArchiveJson(archiveBody, maxGames: remaining),
@@ -273,17 +289,19 @@ class OnlineImportService {
   Future<String> _getText(
     Uri uri, {
     Map<String, String> headers = const {},
+    Duration? timeout,
   }) async {
     // On Flutter Web, sending a custom User-Agent header triggers CORS preflight
     // failures on api.chess.com; browsers attach their own User-Agent safely.
     final merged = <String, String>{
       if (!kIsWeb) 'User-Agent': _userAgent,
       if (!kIsWeb) 'Accept': 'application/json',
+      if (!kIsWeb) 'Accept-Encoding': 'gzip',
       ...headers,
     };
     final res = await http
         .get(uri, headers: merged.isEmpty ? null : merged)
-        .timeout(_timeout);
+        .timeout(timeout ?? _timeout);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception('HTTP ${res.statusCode} for $uri');
     }
@@ -352,12 +370,24 @@ class OnlineImportService {
     return val;
   }
 
+  /// Normalizes a Chess.com `ECOUrl` slug or raw opening header by stripping
+  /// trailing move notation (`...7.c3 O O 8.Bd3 cxd4`, `with-1.e4-...`, etc.).
+  static String cleanOpeningName(String raw) {
+    var cleaned = raw.replaceAll('-', ' ').replaceAll('_', ' ');
+    cleaned = cleaned.replaceAll(RegExp(r'\.\.\..*$'), '');
+    cleaned = cleaned.replaceAll(RegExp(r'(?:with\s+)?\d+\..*$'), '');
+    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    cleaned = cleaned.replaceAll(RegExp(r'[\s.,:;]+$'), '').trim();
+    return cleaned;
+  }
+
   static String? _openingFromEcoUrl(String? ecoUrl) {
     if (ecoUrl == null || ecoUrl.isEmpty) return null;
     final uri = Uri.tryParse(ecoUrl);
     final last = uri?.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
     if (last == null || last.isEmpty) return null;
-    return last.replaceAll('-', ' ');
+    final cleaned = cleanOpeningName(last);
+    return cleaned.isEmpty ? null : cleaned;
   }
 
   static int _estimateMoveCountFromPgn(String pgn) {

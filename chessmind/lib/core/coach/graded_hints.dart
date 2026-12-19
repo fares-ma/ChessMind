@@ -266,8 +266,8 @@ CoachLine hintStageLine({
 /// Puzzles: the **rating** rule is unchanged — any hint or wrong move makes
 /// the attempt a rated miss (recorded once per puzzle id, persisted). Only
 /// the XP is graded: clean first solve 15 XP; a helped solve earns
-/// 2 XP (the miss) + round(13 × credit) — idea 12, piece 9, move 2;
-/// one wrong move 9, two or more 5; "Show solution" 2.
+/// round(15 × credit) — idea 11, piece 8, move 0;
+/// one wrong move 8, two or more 4; "Show solution" or pure miss 0.
 ///
 /// Lessons: XP is granted once per lesson (first completion only). Each
 /// exercise step scores its hint credit (wrong moves are free — the coach
@@ -279,7 +279,7 @@ CoachLine hintStageLine({
 /// replay without that hint to master it.
 abstract final class HintScoring {
   static const int puzzleCleanXp = 15;
-  static const int puzzleMissXp = 2;
+  static const int puzzleMissXp = 0;
 
   static double hintCredit(int stage) => switch (stage) {
         <= 0 => 1.0,

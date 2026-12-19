@@ -225,7 +225,7 @@ class StockfishPool:
             self._eval_cache.move_to_end(cache_key)
             return cached.model_copy(update={"cached": True, "elapsed_ms": int((time.monotonic() - t0) * 1000)})
 
-        db_cached = self._db.get_cached_eval(norm_fen, depth, actual_mpv)
+        db_cached = await asyncio.to_thread(self._db.get_cached_eval, norm_fen, depth, actual_mpv)
         if db_cached is not None:
             try:
                 raw_lines = db_cached.get("lines") or []
@@ -285,7 +285,7 @@ class StockfishPool:
             if len(self._eval_cache) > 512:
                 self._eval_cache.popitem(last=False)
             try:
-                self._db.put_cached_eval(norm_fen, resp.depth, actual_mpv, resp.model_dump())
+                await asyncio.to_thread(self._db.put_cached_eval, norm_fen, resp.depth, actual_mpv, resp.model_dump())
             except Exception:
                 pass
             return resp
@@ -579,9 +579,9 @@ class StockfishPool:
                 san = replay_board.san(mv)
                 uci = mv.uci()
                 piece_count = len(replay_board.piece_map())
-                in_book = idx <= 16 and self._db.has_opening_move(fen_before, uci) is not None
+                in_book = idx <= 16 and (await asyncio.to_thread(self._db.has_opening_move, fen_before, uci)) is not None
                 if first_dev is None and idx <= 16 and not in_book:
-                    expected = self._db.get_opening_top_line(fen_before)
+                    expected = await asyncio.to_thread(self._db.get_opening_top_line, fen_before)
                     if expected is not None and expected[1] != uci:
                         first_dev = TheoryDeviation(
                             ply=idx,
@@ -607,7 +607,7 @@ class StockfishPool:
                         after_cp = 0
                     next_best_uci = None
                 elif sampled:
-                    cached_after = self._db.get_cached_eval(fen_after, depth, 1)
+                    cached_after = await asyncio.to_thread(self._db.get_cached_eval, fen_after, depth, 1)
                     if cached_after is not None:
                         after_cp = cached_after.get("eval_cp")  # type: ignore[assignment]
                         after_mate = cached_after.get("mate_in")  # type: ignore[assignment]
@@ -620,7 +620,8 @@ class StockfishPool:
                         next_best_uci = npv_uci[0] if npv_uci else None
                         d_after = int(info.get("depth", depth))
                         try:
-                            self._db.put_cached_eval(
+                            await asyncio.to_thread(
+                                self._db.put_cached_eval,
                                 fen_after,
                                 d_after,
                                 1,

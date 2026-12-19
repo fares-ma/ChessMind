@@ -117,7 +117,21 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    ref.watch(
+      settingsProvider.select(
+        (st) => (
+          isArabic: st.isArabic,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+          showPossibleMoves: st.showPossibleMoves,
+          colorBlindMode: st.colorBlindMode,
+          reduceVisualEffects: st.reduceVisualEffects,
+          fastMoves: st.fastMoves,
+        ),
+      ),
+    );
+    final settings = ref.read(settingsProvider);
     final ui = ref.watch(bossBattleProvider);
     final ctrl = ref.read(bossBattleProvider.notifier);
     final isAr = settings.isArabic;
@@ -222,7 +236,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
           IconButton(
             visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             tooltip: isAr ? 'تحذير التعادل' : 'Stalemate warning',
             onPressed: ctrl.toggleStalemateWarning,
             icon: Icon(
@@ -236,7 +250,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
           IconButton(
             visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             tooltip: isAr ? 'شرح قدرات بطلك' : "Your champion's powers",
             onPressed: () =>
                 showBossBriefingSheet(context, stage: stage, isArabic: isAr),
@@ -245,7 +259,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
           IconButton(
             visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             tooltip: isAr ? 'إعادة المعركة' : 'Rematch',
             onPressed: () {
               _summaryShownForCurrentGame = false;
@@ -279,21 +293,29 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                   settings: settings,
                   onAdvanceIntro: ctrl.advanceIntro,
                   onSkipIntro: ctrl.skipIntro,
+                  showIntroActions: _spotlightStep == null,
                 );
                 final showBanner =
                     ui.targetingMode != BossTargetingMode.none ||
                         ui.feedbackMessage != null;
-                final banner = showBanner
-                    ? Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                        child: _ContextualActionBanner(
-                          ui: ui,
-                          stage: stage,
-                          isArabic: isAr,
-                          ctrl: ctrl,
-                        ),
-                      )
-                    : const SizedBox.shrink();
+                final banner = SizedBox(
+                  height: 52,
+                  width: double.infinity,
+                  child: showBanner
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                          child: Align(
+                            alignment: Alignment.center,
+                            child: _ContextualActionBanner(
+                              ui: ui,
+                              stage: stage,
+                              isArabic: isAr,
+                              ctrl: ctrl,
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                );
 
                 final dock = _ActiveAbilityDock(
                   ui: ui,
@@ -330,6 +352,7 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                           colorBlindMode: settings.colorBlindMode,
                           showStalemateWarning: ui.showStalemateWarning,
                           reduceVisualEffects: settings.reduceVisualEffects,
+                          fastMoves: settings.fastMoves,
                           recentEvents: ui.recentEvents,
                           fxRevision: ui.fxRevision,
                           onSquareTap: ctrl.onSquareTapped,
@@ -356,13 +379,13 @@ class _BossBattleScreenState extends ConsumerState<BossBattleScreen> {
                                       color: const Color(0xEB141110),
                                       borderRadius: BorderRadius.circular(999),
                                       border: Border.all(
-                                        color: stage.accentColor,
-                                        width: 1.1,
+                                        color: const Color(0x40FFFFFF),
+                                        width: 0.9,
                                       ),
                                       boxShadow: const [
                                         BoxShadow(
-                                          color: Color(0x40000000),
-                                          blurRadius: 8,
+                                          color: Color(0x28000000),
+                                          blurRadius: 6,
                                           offset: Offset(0, 2),
                                         ),
                                       ],
@@ -1200,13 +1223,11 @@ class _ContextualActionBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: isDark
-            ? Color.alphaBlend(
-                accent.withValues(alpha: 0.14), AppColors.darkSurfaceElevated)
-            : Color.alphaBlend(
-                accent.withValues(alpha: 0.10), AppColors.lightSurfaceElevated),
+            ? AppColors.darkSurfaceElevated
+            : AppColors.lightSurfaceElevated,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: accent.withValues(alpha: 0.55),
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
           width: 0.9,
         ),
       ),
@@ -1298,14 +1319,15 @@ class _BossSpotlightOverlay extends StatelessWidget {
                         : AppColors.lightSurface,
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: accent.withValues(alpha: 0.72),
-                      width: 1.2,
+                      color:
+                          isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      width: 1.0,
                     ),
                     boxShadow: const [
                       BoxShadow(
-                        color: Color(0x55000000),
-                        blurRadius: 18,
-                        offset: Offset(0, 6),
+                        color: Color(0x24000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 4),
                       ),
                     ],
                   ),
@@ -1321,10 +1343,14 @@ class _BossSpotlightOverlay extends StatelessWidget {
                               height: 48,
                               padding: const EdgeInsets.all(6),
                               decoration: BoxDecoration(
-                                color: accent.withValues(alpha: 0.16),
+                                color: isDark
+                                    ? AppColors.darkSurface
+                                    : AppColors.lightSurfaceElevated,
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: accent.withValues(alpha: 0.5),
+                                  color: isDark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
                                 ),
                               ),
                               child: BossPieceArt(

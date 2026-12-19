@@ -21,8 +21,16 @@ class CelebrationEvent {
   static CelebrationEvent? detect(UserStats prev, UserStats next) {
     final xpGain = next.xp - prev.xp;
     if (xpGain > 0 && xpGain <= 600) {
-      final before = rankForXp(prev.xp);
-      final after = rankForXp(next.xp);
+      final beforeEffective = effectiveRankXp(
+        xp: prev.xp,
+        calibratedElo: prev.placementEstimatedElo,
+      );
+      final afterEffective = effectiveRankXp(
+        xp: next.xp,
+        calibratedElo: next.placementEstimatedElo,
+      );
+      final before = rankForXp(beforeEffective);
+      final after = rankForXp(afterEffective);
       if (after.id != before.id) {
         return CelebrationEvent(LotusCelebrationKind.rankUp, rank: after);
       }

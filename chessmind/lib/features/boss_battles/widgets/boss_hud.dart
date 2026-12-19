@@ -22,12 +22,14 @@ class BossHud extends StatefulWidget {
     required this.settings,
     required this.onAdvanceIntro,
     required this.onSkipIntro,
+    this.showIntroActions = true,
   });
 
   final BossBattleUiState ui;
   final AppSettings settings;
   final VoidCallback onAdvanceIntro;
   final VoidCallback onSkipIntro;
+  final bool showIntroActions;
 
   /// Each line stays at least this long before a queued one replaces it.
   static const minLineDuration = Duration(milliseconds: 1400);
@@ -224,7 +226,7 @@ class _BossHudState extends State<BossHud> {
                         ),
                       ),
                     ),
-                    if (intro != null)
+                    if (intro != null && widget.showIntroActions)
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
@@ -236,7 +238,7 @@ class _BossHudState extends State<BossHud> {
                           _TinyTextButton(
                             label: ui.introIndex + 1 < ui.introLines.length
                                 ? (isAr ? 'التالي' : 'Next')
-                                : (isAr ? 'يلا بينا' : 'Let\'s play'),
+                                : (isAr ? 'لنبدأ' : 'Let\'s play'),
                             color: primary,
                             onTap: widget.onAdvanceIntro,
                           ),
@@ -403,9 +405,9 @@ class _TinyTextButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 32, minWidth: 48),
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Center(
             widthFactor: 1,
             child: Text(

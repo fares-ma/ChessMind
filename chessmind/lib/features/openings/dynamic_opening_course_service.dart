@@ -526,9 +526,9 @@ class DynamicOpeningCourseGenerator {
           movesUci: extendedUci,
           movesSan: extendedSan,
           ideaAr:
-              'من مبارياتك (${cluster.games} مباراة • فوز $winPct% • خسارة $lossPct%): $shortMoves',
+              'من مبارياتك (${cluster.games} مباراة • فوز $winPct% • خسارة $lossPct%)\n\u2066$shortMoves\u2069',
           ideaEn:
-              'From your games (${cluster.games} played • $winPct% W • $lossPct% L): $shortMoves',
+              'From your games (${cluster.games} played • $winPct% W • $lossPct% L)\n$shortMoves',
           keyTrapAr:
               cluster.losses > cluster.wins
                   ? 'نسبة خسارتك مرتفعة في هذا التفرع — تدرّب على ترتيب النقلات والرد الصحيح.'

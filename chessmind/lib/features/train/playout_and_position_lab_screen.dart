@@ -177,145 +177,150 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
     final norm = move is NormalMove ? startingPos.normalizeMove(move) : move;
     setState(() => _thinking = true);
 
-    final beforeEval = await ref.read(chessEngineProvider).evaluate(
-          startingPos.fen,
-          depth: 4,
-          moveTimeMs: 180,
-        );
-    if (!mounted || token != _moveToken) return;
+    try {
+      final beforeEval = await ref.read(chessEngineProvider).evaluate(
+            startingPos.fen,
+            depth: 4,
+            moveTimeMs: 180,
+          );
+      if (!mounted || token != _moveToken) return;
 
-    final nextPos = startingPos.playUnchecked(norm);
-    final settings = ref.read(settingsProvider);
-    ref.read(soundServiceProvider).play(
-          nextPos.isCheck ? ChessSoundType.check : ChessSoundType.move,
-          soundEnabled: settings.soundEnabled,
-          hapticsEnabled: settings.hapticsEnabled,
-        );
-
-    final nextCount = _userMovesCount + 1;
-    final afterEval = nextPos.isGameOver
-        ? null
-        : await ref.read(chessEngineProvider).evaluate(
-              nextPos.fen,
-              depth: 6,
-              moveTimeMs: 240,
-            );
-    if (!mounted || token != _moveToken) return;
-
-    final sign = _playerSide == Side.white ? 1 : -1;
-    final evalPlayerCp =
-        afterEval != null ? afterEval.effectiveCentipawns() * sign : 0;
-    final survived25 =
-        _mode == PlayoutChallengeMode.surviveDraw25 &&
-        nextCount >= 25 &&
-        (nextPos.isGameOver ||
-            (afterEval != null &&
-                evalPlayerCp > -400 &&
-                afterEval.mateIn == null));
-    setState(() {
-      _pos = nextPos;
-      _lastMove = norm;
-      _userMovesCount = nextCount;
-      _preRefutationPos = null;
-      _preRefutationLastMove = null;
-      _refutationSteps = const [];
-      _refutationStepIdx = -1;
-      _thinking = !nextPos.isGameOver && !survived25;
-      if (survived25 && !nextPos.isGameOver) {
-        _statusText = settings.isArabic
-            ? 'أحسنت! صمدت 25 نقلة كاملة ونجحت في التحدي.'
-            : 'Challenge complete! You survived all 25 moves cleanly.';
-      }
-    });
-
-    if (survived25) {
+      final nextPos = startingPos.playUnchecked(norm);
+      final settings = ref.read(settingsProvider);
       ref.read(soundServiceProvider).play(
-            ChessSoundType.lessonDone,
+            nextPos.isCheck ? ChessSoundType.check : ChessSoundType.move,
             soundEnabled: settings.soundEnabled,
             hapticsEnabled: settings.hapticsEnabled,
           );
-      return;
-    }
 
-    if (nextPos.isGameOver) {
+      final nextCount = _userMovesCount + 1;
+      final afterEval = nextPos.isGameOver
+          ? null
+          : await ref.read(chessEngineProvider).evaluate(
+                nextPos.fen,
+                depth: 6,
+                moveTimeMs: 240,
+              );
+      if (!mounted || token != _moveToken) return;
+
+      final sign = _playerSide == Side.white ? 1 : -1;
+      final evalPlayerCp =
+          afterEval != null ? afterEval.effectiveCentipawns() * sign : 0;
+      final survived25 =
+          _mode == PlayoutChallengeMode.surviveDraw25 &&
+          nextCount >= 25 &&
+          (nextPos.isGameOver ||
+              (afterEval != null &&
+                  evalPlayerCp > -400 &&
+                  afterEval.mateIn == null));
       setState(() {
-        _thinking = false;
-        _statusText = settings.isArabic ? 'انتهى الدور!' : 'Game Over!';
+        _pos = nextPos;
+        _lastMove = norm;
+        _userMovesCount = nextCount;
+        _preRefutationPos = null;
+        _preRefutationLastMove = null;
+        _refutationSteps = const [];
+        _refutationStepIdx = -1;
+        _thinking = !nextPos.isGameOver && !survived25;
+        if (survived25 && !nextPos.isGameOver) {
+          _statusText = settings.isArabic
+              ? 'أحسنت! صمدت 25 نقلة كاملة ونجحت في التحدي.'
+              : 'Challenge complete! You survived all 25 moves cleanly.';
+        }
       });
-      return;
-    }
 
-    final cpDrop = afterEval != null
-        ? (beforeEval.effectiveCentipawns() - afterEval.effectiveCentipawns()) *
-            sign
-        : 0;
-    final winDrop = afterEval != null
-        ? (_playerSide == Side.white
-            ? beforeEval.whiteWinProbability() - afterEval.whiteWinProbability()
-            : afterEval.whiteWinProbability() - beforeEval.whiteWinProbability())
-        : 0.0;
-    if (cpDrop >= 120 &&
-        winDrop >= 0.10 &&
-        !isSameMove(startingPos, beforeEval.bestMoveUci, norm.uci)) {
-      _mistakePosForRefutation = nextPos;
-      _statusText = settings.isArabic
-          ? 'انتبه! فقدت ~${(cpDrop / 100).toStringAsFixed(1)} بيدق — اضغط «اعرض السبب»!'
-          : 'Slip (~${(cpDrop / 100).toStringAsFixed(1)} lost) — tap Show Why!';
-    } else {
-      _mistakePosForRefutation = null;
-      _statusText = null;
-    }
+      if (survived25) {
+        ref.read(soundServiceProvider).play(
+              ChessSoundType.lessonDone,
+              soundEnabled: settings.soundEnabled,
+              hapticsEnabled: settings.hapticsEnabled,
+            );
+        return;
+      }
 
-    // Engine reply: instant local Stockfish move by default; optional remote server only if enabled
-    String? replyUci;
-    if (settings.useCloudServer) {
-      final api = ref.read(chessMindApiClientProvider);
-      if (api.isConfigured) {
-        final apiRes = await api.getPlayoutMove(nextPos.fen, skillLevel: 16);
-        if (apiRes.success &&
-            apiRes.data != null &&
-            apiRes.data!.moveUci.isNotEmpty) {
-          replyUci = apiRes.data!.moveUci;
+      if (nextPos.isGameOver) {
+        setState(() {
+          _thinking = false;
+          _statusText = settings.isArabic ? 'انتهى الدور!' : 'Game Over!';
+        });
+        return;
+      }
+
+      final cpDrop = afterEval != null
+          ? (beforeEval.effectiveCentipawns() - afterEval.effectiveCentipawns()) *
+              sign
+          : 0;
+      final winDrop = afterEval != null
+          ? (_playerSide == Side.white
+              ? beforeEval.whiteWinProbability() - afterEval.whiteWinProbability()
+              : afterEval.whiteWinProbability() - beforeEval.whiteWinProbability())
+          : 0.0;
+      if (cpDrop >= 120 &&
+          winDrop >= 0.10 &&
+          !isSameMove(startingPos, beforeEval.bestMoveUci, norm.uci)) {
+        _mistakePosForRefutation = nextPos;
+        _statusText = settings.isArabic
+            ? 'نقلة غير دقيقة — اضغط «اعرض السبب».'
+            : 'Slip (~${(cpDrop / 100).toStringAsFixed(1)} lost) — tap Show Why!';
+      } else {
+        _mistakePosForRefutation = null;
+        _statusText = null;
+      }
+
+      // Engine reply: instant local Stockfish move by default; optional remote server only if enabled
+      String? replyUci;
+      if (settings.useCloudServer) {
+        final api = ref.read(chessMindApiClientProvider);
+        if (api.isConfigured) {
+          final apiRes = await api.getPlayoutMove(nextPos.fen, skillLevel: 16);
+          if (apiRes.success &&
+              apiRes.data != null &&
+              apiRes.data!.moveUci.isNotEmpty) {
+            replyUci = apiRes.data!.moveUci;
+          }
         }
       }
-    }
-    replyUci ??= afterEval?.bestMoveUci;
+      replyUci ??= afterEval?.bestMoveUci;
 
-    if (!mounted || token != _moveToken) return;
-    Move? replyMove;
-    if (replyUci != null) {
-      final parsed = Move.parse(replyUci);
-      if (parsed != null && _pos.isLegal(parsed)) {
-        replyMove = parsed is NormalMove ? _pos.normalizeMove(parsed) : parsed;
-      }
-    }
-    // Fallback legal reply so null/timeout never softlocks the arena.
-    if (replyMove == null && !_pos.isGameOver) {
-      final legals = makeLegalMoves(_pos);
-      for (final entry in legals.entries) {
-        if (entry.value.isNotEmpty) {
-          final toSq = entry.value.first;
-          final isPromo = _pos.board.roleAt(entry.key) == Role.pawn &&
-              (toSq.rank == Rank.first || toSq.rank == Rank.eighth);
-          replyMove = NormalMove(
-            from: entry.key,
-            to: toSq,
-            promotion: isPromo ? Role.queen : null,
-          );
-          break;
+      if (!mounted || token != _moveToken) return;
+      Move? replyMove;
+      if (replyUci != null) {
+        final parsed = Move.parse(replyUci);
+        if (parsed != null && _pos.isLegal(parsed)) {
+          replyMove = parsed is NormalMove ? _pos.normalizeMove(parsed) : parsed;
         }
       }
+      // Fallback legal reply so null/timeout never softlocks the arena.
+      if (replyMove == null && !_pos.isGameOver) {
+        final legals = makeLegalMoves(_pos);
+        for (final entry in legals.entries) {
+          if (entry.value.isNotEmpty) {
+            final toSq = entry.value.first;
+            final isPromo = _pos.board.roleAt(entry.key) == Role.pawn &&
+                (toSq.rank == Rank.first || toSq.rank == Rank.eighth);
+            replyMove = NormalMove(
+              from: entry.key,
+              to: toSq,
+              promotion: isPromo ? Role.queen : null,
+            );
+            break;
+          }
+        }
+      }
+      if (replyMove != null) {
+        final afterReply = _pos.playUnchecked(replyMove);
+        setState(() {
+          _pos = afterReply;
+          _lastMove = replyMove;
+          _thinking = false;
+        });
+        return;
+      }
+    } finally {
+      if (mounted && token == _moveToken && _thinking) {
+        setState(() => _thinking = false);
+      }
     }
-    if (replyMove != null) {
-      final afterReply = _pos.playUnchecked(replyMove);
-      setState(() {
-        _pos = afterReply;
-        _lastMove = replyMove;
-        _thinking = false;
-      });
-      return;
-    }
-    setState(() => _thinking = false);
   }
 
   Future<void> _showWhyRefutation() async {
@@ -469,7 +474,7 @@ class _PlayoutScreenState extends ConsumerState<PlayoutScreen> {
                               children: [
                                 Text(
                                   isAr
-                                      ? 'تسلسل الردّ التكتيكي (Show Why):'
+                                      ? 'تسلسل الردّ التكتيكي (لماذا؟):'
                                       : 'Show Why Refutation Line:',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
@@ -764,19 +769,23 @@ class _PositionAnalyzerScreenState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isAr ? 'أفضل النقلات (Multi-PV)' : 'Top Lines (Multi-PV)',
+                        isAr ? 'أفضل النقلات المقترحة' : 'Top Lines (Multi-PV)',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 6),
                       for (final l in _lines)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 4),
-                          child: Text(
-                            '${l.rank}. [${l.scoreLabel()}] ${l.pv.take(5).join(' ')}',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: [FontFeature.tabularFigures()],
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              '${l.rank}. [${l.scoreLabel()}] ${l.pv.take(5).join(' ')}',
+                              textAlign: isAr ? TextAlign.right : TextAlign.left,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
                             ),
                           ),
                         ),
@@ -857,7 +866,7 @@ class _PositionAnalyzerScreenState
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isAr ? 'مختبر الوضعيات (FEN Lab)' : 'Position Lab (FEN Analyzer)',
+          isAr ? 'تحليل الموقف' : 'Position Lab (FEN Analyzer)',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [

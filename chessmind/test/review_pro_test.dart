@@ -361,7 +361,7 @@ void main() {
             secondBestGapCp: 400,
             isSacrifice: sac,
           );
-      expect(run(false), MoveClassification.best);
+      expect(run(false), MoveClassification.great);
       expect(run(true), MoveClassification.brilliant);
     });
   });

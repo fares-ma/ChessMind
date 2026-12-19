@@ -63,20 +63,10 @@ class ChessBoardWrapper extends StatefulWidget {
   State<ChessBoardWrapper> createState() => _ChessBoardWrapperState();
 }
 
-class _ChessBoardWrapperState extends State<ChessBoardWrapper>
-    with SingleTickerProviderStateMixin {
+class _ChessBoardWrapperState extends State<ChessBoardWrapper> {
   late final ChessboardController _controller;
   bool _skipNextAnimation = false;
   bool _suppressPremoveNotify = false;
-
-  /// Landing pulse on the destination square of each new move (Lotus
-  /// `board_effects` parity). Purely decorative, drawn inside the board box.
-  late final AnimationController _landing = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 460),
-  );
-  Square? _landingSquare;
-  bool _landingEnabled = true;
 
   bool _hasProviderScope = false;
 
@@ -122,13 +112,6 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper>
           isNewMove &&
           !_skipNextAnimation;
       _skipNextAnimation = false;
-      if (fenChanged && isNewMove && widget.animateMoves && _landingEnabled) {
-        _landingSquare = widget.gameData.lastMove!.to;
-        _landing.forward(from: 0);
-      } else if (fenChanged && !isNewMove) {
-        _landingSquare = null;
-        _landing.value = 0;
-      }
       _suppressPremoveNotify = true;
       try {
         _controller.updatePosition(
@@ -191,7 +174,6 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper>
   void dispose() {
     _controller.premoveNotifier.removeListener(_onPremoveNotifierChanged);
     _controller.dispose();
-    _landing.dispose();
     super.dispose();
   }
 
@@ -231,8 +213,6 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper>
     if (prefs.colorBlindMode) {
       scheme = ChessboardColorScheme.blue;
     }
-    _landingEnabled = !prefs.reduceVisualEffects &&
-        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
 
     // Always force LTR for the chessboard so files a-h never invert under Arabic RTL.
     // Isolate board painting into its own raster layer for locked 60fps.
@@ -292,19 +272,7 @@ class _ChessBoardWrapperState extends State<ChessBoardWrapper>
         child: SizedBox(
           width: size,
           height: size,
-          child: Stack(
-            clipBehavior: Clip.hardEdge,
-            children: [
-              board,
-              _LandingPulse(
-                animation: _landing,
-                square: _landingSquare,
-                boardSize: size,
-                orientation: widget.orientation,
-                color: scheme.lastMove.solidColor ?? const Color(0xFFFFC73F),
-              ),
-            ],
-          ),
+          child: board,
         ),
       ),
     );
@@ -340,67 +308,4 @@ class _BoardPrefs {
         colorBlindMode,
         reduceVisualEffects,
       );
-}
-
-/// Soft expanding ring + glow on the square a piece just landed on.
-/// Never paints outside its square (so never beyond the board box) and is
-/// skipped entirely while idle.
-class _LandingPulse extends StatelessWidget {
-  const _LandingPulse({
-    required this.animation,
-    required this.square,
-    required this.boardSize,
-    required this.orientation,
-    required this.color,
-  });
-
-  final AnimationController animation;
-  final Square? square;
-  final double boardSize;
-  final Side orientation;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final sq = square;
-    if (sq == null) return const SizedBox.shrink();
-    final cell = boardSize / 8;
-    final int file = sq.file;
-    final int rank = sq.rank;
-    final left = (orientation == Side.white ? file : 7 - file) * cell;
-    final top = (orientation == Side.white ? 7 - rank : rank) * cell;
-    final base = color.withValues(alpha: 1.0);
-    return Positioned(
-      left: left,
-      top: top,
-      width: cell,
-      height: cell,
-      child: IgnorePointer(
-        child: AnimatedBuilder(
-          animation: animation,
-          builder: (context, _) {
-            final t = animation.value;
-            if (!animation.isAnimating || t <= 0 || t >= 1) {
-              return const SizedBox.shrink();
-            }
-            final fade = 1 - Curves.easeOut.transform(t);
-            final inset = cell * 0.18 * (1 - Curves.easeOutCubic.transform(t));
-            return Padding(
-              padding: EdgeInsets.all(inset),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(cell * 0.12),
-                  border: Border.all(
-                    color: base.withValues(alpha: 0.85 * fade),
-                    width: (cell * 0.06).clamp(1.5, 4.0),
-                  ),
-                  color: base.withValues(alpha: 0.18 * fade),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
 }

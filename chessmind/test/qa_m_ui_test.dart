@@ -95,7 +95,6 @@ void main() {
     'Placement': () => const PlacementTestScreen(),
     'Roadmap': () => const LearningRoadmapScreen(),
     'Flashcards': () => const MistakeFlashcardsScreen(),
-    'EndgamesList': () => const EndgamesScreen(),
     'EndgameDrill': () => EndgamePlayScreen(drill: kEndgameDrills.first),
     'Games': () => const ReviewScreen(),
   };
@@ -132,7 +131,7 @@ void main() {
   });
 
   testWidgets('Endgame drill: no Syzygy/DTZ jargon, hint + one primary, '
-      'secondary actions in the menu', (tester) async {
+      'single tip toggle in the app bar', (tester) async {
     _setView(tester, _narrow);
     final prefs = await _prefs(locale: 'ar');
     await tester.pumpWidget(
@@ -147,7 +146,8 @@ void main() {
     expect(find.textContaining('Syzygy'), findsNothing);
     expect(find.textContaining('DTZ'), findsNothing);
     expect(find.byKey(const ValueKey('endgame_hint_button')), findsOneWidget);
-    expect(find.byKey(const ValueKey('endgame_more_menu')), findsOneWidget);
+    expect(find.byKey(const ValueKey('endgame_tip_toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('endgame_more_menu')), findsNothing);
     // The drill title lives only in the app bar now (no duplicate heading).
     expect(find.text(kEndgameDrills.first.title(true)), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

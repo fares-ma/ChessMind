@@ -4,6 +4,7 @@ import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../core/storage/app_storage.dart';
@@ -15,6 +16,7 @@ import '../../data/eco_database_loader.dart';
 import '../../data/opening_stats_loader.dart';
 import '../../data/openings_data.dart';
 import '../account/connect_accounts_sheet.dart';
+import '../train/playout_and_position_lab_screen.dart';
 import 'lichess_explorer_service.dart';
 import 'openings_controller.dart';
 import 'pro_opening_picker_sheet.dart';
@@ -29,9 +31,14 @@ part 'openings_screen_widgets.dart';
 part 'openings_training_widgets.dart';
 
 class OpeningsScreen extends ConsumerStatefulWidget {
-  const OpeningsScreen({super.key, this.embedded = false});
+  const OpeningsScreen({
+    super.key,
+    this.embedded = false,
+    this.autoStartWhenIdle = false,
+  });
 
   final bool embedded;
+  final bool autoStartWhenIdle;
 
   @override
   ConsumerState<OpeningsScreen> createState() => _OpeningsScreenState();
@@ -53,6 +60,34 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
   bool _loadingLiveStats = false;
   int _liveFetchToken = 0;
   bool _showAdvancedStats = true;
+  String? _comparePreviewMode; // null | 'played' | 'expected'
+  String _comparePreviewFen = '';
+  bool _didAutoStart = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoStartWhenIdle) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _didAutoStart) return;
+        _didAutoStart = true;
+        final oState = ref.read(openingsControllerProvider);
+        final ctrl = ref.read(openingsControllerProvider.notifier);
+        if (oState.flashStatus == FlashStatus.idle) {
+          if (oState.repertoireLines.isNotEmpty || oState.dueCount > 0) {
+            ctrl.startSession(OpeningSessionMode.rehearse);
+            final updated = ref.read(openingsControllerProvider);
+            if (updated.flashStatus == FlashStatus.idle &&
+                updated.repertoireLines.isNotEmpty) {
+              ctrl.startLearnLine(updated.repertoireLines.first);
+            }
+          } else {
+            GoRouter.maybeOf(context)?.go('/train');
+          }
+        }
+      });
+    }
+  }
 
   void _ensureDeepOfflineStats(
     OpeningsState oState,
@@ -130,7 +165,18 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    ref.watch(
+      settingsProvider.select(
+        (st) => (
+          locale: st.locale,
+          coachEgyptian: st.coachEgyptian,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+        ),
+      ),
+    );
+    final settings = ref.read(settingsProvider);
     final isAr = settings.isArabic;
     final s = AppStrings.of(isAr);
     final oState = ref.watch(openingsControllerProvider);
@@ -143,19 +189,24 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
       _fetchLiveExplorerStats(next, curSettings);
     });
 
+    final isActiveDrill = oState.activeSubTab == 2 &&
+        oState.flashStatus != FlashStatus.idle &&
+        oState.currentFlashItem != null;
+
     final body = Column(
       children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 980),
-            child: _SubTabBar(
-              activeIndex: oState.activeSubTab,
-              dueCount: oState.dueCount,
-              s: s,
-              onSelect: ctrl.setActiveSubTab,
+        if (!isActiveDrill)
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 980),
+              child: _SubTabBar(
+                activeIndex: oState.activeSubTab,
+                dueCount: oState.dueCount,
+                s: s,
+                onSelect: ctrl.setActiveSubTab,
+              ),
             ),
           ),
-        ),
         Expanded(
           child: switch (oState.activeSubTab) {
             0 => _buildExplorerTab(context, settings, isAr, s, oState, ctrl),
@@ -170,14 +221,152 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
       return SafeArea(top: false, child: body);
     }
 
+    String appBarTitle = s.openingsTitle;
+    if (isActiveDrill) {
+      final activeItem = oState.currentFlashItem!;
+      appBarTitle = activeItem.mode == FlashItemMode.rankTest
+          ? (isAr ? 'اختبار الرتبة' : 'Rank test')
+          : _shortOpeningName(activeItem.line.name(isAr));
+    }
+
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          key: const ValueKey('openings_back_btn'),
+          tooltip: isAr ? 'رجوع' : 'Back',
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () {
+            final navigator = Navigator.of(context);
+            if (navigator.canPop()) {
+              navigator.pop();
+            } else {
+              GoRouter.maybeOf(context)?.go('/train');
+            }
+          },
+        ),
         title: Text(
-          s.openingsTitle,
+          appBarTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
+        actions: [
+          if (isActiveDrill) ...[
+            IconButton(
+              key: const ValueKey('openings_drill_explore_fab'),
+              tooltip: isAr ? 'استكشاف الموقف' : 'Explore position',
+              onPressed: () {
+                Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PositionAnalyzerScreen(
+                      initialFen: oState.flashPos.fen,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.search_rounded, size: 21),
+            ),
+            IconButton(
+              key: const ValueKey('openings_drill_lines_btn'),
+              tooltip: isAr ? 'الخطوط والجلسة' : 'Lines & session',
+              onPressed: () => _showDrillLinesSheet(context, isAr, oState, ctrl),
+              icon: const Icon(Icons.menu_book_outlined, size: 21),
+            ),
+          ],
+        ],
       ),
       body: SafeArea(child: body),
+    );
+  }
+
+  String _shortOpeningName(String raw) {
+    final trimmed = raw.trim();
+    for (final sep in [':', '—', '–', '(']) {
+      final idx = trimmed.indexOf(sep);
+      if (idx > 0) {
+        final cut = trimmed.substring(0, idx).trim();
+        if (cut.isNotEmpty) return cut;
+      }
+    }
+    return trimmed;
+  }
+
+  void _showDrillLinesSheet(
+    BuildContext context,
+    bool isAr,
+    OpeningsState oState,
+    OpeningsController ctrl,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isAr ? 'خطوط الجلسة' : 'Session lines',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: oState.flashItems.length,
+                  itemBuilder: (_, idx) {
+                    final it = oState.flashItems[idx];
+                    final isCur = idx == oState.flashIndex;
+                    return ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                      leading: Icon(
+                        isCur
+                            ? Icons.play_arrow_rounded
+                            : Icons.menu_book_outlined,
+                        size: 19,
+                        color: isCur
+                            ? Theme.of(ctx).colorScheme.primary
+                            : Theme.of(ctx).hintColor,
+                      ),
+                      title: Text(
+                        it.line.name(isAr),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight:
+                              isCur ? FontWeight.w800 : FontWeight.w500,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        if (!isCur) {
+                          ctrl.startLearnLine(it.line);
+                        }
+                      },
+                    );
+                  },
+                ),
+              ),
+              const Divider(height: 16),
+              TextButton.icon(
+                key: const ValueKey('openings_end_session'),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  ctrl.endSession();
+                },
+                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                label: Text(isAr ? 'إنهاء الجلسة' : 'End session'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -545,15 +734,17 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Expanded(
-              child: Text(
-                isAr ? 'نقلات الكتاب المقترحة' : 'Book Candidate Moves',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13.5,
-                ),
+            Text(
+              isAr ? 'نقلات الكتاب المقترحة' : 'Book Candidate Moves',
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
               ),
             ),
             if (candidates.isNotEmpty)
@@ -963,9 +1154,9 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
           key: const ValueKey('openings_from_games_tile'),
           icon: Icons.auto_graph_rounded,
           color: AppColors.emerald,
-          title: isAr ? 'ترسانتي من مبارياتي' : 'My repertoire from my games',
+          title: isAr ? 'افتتاحياتي من مبارياتي' : 'My repertoire from my games',
           subtitle: isAr
-              ? 'أين تخسر وأين تخرج عن ترسانتك'
+              ? 'أين تخسر وأين تخرج عن افتتاحياتك'
               : 'Where you lose and leave your repertoire',
           onTap: () => _RepertoireFromGamesSheet.show(context),
         );
@@ -1137,7 +1328,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                     Text(
                       _crushingOnly
                           ? (isAr
-                              ? 'لا توجد خطوط ساحقة في ترسانتك بعد. افتح "خطوط ساحقة" وتعلّم واحداً!'
+                              ? 'لا توجد خطوط ساحقة في افتتاحياتك بعد. افتح "خطوط ساحقة" وتعلّم واحداً!'
                               : 'No crushing lines in your repertoire yet. Open "Crushing lines" and learn one!')
                           : (isAr
                               ? 'لا توجد افتتاحيات في هذا القسم بعد. أضف خطوطاً من المستكشف!'
@@ -1264,33 +1455,36 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                       textDirection: TextDirection.ltr,
                       child: Text(
                         _formatSanLine(line.movesSan),
+                        textAlign: isAr ? TextAlign.right : TextAlign.left,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11.5, color: hint),
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _pileColor(pile).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          pile.label(isAr),
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: _pileColor(pile),
+                    if (learned) ...[
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _pileColor(pile).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            pile.label(isAr),
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: _pileColor(pile),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                     if (line.idea(isAr).trim().isNotEmpty) ...[
                       const SizedBox(height: 3),
                       Text(
@@ -1428,6 +1622,34 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
             !oState.judging &&
             oState.flashPos.turn == card.side;
 
+        final activePreview = (isWrong && _comparePreviewFen == oState.flashPos.fen)
+            ? _comparePreviewMode
+            : null;
+
+        final verdict = oState.lastVerdict;
+        NormalMove? expectedCompareMove;
+        NormalMove? playedCompareMove;
+        String? expectedCompareSan;
+        if (isWrong &&
+            verdict != null &&
+            !verdict.isCorrect &&
+            oState.flashCursor < card.movesUci.length) {
+          final rawExpected = Move.parse(card.movesUci[oState.flashCursor]);
+          if (rawExpected is NormalMove && oState.flashPos.isLegal(rawExpected)) {
+            final normExp = oState.flashPos.normalizeMove(rawExpected);
+            if (normExp is NormalMove) expectedCompareMove = normExp;
+          }
+          final rawPlayed = Move.parse(verdict.playedUci);
+          if (rawPlayed is NormalMove && oState.flashPos.isLegal(rawPlayed)) {
+            final normPlayed = oState.flashPos.normalizeMove(rawPlayed);
+            if (normPlayed is NormalMove) playedCompareMove = normPlayed;
+          }
+          if (expectedCompareMove != null &&
+              oState.flashPos.isLegal(expectedCompareMove)) {
+            expectedCompareSan = oState.flashPos.makeSan(expectedCompareMove).$2;
+          }
+        }
+
         final header = _buildFlashHeaderCard(
           context: context,
           oState: oState,
@@ -1438,12 +1660,61 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
           isAr: isAr,
           s: s,
         );
+        final compactHeader = _buildCompactFlashBar(
+          context: context,
+          oState: oState,
+          item: item,
+          mastery: mastery,
+          isCompleted: isCompleted,
+          isWrong: isWrong,
+          isAr: isAr,
+        );
         // Quiet "why this move" line right under the board, then feedback.
         final feedback = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _MoveIdeaLine(oState: oState, item: item),
             _buildFeedback(context, oState, item, isAr),
+            if (isWrong &&
+                verdict != null &&
+                playedCompareMove != null &&
+                expectedCompareMove != null &&
+                expectedCompareSan != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _CompareMovePill(
+                      label: isAr
+                          ? 'الأفضل: $expectedCompareSan'
+                          : 'Best: $expectedCompareSan',
+                      selected: activePreview == 'expected',
+                      color: AppColors.emerald,
+                      onTap: () => setState(() {
+                        _comparePreviewFen = oState.flashPos.fen;
+                        _comparePreviewMode =
+                            activePreview == 'expected' ? null : 'expected';
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _CompareMovePill(
+                      label: isAr
+                          ? 'نقلتك: ${verdict.playedSan}'
+                          : 'Yours: ${verdict.playedSan}',
+                      selected: activePreview == 'played',
+                      color: AppColors.coral,
+                      onTap: () => setState(() {
+                        _comparePreviewFen = oState.flashPos.fen;
+                        _comparePreviewMode =
+                            activePreview == 'played' ? null : 'played';
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         );
         final controls = _buildFlashControlsRow(
@@ -1474,6 +1745,9 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                     canUserMove: canUserMove,
                     ctrl: ctrl,
                     boardSize: boardSize,
+                    previewMode: activePreview,
+                    expectedMove: expectedCompareMove,
+                    playedMove: playedCompareMove,
                   ),
                 ),
               ),
@@ -1500,24 +1774,28 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
           );
         }
 
-        final cappedW = math.min(constraints.maxWidth, 680.0);
-        final maxHBoard = (constraints.maxHeight - 280).clamp(210.0, 440.0);
-        final boardSize = math.min(cappedW, maxHBoard).clamp(210.0, 440.0);
+        final viewport = MediaQuery.sizeOf(context);
+        final isPortrait = viewport.height >= viewport.width;
+        final maxCap = isPortrait
+            ? constraints.maxWidth
+            : (constraints.maxWidth >= 600 ? 740.0 : 500.0);
+        final maxHBoard = (constraints.maxHeight - 230).clamp(220.0, maxCap);
+        final boardSize = math
+            .min(constraints.maxWidth, maxHBoard)
+            .clamp(220.0, maxCap)
+            .toDouble();
 
         return Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 980),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(0, 8, 0, 20),
+              padding: const EdgeInsets.fromLTRB(0, 4, 0, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: header,
-                  ),
-                  const SizedBox(height: 10),
+                  compactHeader,
+                  const SizedBox(height: 6),
                   Center(
                     child: _buildFlashBoard(
                       settings: settings,
@@ -1526,7 +1804,10 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                       canUserMove: canUserMove,
                       ctrl: ctrl,
                       boardSize: boardSize,
-                      edgeToEdge: constraints.maxWidth < 600,
+                      edgeToEdge: boardSize >= constraints.maxWidth - 2,
+                      previewMode: activePreview,
+                      expectedMove: expectedCompareMove,
+                      playedMove: playedCompareMove,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -1565,87 +1846,124 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
   ) {
     final verdict = oState.lastVerdict;
     final status = oState.flashStatus;
-    String text;
-    Color color;
-    IconData icon;
     if (oState.judging) {
-      text = isAr ? 'جارٍ تقييم النقلة…' : 'Checking your move…';
-      color = AppColors.sky;
-      icon = Icons.hourglass_top_rounded;
-    } else if (status == FlashStatus.completed) {
+      return LotusExplanationBar(
+        key: const ValueKey('openings_flash_feedback'),
+        text: isAr ? 'جارٍ تقييم النقلة…' : 'Checking your move…',
+      );
+    }
+    if (status == FlashStatus.completed) {
       if (item.mode == FlashItemMode.rankTest) {
         if (verdict == null || verdict.isCorrect) {
-          text = isAr ? 'صحيح!' : 'Correct!';
-          color = AppColors.emerald;
-          icon = Icons.check_circle_rounded;
-        } else {
-          text =
-              '${verdict.title(isAr)} — ${isAr ? 'السهم يُظهر نقلة ترسانتك.' : 'the arrow shows your repertoire move.'}';
-          color = verdict.isAlternative ? AppColors.amber : AppColors.coral;
-          icon = verdict.isAlternative
-              ? Icons.info_outline_rounded
-              : Icons.cancel_rounded;
+          return LotusFeedbackBanner(
+            key: const ValueKey('openings_flash_feedback'),
+            isSuccess: true,
+            text: isAr ? 'صحيح!' : 'Correct!',
+          );
         }
-      } else if (item.mode == FlashItemMode.learn) {
-        text = isAr
-            ? 'تعلّمت الخط! دخلت مواقفه إلى مجموعة المراجعة، وأول مراجعة بعد 5 دقائق.'
-            : 'Line learned! Its positions joined your review deck; first review in 5 minutes.';
-        color = AppColors.emerald;
-        icon = Icons.school_rounded;
-      } else {
-        text = oState.lastItemRequeued
-            ? (isAr
-                ? 'أحسنت! تمت إعادة هذا الخط داخل الجلسة لتثبيته بدون أخطاء.'
-                : 'Completed! Re-queued in this session to lock it in cleanly.')
-            : (isAr
-                ? 'أحسنت! تم تحديث ثقة مواقف هذا الخط.'
-                : 'Well done! The confidence of this line\'s positions was updated.');
-        color = oState.lastItemRequeued ? AppColors.amber : AppColors.emerald;
-        icon = oState.lastItemRequeued
-            ? Icons.replay_rounded
-            : Icons.check_circle_rounded;
+        return LotusFeedbackBanner(
+          key: const ValueKey('openings_flash_feedback'),
+          isSuccess: false,
+          text:
+              '${verdict.title(isAr)} — ${isAr ? 'السهم يُظهر نقلة الافتتاح.' : 'the arrow shows the opening move.'}',
+        );
       }
-    } else if (status == FlashStatus.wrong && verdict != null) {
-      text = '${verdict.title(isAr)}: ${verdict.message(isAr)}';
-      color = verdict.isAlternative ? AppColors.amber : AppColors.coral;
-      icon = verdict.isAlternative
-          ? Icons.info_outline_rounded
-          : Icons.cancel_rounded;
-    } else {
-      switch (item.mode) {
-        case FlashItemMode.learn:
-          text = oState.learnPhase.instruction(isAr);
-        case FlashItemMode.review:
-          text = isAr
-              ? 'العب نقلة ترسانتك من هذا الموقف.'
-              : 'Play your repertoire move from this position.';
-        case FlashItemMode.rankTest:
-          text = isAr
-              ? 'اختبار الرتبة: محاولة واحدة لكل موقف.'
-              : 'Rank test: one try per position.';
+      if (item.mode == FlashItemMode.learn) {
+        return LotusFeedbackBanner(
+          key: const ValueKey('openings_flash_feedback'),
+          isSuccess: true,
+          text: isAr ? 'أحسنت! أتقنت هذا الخط.' : 'Well done! Line learned.',
+        );
       }
-      color = AppColors.sky;
-      icon = Icons.lightbulb_outline_rounded;
+      return LotusFeedbackBanner(
+        key: const ValueKey('openings_flash_feedback'),
+        isSuccess: true,
+        text: isAr ? 'أحسنت! واصل التدريب.' : 'Well done! Keep going.',
+      );
     }
-    return Container(
+    if (status == FlashStatus.wrong && verdict != null) {
+      final cleanMsg = verdict.message(isAr).replaceAll('ترسانتك', 'الافتتاح').replaceAll('افتتاحياتك', 'الافتتاح');
+      return LotusExplanationBar(
+        key: const ValueKey('openings_flash_feedback'),
+        text: '${verdict.title(isAr)}: $cleanMsg',
+      );
+    }
+    final String promptText = switch (item.mode) {
+      FlashItemMode.learn => oState.learnPhase == LearnPhase.guided
+          ? (isAr
+              ? 'العب النقلة المشار إليها بالسهم الأخضر.'
+              : 'Play the move indicated by the green arrow.')
+          : (isAr
+              ? 'العب نقلة الافتتاح في هذا الموقف.'
+              : 'Play the opening move in this position.'),
+      FlashItemMode.review => isAr
+          ? 'العب نقلة الافتتاح في هذا الموقف.'
+          : 'Play the opening move in this position.',
+      FlashItemMode.rankTest => isAr
+          ? 'اختبار الرتبة: محاولة واحدة لكل موقف.'
+          : 'Rank test: one try per position.',
+    };
+    return LotusExplanationBar(
       key: const ValueKey('openings_flash_feedback'),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.45)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      text: promptText,
+    );
+  }
+
+  Widget _buildCompactFlashBar({
+    required BuildContext context,
+    required OpeningsState oState,
+    required FlashItem item,
+    required int mastery,
+    required bool isCompleted,
+    required bool isWrong,
+    required bool isAr,
+  }) {
+    final card = item.line;
+    final progress = item.mode == FlashItemMode.rankTest
+        ? ((oState.flashIndex + (isCompleted ? 1 : 0)) /
+                math.max(1, oState.flashItems.length))
+            .clamp(0.0, 1.0)
+        : (card.movesUci.isEmpty
+            ? 0.0
+            : (oState.flashCursor / card.movesUci.length).clamp(0.0, 1.0));
+    final stepSubtitle = item.mode == FlashItemMode.learn
+        ? (isAr
+            ? 'الخطوة ${oState.learnPhase.step}/4: ${oState.learnPhase.title(true)}'
+            : 'step ${oState.learnPhase.step}/4: ${oState.learnPhase.title(false)}')
+        : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: const TextStyle(fontSize: 13, height: 1.35),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 4,
+              backgroundColor: Theme.of(context).dividerColor,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                isCompleted
+                    ? AppColors.emerald
+                    : Theme.of(context).colorScheme.primary,
+              ),
             ),
           ),
+          if (stepSubtitle != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              stepSubtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: isWrong
+                    ? AppColors.coral
+                    : Theme.of(context).hintColor,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1659,7 +1977,63 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     required OpeningsController ctrl,
     required double boardSize,
     bool edgeToEdge = false,
+    String? previewMode,
+    NormalMove? expectedMove,
+    NormalMove? playedMove,
   }) {
+    Position displayPos = oState.flashPos;
+    Move? displayLast = oState.flashLastMove;
+    var shapes = oState.flashShapes;
+    var annotations = oState.flashAnnotations;
+
+    if (oState.flashStatus == FlashStatus.wrong &&
+        playedMove != null &&
+        expectedMove != null) {
+      if (previewMode == 'played') {
+        displayPos = oState.flashPos.playUnchecked(playedMove);
+        displayLast = playedMove;
+        shapes = {
+          Arrow(color: AppColors.coral, orig: playedMove.from, dest: playedMove.to),
+        };
+      } else if (previewMode == 'expected') {
+        displayPos = oState.flashPos.playUnchecked(expectedMove);
+        displayLast = expectedMove;
+        shapes = {
+          Arrow(
+            color: AppColors.emerald,
+            orig: expectedMove.from,
+            dest: expectedMove.to,
+          ),
+        };
+        annotations = const {};
+      } else {
+        final refutationShapes = <Shape>{
+          Arrow(color: AppColors.coral, orig: playedMove.from, dest: playedMove.to),
+          Arrow(
+            color: AppColors.emerald,
+            orig: expectedMove.from,
+            dest: expectedMove.to,
+          ),
+        };
+        final refUci = oState.lastVerdict?.refutationReplyUci;
+        if (refUci != null && refUci.isNotEmpty) {
+          final parsedRef = Move.parse(refUci);
+          if (parsedRef is NormalMove) {
+            final afterPlayed = oState.flashPos.playUnchecked(playedMove);
+            final refNorm = afterPlayed.isLegal(parsedRef)
+                ? afterPlayed.normalizeMove(parsedRef)
+                : parsedRef;
+            if (refNorm is NormalMove) {
+              refutationShapes.add(
+                Arrow(color: AppColors.coral, orig: refNorm.from, dest: refNorm.to),
+              );
+            }
+          }
+        }
+        shapes = refutationShapes;
+      }
+    }
+
     return ChessBoardWrapper(
       size: boardSize,
       edgeToEdge: edgeToEdge,
@@ -1667,19 +2041,19 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
       boardTheme: settings.boardTheme,
       pieceSet: settings.pieceSet,
       showCoordinates: settings.showCoordinates,
-      shapes: oState.flashShapes,
-      annotations: oState.flashAnnotations,
+      shapes: shapes,
+      annotations: annotations,
       onMove: (move, {viaDragAndDrop}) => ctrl.onFlashUserMove(move),
       gameData: GameData(
-        fen: oState.flashPos.fen,
-        playerSide: !canUserMove
+        fen: displayPos.fen,
+        playerSide: (!canUserMove || previewMode != null)
             ? PlayerSide.none
             : (card.side == Side.white ? PlayerSide.white : PlayerSide.black),
-        sideToMove: oState.flashPos.turn,
-        validMoves: makeLegalMoves(oState.flashPos),
-        lastMove: oState.flashLastMove,
-        kingSquareInCheck: oState.flashPos.isCheck
-            ? oState.flashPos.board.kingOf(oState.flashPos.turn)
+        sideToMove: displayPos.turn,
+        validMoves: makeLegalMoves(displayPos),
+        lastMove: displayLast,
+        kingSquareInCheck: displayPos.isCheck
+            ? displayPos.board.kingOf(displayPos.turn)
             : null,
       ),
     );
@@ -1725,8 +2099,6 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
         children: [
           Row(
             children: [
-              _EcoBadge(eco: card.eco, side: card.side),
-              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1734,12 +2106,12 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                     Text(
                       item.mode == FlashItemMode.rankTest
                           ? (isAr ? 'اختبار الرتبة' : 'Rank test')
-                          : card.name(isAr),
+                          : _shortOpeningName(card.name(isAr)),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                        fontSize: 15,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1750,29 +2122,41 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                         fontWeight: FontWeight.w600,
                         color: isCompleted
                             ? AppColors.emerald
-                            : (isWrong ? AppColors.coral : AppColors.amber),
+                            : (isWrong
+                                ? AppColors.coral
+                                : Theme.of(context).hintColor),
                       ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.emerald.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
+              if (widget.embedded) ...[
+                IconButton(
+                  key: const ValueKey('openings_drill_explore_fab'),
+                  tooltip: isAr ? 'استكشاف الموقف' : 'Explore position',
+                  onPressed: () {
+                    Navigator.of(context, rootNavigator: true).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => PositionAnalyzerScreen(
+                          initialFen: oState.flashPos.fen,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.search_rounded, size: 20),
                 ),
-                child: Text(
-                  item.mode == FlashItemMode.rankTest
-                      ? '${oState.flashIndex + 1}/${oState.flashItems.length}'
-                      : '${oState.flashIndex + 1}/${oState.flashItems.length} • $mastery/10',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.emerald,
+                IconButton(
+                  key: const ValueKey('openings_drill_lines_btn'),
+                  tooltip: isAr ? 'الخطوط والجلسة' : 'Lines & session',
+                  onPressed: () => _showDrillLinesSheet(
+                    context,
+                    isAr,
+                    oState,
+                    ref.read(openingsControllerProvider.notifier),
                   ),
+                  icon: const Icon(Icons.menu_book_outlined, size: 20),
                 ),
-              ),
+              ],
             ],
           ),
           if (item.mode != FlashItemMode.rankTest &&
@@ -1825,94 +2209,67 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
     required OpeningsController ctrl,
   }) {
     final verdict = oState.lastVerdict;
+    final isWrong = oState.flashStatus == FlashStatus.wrong;
     final canSwitch = item.mode != FlashItemMode.rankTest &&
-        oState.flashStatus == FlashStatus.wrong &&
+        isWrong &&
         verdict != null &&
         verdict.canSwitchLine;
     final guided = item.mode == FlashItemMode.learn &&
         oState.learnPhase == LearnPhase.guided;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (canSwitch) ...[
-          FilledButton.tonalIcon(
-            key: const ValueKey('openings_switch_line'),
-            onPressed: () {
-              final target = ctrl.switchToPlayedMove();
-              if (target == null) return;
-              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                SnackBar(
-                  content: Text(
-                    isAr
-                        ? 'انتقلت إلى ${verdict.playedSan}. تعلّم خطك الجديد الآن.'
-                        : 'Switched to ${verdict.playedSan}. Learn your new line now.',
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(Icons.alt_route_rounded, size: 18),
-            label: Text(
-              isAr
-                  ? 'انتقل إلى هذا الخط (${verdict.playedSan})'
-                  : 'Switch to this line (${verdict.playedSan})',
+
+    // Minimal Lotus drill controls: show only what the current moment needs.
+    if (isCompleted) {
+      return FilledButton.icon(
+        onPressed: ctrl.nextFlashCard,
+        icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+        label: Text(isAr ? 'التالي' : 'Next'),
+      );
+    }
+    if (isWrong) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (item.mode != FlashItemMode.rankTest)
+            OutlinedButton.icon(
+              onPressed: ctrl.retryFlashCard,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(isAr ? 'جرّب مجدداً' : 'Try again'),
             ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: isCompleted || guided ? null : ctrl.showFlashHint,
-                icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
-                label: Text(s.hint, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: item.mode == FlashItemMode.rankTest
-                    ? null
-                    : ctrl.retryFlashCard,
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: Text(s.retry, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: isCompleted
-                  ? FilledButton.icon(
-                      onPressed: ctrl.nextFlashCard,
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                      label: Text(
-                        isAr ? 'التالي' : 'Next',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    )
-                  : OutlinedButton.icon(
-                      onPressed: ctrl.nextFlashCard,
-                      icon: const Icon(Icons.skip_next_rounded, size: 18),
-                      label: Text(
-                        isAr ? 'تخطي' : 'Skip',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+          if (canSwitch) ...[
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              key: const ValueKey('openings_switch_line'),
+              onPressed: () {
+                final target = ctrl.switchToPlayedMove();
+                if (target == null) return;
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      isAr
+                          ? 'انتقلت إلى ${verdict.playedSan}. تعلّم خطك الجديد الآن.'
+                          : 'Switched to ${verdict.playedSan}. Learn your new line now.',
                     ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.alt_route_rounded, size: 18),
+              label: Text(
+                isAr
+                    ? 'انتقل إلى هذا الخط (${verdict.playedSan})'
+                    : 'Switch to this line (${verdict.playedSan})',
+              ),
             ),
           ],
-        ),
-        const SizedBox(height: 4),
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: TextButton.icon(
-            key: const ValueKey('openings_end_session'),
-            onPressed: ctrl.endSession,
-            icon: const Icon(Icons.stop_circle_outlined, size: 18),
-            label: Text(isAr ? 'إنهاء الجلسة' : 'End session'),
-          ),
-        ),
-      ],
+        ],
+      );
+    }
+    if (guided) {
+      return const SizedBox.shrink();
+    }
+    return OutlinedButton.icon(
+      onPressed: ctrl.showFlashHint,
+      icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
+      label: Text(s.hint),
     );
   }
 
@@ -2047,7 +2404,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                     subtitle: isAr
                         ? '$due موقف مستحق في $dueLines خط (من $trained خطاً متعلَّماً)'
                         : '$due due positions in $dueLines lines ($trained trained lines)',
-                    badge: isAr ? 'متدرَّب $trained' : 'TRAINED $trained',
+                    badge: isAr ? 'مُتدرَّب $trained' : 'TRAINED $trained',
                   ),
                   const SizedBox(height: 8),
                   modeTile(
@@ -2115,7 +2472,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                                     : 'No learned lines yet. Start with "Discover new".')
                                 : s.noDueCards)
                             : (isAr
-                                ? 'تعلّمت كل خطوط ترسانتك. أضف خطوطاً جديدة من المستكشف.'
+                                ? 'تعلّمت كل خطوط افتتاحياتك. أضف خطوطاً جديدة من المستكشف.'
                                 : 'You learned every line in your repertoire. Add new ones from the Explorer.'),
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: hint),
@@ -2129,7 +2486,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
             const SizedBox(height: 10),
             Text(
               isAr
-                  ? 'لكل موقف ثقة على سلّم زمني: 5 د ← 30 د ← 2 س ← 8 س ← 24 س ← 3 أيام ← 7 أيام ← شهر. الإجابة الصحيحة في موعدها ترفعه درجة، والخطأ يعيده إلى 5 دقائق. إتقان الخط (0–10) هو متوسط ثقة مواقفه.'
+                  ? 'تُعاد مراجعة كل موقف تلقائياً قبل أن تنساه، ويزداد إتقانك مع كل إجابة صحيحة.'
                   : 'Every position has a confidence time ladder: 5m → 30m → 2h → 8h → 24h → 3d → 7d → 1mo. A correct answer when due climbs one rung; a mistake sends it back to 5 minutes. Line mastery (0–10) is the average confidence of its positions.',
               style: TextStyle(fontSize: 12, color: hint, height: 1.4),
             ),
@@ -2391,10 +2748,10 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                             content: Text(
                               count > 0
                                   ? (isAr
-                                        ? 'تم توليد وإضافة $count تفريعة لترسانتك!'
+                                        ? 'تم توليد وإضافة $count تفريعة لافتتاحياتك!'
                                         : 'Generated & added $count practical lines!')
                                   : (isAr
-                                        ? 'التفريعات موجودة بالفعل في ترسانتك.'
+                                        ? 'التفريعات موجودة بالفعل في افتتاحياتك.'
                                         : 'Those practical lines are already in your repertoire.'),
                             ),
                           ),
@@ -2413,7 +2770,7 @@ class _OpeningsScreenState extends ConsumerState<OpeningsScreen> {
                 label: Text(
                   generating
                       ? (isAr ? 'جارٍ التوليد...' : 'Generating...')
-                      : (isAr ? 'توليد وإضافة للترسانة' : 'Generate into Repertoire'),
+                      : (isAr ? 'توليد وإضافة لافتتاحياتي' : 'Generate into Repertoire'),
                 ),
               ),
             ],
@@ -2437,5 +2794,52 @@ String _formatSanLine(List<String> movesSan) {
     buf.write('${movesSan[i]} ');
   }
   return buf.toString().trim();
+}
+
+class _CompareMovePill extends StatelessWidget {
+  const _CompareMovePill({
+    required this.label,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: selected ? color : theme.colorScheme.surface,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: selected ? color : theme.dividerColor,
+            ),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 13.5,
+              color: selected ? Colors.white : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 

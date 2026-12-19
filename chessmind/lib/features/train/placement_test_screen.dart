@@ -394,14 +394,18 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final boardSize = math
-            .min(constraints.maxWidth - 24, constraints.maxHeight * 0.45)
-            .clamp(200.0, 420.0);
+            .min(constraints.maxWidth - 24, constraints.maxHeight * 0.56)
+            .clamp(220.0, 680.0);
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
+              constraints: BoxConstraints(
+                maxWidth: 780,
+                minHeight: math.max(0.0, constraints.maxHeight - 32),
+              ),
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   LinearProgressIndicator(
@@ -575,7 +579,7 @@ class _PlacementTestScreenState extends ConsumerState<PlacementTestScreen> {
                         children: [
                           Text(
                             isAr
-                                ? 'مستواك المعاير: Elo ${diag.estimatedElo}'
+                                ? 'مستواك: Elo ${diag.estimatedElo}'
                                 : 'Calibrated Level: Elo ${diag.estimatedElo}',
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w800,

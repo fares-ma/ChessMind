@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/coach/refutation.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/storage/opening_training_store.dart';
@@ -875,7 +876,7 @@ class OpeningsController extends Notifier<OpeningsState> {
       movesSan: sans,
       ideaAr: (ideaAr != null && ideaAr.trim().isNotEmpty)
           ? ideaAr.trim()
-          : 'خط مخصص محفوظ في ترسانتك الشخصية.',
+          : 'خط مخصص محفوظ في افتتاحياتك الشخصية.',
       ideaEn: (ideaEn != null && ideaEn.trim().isNotEmpty)
           ? ideaEn.trim()
           : 'Custom repertoire line saved for spaced-repetition training.',
@@ -1201,7 +1202,7 @@ class OpeningsController extends Notifier<OpeningsState> {
       } else {
         final now = DateTime.now();
         final due = base.deck
-            .duePliesOfLine(item.line, now)
+            .unlockedDuePliesOfLine(item.line, now)
             .where((p) => !_isGradedPly(item.line, p))
             .toList();
         if (due.isNotEmpty) startPly = due.first;
@@ -1333,7 +1334,7 @@ class OpeningsController extends Notifier<OpeningsState> {
         break;
       }
       final pending = state.deck
-          .duePliesOfLine(it.line, DateTime.now())
+          .unlockedDuePliesOfLine(it.line, DateTime.now())
           .where((p) => !_isGradedPly(it.line, p));
       if (pending.isNotEmpty) break;
       nextIdx++;
@@ -1513,8 +1514,46 @@ class OpeningsController extends Notifier<OpeningsState> {
         engineBestUci: atRoot.bestUci,
         engineCpLoss: loss,
       );
+      if (verdict.kind == MoveVerdictKind.mistake) {
+        final playedNorm = _norm(pos, parsed);
+        if (playedNorm is NormalMove) {
+          final moverScoreCp = pos.turn == Side.white
+              ? atPlayed.cpWhite
+              : -atPlayed.cpWhite;
+          final fb = analyzeWrongMove(
+            pos,
+            playedNorm,
+            engineReplyUci: atPlayed.bestUci,
+            moverScoreCp: moverScoreCp,
+          );
+          final replyMove = fb.refutation?.reply.move;
+          verdict = verdict.withRefutation(
+            replyUci: replyMove?.uci ?? atPlayed.bestUci,
+            reasonAr: fb.line.fusha,
+            reasonEn: fb.line.en,
+          );
+        }
+      }
     } catch (_) {}
     return verdict;
+  }
+
+  /// Marks a matching position card in the repertoire deck due immediately so
+  /// it surfaces automatically in the next opening rehearsal (Closed-Loop Trainer).
+  bool markPositionDueForFen4(String fen4, {DateTime? now}) {
+    final existing = state.deck[fen4];
+    if (existing == null) return false;
+    final dueIso = (now ?? DateTime.now()).toUtc().toIso8601String();
+    final updated = existing.copyWith(
+      dueAtIso: dueIso,
+      lastResult: PositionAnswer.mistake,
+      level: math.min(existing.level, 1).clamp(1, ConfidenceLadder.maxLevel),
+      updatedAtIso: dueIso,
+    );
+    final nextDeck = state.deck.put(updated);
+    _saveDeck(nextDeck);
+    state = state.copyWith(deck: nextDeck);
+    return true;
   }
 
   /// Applies one answer to the position deck (once per session per position).
@@ -1558,7 +1597,15 @@ class OpeningsController extends Notifier<OpeningsState> {
     final fen4 = BinaryOpeningBook.normalizeFen4(pos.fen);
 
     state = state.copyWith(judging: true);
-    final verdict = await _judge(card, pos, cursor, playedUci);
+    final MoveVerdict verdict;
+    try {
+      verdict = await _judge(card, pos, cursor, playedUci);
+    } catch (_) {
+      if (!_disposed) {
+        state = state.copyWith(judging: false);
+      }
+      return;
+    }
     if (_disposed) return;
     if (state.flashIndex != index ||
         state.flashCursor != cursor ||
@@ -1736,6 +1783,7 @@ class OpeningsController extends Notifier<OpeningsState> {
       flashCursor: nextCursor,
       flashStatus: FlashStatus.playing,
       flashLastMove: lastMove,
+      clearVerdict: true,
     );
   }
 
@@ -1975,7 +2023,7 @@ class OpeningsController extends Notifier<OpeningsState> {
             playedSan: playedSan,
             bestSan: bestSan,
             explanationAr:
-                'في ${card.nameAr}: النقلة الصحيحة في ترسانتك هي $bestSan بدلاً من $playedSan.',
+                'في ${card.nameAr}: النقلة الصحيحة في افتتاحياتك هي $bestSan بدلاً من $playedSan.',
             explanationEn:
                 'In ${card.nameEn}: the repertoire move is $bestSan instead of $playedSan.',
             // Real cost from the engine / opening book when available.

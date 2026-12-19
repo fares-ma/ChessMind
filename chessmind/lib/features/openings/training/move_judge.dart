@@ -34,6 +34,9 @@ class MoveVerdict {
     required this.playedSan,
     this.cpLoss,
     this.bookShare,
+    this.refutationReplyUci,
+    this.refutationReasonAr,
+    this.refutationReasonEn,
   });
 
   final MoveVerdictKind kind;
@@ -45,6 +48,31 @@ class MoveVerdict {
 
   /// Share (0..1) of book games that chose the played move, when known.
   final double? bookShare;
+
+  /// Punishing opponent reply UCI when a causal mistake refutation is known.
+  final String? refutationReplyUci;
+
+  /// Concise Arabic explanation of why the move is punished.
+  final String? refutationReasonAr;
+
+  /// Concise English explanation of why the move is punished.
+  final String? refutationReasonEn;
+
+  MoveVerdict withRefutation({
+    String? replyUci,
+    String? reasonAr,
+    String? reasonEn,
+  }) =>
+      MoveVerdict(
+        kind: kind,
+        playedUci: playedUci,
+        playedSan: playedSan,
+        cpLoss: cpLoss,
+        bookShare: bookShare,
+        refutationReplyUci: replyUci ?? refutationReplyUci,
+        refutationReasonAr: reasonAr ?? refutationReasonAr,
+        refutationReasonEn: reasonEn ?? refutationReasonEn,
+      );
 
   bool get isCorrect => kind == MoveVerdictKind.expected;
 
@@ -97,6 +125,10 @@ class MoveVerdict {
             ? '$san نقلة افتتاحية صحيحة، لكنها ليست نقلة مسارك هنا. حاول مرة أخرى أو انتقل لهذا التفريع.'
             : '$san is a valid book move, but not your repertoire move. Try again or switch to this line.';
       case MoveVerdictKind.mistake:
+        final reason = isAr ? refutationReasonAr : refutationReasonEn;
+        if (reason != null && reason.trim().isNotEmpty) {
+          return reason.trim();
+        }
         final cp = cpLoss;
         if (cp != null && cp > 0) {
           final pawns = (cp / 100).toStringAsFixed(1);

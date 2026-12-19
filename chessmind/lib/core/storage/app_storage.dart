@@ -25,9 +25,15 @@ class UserStatsNotifier extends Notifier<UserStats> {
   static const _kStreak = 'stats_puzzle_streak';
   static const _kBestStreak = 'stats_best_streak';
   static const _kSolved = 'stats_puzzles_solved';
+  static const _kPuzzleSrs = 'stats_puzzle_srs_v1';
   static const _kEndgames = 'stats_endgames_done';
   static const _kEndgameMastery = 'user_endgame_mastery_v1';
+  static const _kPriorityEndgameDrills = 'stats_priority_endgame_drills_v1';
   static const _kGames = 'stats_saved_games';
+  static const kGamesMetaIndex = 'user_games_meta_v2';
+  static const _kGamesMetaIndex = kGamesMetaIndex;
+  static const kGamePgnKeyPrefix = 'user_game_pgn_';
+  static String gamePgnKey(String id) => '$kGamePgnKeyPrefix$id';
   static const _kXp = 'stats_xp';
   static const _kDailyActivity = 'stats_daily_activity';
   static const _kLessonsDone = 'stats_lessons_done';
@@ -61,6 +67,8 @@ class UserStatsNotifier extends Notifier<UserStats> {
   static const _kBossProgress = 'stats_boss_progress_json';
   static const _kBossDailyReplayDate = 'stats_boss_replay_date';
   static const _kBossDailyReplayCount = 'stats_boss_replay_count';
+  static const _kDailyPuzzlesDate = 'stats_daily_puzzles_date';
+  static const _kDailyPuzzlesCount = 'stats_daily_puzzles_count';
   static const int _tombstoneRetentionDays = 90;
 
   Future<ChessMindApiResult<ApiSyncResponse>>? _syncInFlight;
@@ -85,12 +93,56 @@ class UserStatsNotifier extends Notifier<UserStats> {
   @override
   UserStats build() {
     final prefs = ref.watch(sharedPreferencesProvider);
-    final rawGames = prefs.getStringList(_kGames) ?? const <String>[];
     final games = <SavedGame>[];
-    for (final raw in rawGames) {
+    final rawMeta = prefs.getString(_kGamesMetaIndex);
+    if (rawMeta != null && rawMeta.isNotEmpty) {
       try {
-        games.add(SavedGame.fromJson(jsonDecode(raw) as Map<String, dynamic>));
+        final decoded = jsonDecode(rawMeta);
+        if (decoded is List) {
+          for (var i = 0; i < decoded.length; i++) {
+            final item = decoded[i];
+            if (item is Map<String, dynamic>) {
+              final id = item['id'] as String? ?? '';
+              games.add(
+                SavedGame.fromMetaJson(
+                  item,
+                  pgnResolver: id.isEmpty
+                      ? null
+                      : () => prefs.getString(gamePgnKey(id)) ?? '',
+                ),
+              );
+            }
+          }
+        }
       } catch (_) {}
+    } else {
+      final rawGames = prefs.getStringList(_kGames) ?? const <String>[];
+      if (rawGames.isNotEmpty) {
+        final metaList = <Map<String, dynamic>>[];
+        for (final raw in rawGames) {
+          try {
+            final parsed = SavedGame.fromJson(
+              jsonDecode(raw) as Map<String, dynamic>,
+            );
+            final meta = parsed.toMetaJson();
+            metaList.add(meta);
+            if (parsed.id.isNotEmpty) {
+              prefs.setString(gamePgnKey(parsed.id), parsed.pgn);
+            }
+            games.add(
+              SavedGame.fromJson(
+                meta,
+                pgnResolver: parsed.id.isEmpty
+                    ? null
+                    : () => prefs.getString(gamePgnKey(parsed.id)) ?? '',
+              ),
+            );
+          } catch (_) {}
+        }
+        // One-time migration from legacy `_kGames` into lazy v2 storage.
+        prefs.setString(_kGamesMetaIndex, jsonEncode(metaList));
+        prefs.remove(_kGames);
+      }
     }
 
     final activity = <String, int>{};
@@ -140,6 +192,24 @@ class UserStatsNotifier extends Notifier<UserStats> {
       () => const BossStageProgress(unlocked: true),
     );
 
+    final puzzleSrs = <String, PuzzleSrsEntry>{};
+    final rawSrs = prefs.getString(_kPuzzleSrs);
+    if (rawSrs != null && rawSrs.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawSrs) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (entry.value is Map<String, dynamic>) {
+            final parsed = PuzzleSrsEntry.fromJson(
+              entry.value as Map<String, dynamic>,
+            );
+            if (parsed.puzzleId.isNotEmpty) {
+              puzzleSrs[parsed.puzzleId] = parsed;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     final endgameMastery = <String, EndgameMasteryRecord>{};
     final rawEndgameMastery = prefs.getString(_kEndgameMastery);
     if (rawEndgameMastery != null && rawEndgameMastery.isNotEmpty) {
@@ -163,9 +233,12 @@ class UserStatsNotifier extends Notifier<UserStats> {
       puzzleStreak: prefs.getInt(_kStreak) ?? 0,
       bestStreak: prefs.getInt(_kBestStreak) ?? 0,
       puzzlesSolvedIds: (prefs.getStringList(_kSolved) ?? const []).toSet(),
+      puzzleSrs: puzzleSrs,
       completedEndgameIds:
           (prefs.getStringList(_kEndgames) ?? const []).toSet(),
       endgameMastery: endgameMastery,
+      priorityEndgameDrillIds:
+          prefs.getStringList(_kPriorityEndgameDrills) ?? const [],
       savedGames: games,
       xp: prefs.getInt(_kXp) ?? 0,
       dailyActivity: activity,
@@ -192,6 +265,8 @@ class UserStatsNotifier extends Notifier<UserStats> {
       bossDailyReplayXpCount: prefs.getInt(_kBossDailyReplayCount) ?? 0,
       pendingSyncDirty: prefs.getBool(_kSyncDirty) ?? false,
       lastSyncIso: prefs.getString(_kLastSyncIso),
+      dailyPuzzlesDateKey: prefs.getString(_kDailyPuzzlesDate),
+      dailyPuzzlesSolvedCount: prefs.getInt(_kDailyPuzzlesCount) ?? 0,
     );
   }
 
@@ -331,8 +406,17 @@ class UserStatsNotifier extends Notifier<UserStats> {
         ? {...state.puzzlesSolvedIds, puzzleId}
         : state.puzzlesSolvedIds;
     final newXp = state.xp +
-        (solvedCleanly ? (alreadySolved ? 2 : 15) : 2);
-    final act = _recordTodayActivity(state);
+        (solvedCleanly ? (alreadySolved ? 2 : 15) : 0);
+    // Only a clean solve counts as daily streak activity or daily puzzle goal;
+    // wrong attempts or revealed solutions must never pop a celebration.
+    final act = solvedCleanly ? _recordTodayActivity(state) : null;
+    final todayKey = UserStats.dateKey(DateTime.now());
+    final nextDailyDate = solvedCleanly ? todayKey : state.dailyPuzzlesDateKey;
+    final nextDailyCount = solvedCleanly
+        ? (state.dailyPuzzlesDateKey == todayKey
+            ? state.dailyPuzzlesSolvedCount + 1
+            : 1)
+        : state.dailyPuzzlesSolvedCount;
 
     state = state.copyWith(
       puzzleElo: newElo,
@@ -340,10 +424,12 @@ class UserStatsNotifier extends Notifier<UserStats> {
       bestStreak: newBest,
       puzzlesSolvedIds: newSolved,
       xp: newXp,
-      dailyActivity: act.activity,
-      streakScore: act.streakScore,
-      lastTrainedDate: act.lastTrained,
-      trainedDates: act.trainedDates,
+      dailyActivity: act?.activity ?? state.dailyActivity,
+      streakScore: act?.streakScore ?? state.streakScore,
+      lastTrainedDate: act?.lastTrained ?? state.lastTrainedDate,
+      trainedDates: act?.trainedDates ?? state.trainedDates,
+      dailyPuzzlesDateKey: nextDailyDate,
+      dailyPuzzlesSolvedCount: nextDailyCount,
       pendingSyncDirty: true,
     );
     _prefs.setInt(_kElo, newElo);
@@ -355,6 +441,95 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _prefs.setInt(_kBestStreak, newBest);
     _prefs.setStringList(_kSolved, newSolved.toList());
     _prefs.setInt(_kXp, newXp);
+    if (solvedCleanly) {
+      _prefs.setString(_kDailyPuzzlesDate, todayKey);
+      _prefs.setInt(_kDailyPuzzlesCount, nextDailyCount);
+    }
+    _markDirty();
+  }
+
+  void recordPuzzleSrsOutcome(
+    String puzzleId, {
+    required bool solvedCleanly,
+    DateTime? now,
+  }) {
+    if (puzzleId.isEmpty) return;
+    final ts = (now ?? DateTime.now()).toUtc();
+    final nextMap = Map<String, PuzzleSrsEntry>.from(state.puzzleSrs);
+    final existing = nextMap[puzzleId];
+
+    if (!solvedCleanly) {
+      nextMap[puzzleId] = PuzzleSrsEntry(
+        puzzleId: puzzleId,
+        intervalDays: 1,
+        dueAtIso: ts.add(const Duration(days: 1)).toIso8601String(),
+        lapses: (existing?.lapses ?? 0) + 1,
+      );
+    } else if (existing != null) {
+      final int? nextDays = switch (existing.intervalDays) {
+        <= 1 => 3,
+        <= 3 => 7,
+        <= 7 => 14,
+        _ => null,
+      };
+      if (nextDays == null) {
+        nextMap.remove(puzzleId);
+      } else {
+        nextMap[puzzleId] = existing.copyWith(
+          intervalDays: nextDays,
+          dueAtIso: ts.add(Duration(days: nextDays)).toIso8601String(),
+        );
+      }
+    } else {
+      return;
+    }
+
+    _prefs.setString(
+      _kPuzzleSrs,
+      jsonEncode({
+        for (final e in nextMap.entries) e.key: e.value.toJson(),
+      }),
+    );
+    state = state.copyWith(puzzleSrs: nextMap);
+  }
+
+  List<String> duePuzzleSrsIds({DateTime? now}) {
+    final ts = (now ?? DateTime.now()).toUtc();
+    final due = state.puzzleSrs.values
+        .where((e) => e.isDue(ts))
+        .toList(growable: false)
+      ..sort((a, b) => a.dueAtIso.compareTo(b.dueAtIso));
+    return due.map((e) => e.puzzleId).toList(growable: false);
+  }
+
+  void addPriorityEndgameDrill(String drillId) {
+    if (drillId.isEmpty) return;
+    final next = <String>[
+      drillId,
+      ...state.priorityEndgameDrillIds.where((id) => id != drillId),
+    ].take(8).toList(growable: false);
+    _prefs.setStringList(_kPriorityEndgameDrills, next);
+    state = state.copyWith(priorityEndgameDrillIds: next);
+  }
+
+  void clearPriorityEndgameDrill(String drillId) {
+    if (!state.priorityEndgameDrillIds.contains(drillId)) return;
+    final next = state.priorityEndgameDrillIds
+        .where((id) => id != drillId)
+        .toList(growable: false);
+    _prefs.setStringList(_kPriorityEndgameDrills, next);
+    state = state.copyWith(priorityEndgameDrillIds: next);
+  }
+
+  void applyCalibratedPuzzleElo(int targetElo) {
+    final clamped = targetElo.clamp(200, 2600);
+    if (clamped == state.puzzleElo) return;
+    _prefs.setInt(_kElo, clamped);
+    _prefs.setString(
+      _kPuzzleEloUpdatedAt,
+      DateTime.now().toUtc().toIso8601String(),
+    );
+    state = state.copyWith(puzzleElo: clamped);
     _markDirty();
   }
 
@@ -380,16 +555,18 @@ class UserStatsNotifier extends Notifier<UserStats> {
         ? {...state.completedEndgameIds, id}
         : state.completedEndgameIds;
     final newlyMastered = clean && !state.completedEndgameIds.contains(id);
-    final nextXp = state.xp + (newlyMastered ? 30 : 5);
-    final act = _recordTodayActivity(state);
+    final nextXp = state.xp + (clean ? (newlyMastered ? 30 : 5) : 0);
+    // Only a clean endgame solve counts as daily streak activity; mistakes or
+    // hint reveals must never pop a "Daily streak started!" celebration.
+    final act = clean ? _recordTodayActivity(state) : null;
     state = state.copyWith(
       completedEndgameIds: nextCompleted,
       endgameMastery: nextMastery,
       xp: nextXp,
-      dailyActivity: act.activity,
-      streakScore: act.streakScore,
-      lastTrainedDate: act.lastTrained,
-      trainedDates: act.trainedDates,
+      dailyActivity: act?.activity ?? state.dailyActivity,
+      streakScore: act?.streakScore ?? state.streakScore,
+      lastTrainedDate: act?.lastTrained ?? state.lastTrainedDate,
+      trainedDates: act?.trainedDates ?? state.trainedDates,
       pendingSyncDirty: true,
     );
     if (clean) {
@@ -449,16 +626,19 @@ class UserStatsNotifier extends Notifier<UserStats> {
   }
 
   void recordPuzzleRushScore(int score) {
-    final nextBest = score > state.puzzleRushBest ? score : state.puzzleRushBest;
-    final nextXp = state.xp + (score * 8);
-    final act = _recordTodayActivity(state, score > 0 ? 2 : 1);
+    final safeScore = math.max(0, score);
+    final nextBest =
+        safeScore > state.puzzleRushBest ? safeScore : state.puzzleRushBest;
+    final nextXp = state.xp + (safeScore * 8);
+    // A 0-score rush attempt must never trigger a daily streak celebration.
+    final act = safeScore > 0 ? _recordTodayActivity(state, 2) : null;
     state = state.copyWith(
       puzzleRushBest: nextBest,
       xp: nextXp,
-      dailyActivity: act.activity,
-      streakScore: act.streakScore,
-      lastTrainedDate: act.lastTrained,
-      trainedDates: act.trainedDates,
+      dailyActivity: act?.activity ?? state.dailyActivity,
+      streakScore: act?.streakScore ?? state.streakScore,
+      lastTrainedDate: act?.lastTrained ?? state.lastTrainedDate,
+      trainedDates: act?.trainedDates ?? state.trainedDates,
       pendingSyncDirty: true,
     );
     _prefs.setInt(_kPuzzleRushBest, nextBest);
@@ -486,19 +666,32 @@ class UserStatsNotifier extends Notifier<UserStats> {
 
   void recordFlashReview({required bool success, int xpReward = 10}) {
     final nextCount = state.flashReviewsCompleted + 1;
-    final nextXp = state.xp + (success ? xpReward : 3);
-    final act = _recordTodayActivity(state);
+    final nextXp = state.xp + (success ? xpReward : 0);
+    // Failed flash reviews must never trigger a daily streak celebration.
+    final act = success ? _recordTodayActivity(state) : null;
     state = state.copyWith(
       flashReviewsCompleted: nextCount,
       xp: nextXp,
-      dailyActivity: act.activity,
-      streakScore: act.streakScore,
-      lastTrainedDate: act.lastTrained,
-      trainedDates: act.trainedDates,
+      dailyActivity: act?.activity ?? state.dailyActivity,
+      streakScore: act?.streakScore ?? state.streakScore,
+      lastTrainedDate: act?.lastTrained ?? state.lastTrainedDate,
+      trainedDates: act?.trainedDates ?? state.trainedDates,
       pendingSyncDirty: true,
     );
     _prefs.setInt(_kFlashReviews, nextCount);
     _prefs.setInt(_kXp, nextXp);
+    _markDirty();
+  }
+
+  /// Clears online-derived Elo calibration (e.g. when unlinking online
+  /// accounts or returning to guest without completing the placement test).
+  void clearPlacementCalibration() {
+    if (state.placementEstimatedElo == null) return;
+    state = state.copyWith(
+      clearPlacementEstimatedElo: true,
+      pendingSyncDirty: true,
+    );
+    _prefs.remove(_kPlacementElo);
     _markDirty();
   }
 
@@ -857,7 +1050,60 @@ class UserStatsNotifier extends Notifier<UserStats> {
     if (changed) _saveDeletedGameTombstones(map);
   }
 
-  void saveGame(SavedGame game) {
+  /// Resolves the PGN body for [game], hitting the per-game v2 storage blob
+  /// on demand if not already cached in memory.
+  String resolveGamePgn(SavedGame game) {
+    final direct = game.pgn;
+    if (direct.isNotEmpty) return direct;
+    if (game.id.isEmpty) return '';
+    return _prefs.getString(gamePgnKey(game.id)) ?? '';
+  }
+
+  void _persistGamesV2(
+    List<SavedGame> games, {
+    Iterable<SavedGame> previousGames = const [],
+    Iterable<SavedGame> updatedGames = const [],
+  }) {
+    final keepIds = <String>{for (final g in games) g.id};
+    _prefs.setString(
+      _kGamesMetaIndex,
+      jsonEncode([for (final g in games) g.toMetaJson()]),
+    );
+    _prefs.remove(_kGames);
+    for (final g in updatedGames) {
+      if (g.id.isEmpty || !keepIds.contains(g.id)) continue;
+      _prefs.setString(gamePgnKey(g.id), g.pgn);
+    }
+    for (final old in previousGames) {
+      if (old.id.isNotEmpty && !keepIds.contains(old.id)) {
+        _prefs.remove(gamePgnKey(old.id));
+      }
+    }
+  }
+
+  Future<void> _persistGamesV2Async(
+    List<SavedGame> games, {
+    Iterable<SavedGame> previousGames = const [],
+    Iterable<SavedGame> updatedGames = const [],
+  }) async {
+    final keepIds = <String>{for (final g in games) g.id};
+    await _prefs.setString(
+      _kGamesMetaIndex,
+      jsonEncode([for (final g in games) g.toMetaJson()]),
+    );
+    await _prefs.remove(_kGames);
+    for (final g in updatedGames) {
+      if (g.id.isEmpty || !keepIds.contains(g.id)) continue;
+      await _prefs.setString(gamePgnKey(g.id), g.pgn);
+    }
+    for (final old in previousGames) {
+      if (old.id.isNotEmpty && !keepIds.contains(old.id)) {
+        await _prefs.remove(gamePgnKey(old.id));
+      }
+    }
+  }
+
+  void saveGame(SavedGame game, {bool countActivity = true}) {
     _removeDeletedGameTombstones([game.id]);
     final nowUtc = DateTime.now().toUtc().toIso8601String();
     final stamped = SavedGame(
@@ -875,23 +1121,26 @@ class UserStatsNotifier extends Notifier<UserStats> {
     // Re-saving the same game (Undo after the game ended, then finishing again)
     // updates the record but must not award XP again — otherwise
     // "resign → undo → resign" farms unlimited XP.
-    final alreadySaved = state.savedGames.any((g) => g.id == game.id);
-    final updated = [stamped, ...state.savedGames.where((g) => g.id != game.id)];
+    final previousGames = state.savedGames;
+    final alreadySaved = previousGames.any((g) => g.id == game.id);
+    final updated = [stamped, ...previousGames.where((g) => g.id != game.id)];
     final trimmed = updated.take(60).toList();
-    final nextXp = alreadySaved ? state.xp : state.xp + 15;
-    final act = _recordTodayActivity(state);
+    final award = !alreadySaved && countActivity;
+    final nextXp = award ? state.xp + 15 : state.xp;
+    final act = award ? _recordTodayActivity(state) : null;
     state = state.copyWith(
       savedGames: trimmed,
       xp: nextXp,
-      dailyActivity: act.activity,
-      streakScore: act.streakScore,
-      lastTrainedDate: act.lastTrained,
-      trainedDates: act.trainedDates,
+      dailyActivity: act?.activity ?? state.dailyActivity,
+      streakScore: act?.streakScore ?? state.streakScore,
+      lastTrainedDate: act?.lastTrained ?? state.lastTrainedDate,
+      trainedDates: act?.trainedDates ?? state.trainedDates,
       pendingSyncDirty: true,
     );
-    _prefs.setStringList(
-      _kGames,
-      trimmed.map((g) => jsonEncode(g.toJson())).toList(),
+    _persistGamesV2(
+      trimmed,
+      previousGames: previousGames,
+      updatedGames: [stamped],
     );
     _prefs.setInt(_kXp, nextXp);
     _markDirty();
@@ -905,12 +1154,14 @@ class UserStatsNotifier extends Notifier<UserStats> {
       imported.map((g) => g.id).where((id) => id.isNotEmpty),
     );
     final nowUtc = DateTime.now().toUtc().toIso8601String();
+    final previousGames = state.savedGames;
     final byId = <String, SavedGame>{
-      for (final existing in state.savedGames) existing.id: existing,
+      for (final existing in previousGames) existing.id: existing,
     };
+    final updatedGames = <SavedGame>[];
     for (final game in imported) {
       if (game.id.isEmpty || game.pgn.trim().isEmpty) continue;
-      byId[game.id] = SavedGame(
+      final stamped = SavedGame(
         id: game.id,
         title: game.title,
         white: game.white,
@@ -922,6 +1173,8 @@ class UserStatsNotifier extends Notifier<UserStats> {
         moveCount: game.moveCount,
         updatedAtIso: normalizeUtcIso(game.updatedAtIso, fallback: nowUtc),
       );
+      byId[game.id] = stamped;
+      updatedGames.add(stamped);
     }
     final merged = byId.values.toList()
       ..sort((a, b) => b.playedAtIso.compareTo(a.playedAtIso));
@@ -930,21 +1183,21 @@ class UserStatsNotifier extends Notifier<UserStats> {
       savedGames: trimmed,
       pendingSyncDirty: true,
     );
-    _prefs.setStringList(
-      _kGames,
-      trimmed.map((g) => jsonEncode(g.toJson())).toList(),
+    _persistGamesV2(
+      trimmed,
+      previousGames: previousGames,
+      updatedGames: updatedGames,
     );
     _markDirty();
   }
 
   void deleteGame(String id) {
     _recordDeletedGameTombstone(id);
-    final updated = state.savedGames.where((g) => g.id != id).toList();
+    final previousGames = state.savedGames;
+    final updated = previousGames.where((g) => g.id != id).toList();
     state = state.copyWith(savedGames: updated, pendingSyncDirty: true);
-    _prefs.setStringList(
-      _kGames,
-      updated.map((g) => jsonEncode(g.toJson())).toList(),
-    );
+    _persistGamesV2(updated, previousGames: previousGames);
+    _prefs.remove(gamePgnKey(id));
     _markDirty();
   }
 
@@ -1562,12 +1815,17 @@ class UserStatsNotifier extends Notifier<UserStats> {
         );
   }
 
-  /// Logs out of the registered account back to an automatic Guest Session
-  /// without wiping local offline data.
-  Future<void> logoutAccount() async {
+  /// Logs out of the registered account back to an automatic Guest Session.
+  /// When [clearLocalData] is true, wipes local stats, games, and account
+  /// handles so another user can start cleanly on this device.
+  Future<void> logoutAccount({bool clearLocalData = false}) async {
     final client = ref.read(chessMindApiClientProvider);
     await client.logout();
     ref.read(settingsProvider.notifier).clearAuthToGuest();
+    if (clearLocalData) {
+      resetAll();
+      ref.read(settingsProvider.notifier).clearAccountIdentityAndOnboarding();
+    }
     await client.ensureSession();
   }
 
@@ -1847,9 +2105,11 @@ class UserStatsNotifier extends Notifier<UserStats> {
     var nextSavedGames = List<SavedGame>.from(state.savedGames);
     final srvGames = pStats?['saved_games'];
     if (srvGames is List) {
+      final previousGames = List<SavedGame>.from(nextSavedGames);
       final byId = <String, SavedGame>{
         for (final g in nextSavedGames) g.id: g,
       };
+      final updatedGames = <SavedGame>[];
       for (final raw in srvGames) {
         if (raw is! Map<String, dynamic>) continue;
         final id = raw['id'] as String? ?? '';
@@ -1861,7 +2121,7 @@ class UserStatsNotifier extends Notifier<UserStats> {
         }
         _removeDeletedGameTombstones([id]);
         final g = SavedGame.fromJson(raw);
-        byId[id] = SavedGame(
+        final stamped = SavedGame(
           id: g.id,
           title: g.title,
           white: g.white,
@@ -1873,15 +2133,18 @@ class UserStatsNotifier extends Notifier<UserStats> {
           moveCount: g.moveCount,
           updatedAtIso: normalizeUtcIso(g.updatedAtIso),
         );
+        byId[id] = stamped;
+        updatedGames.add(stamped);
       }
       nextSavedGames = byId.values.toList()
         ..sort((a, b) => b.playedAtIso.compareTo(a.playedAtIso));
       if (nextSavedGames.length > 100) {
         nextSavedGames = nextSavedGames.take(100).toList();
       }
-      await _prefs.setStringList(
-        _kGames,
-        nextSavedGames.map((g) => jsonEncode(g.toJson())).toList(),
+      await _persistGamesV2Async(
+        nextSavedGames,
+        previousGames: previousGames,
+        updatedGames: updatedGames,
       );
     }
 
@@ -2130,11 +2393,15 @@ class UserStatsNotifier extends Notifier<UserStats> {
         );
       }
       if (statsMap['savedGames'] is List) {
-        final rawList = (statsMap['savedGames'] as List)
+        final imported = (statsMap['savedGames'] as List)
             .whereType<Map<String, dynamic>>()
-            .map(jsonEncode)
+            .map(SavedGame.fromJson)
             .toList();
-        await _prefs.setStringList(_kGames, rawList);
+        await _persistGamesV2Async(
+          imported,
+          previousGames: state.savedGames,
+          updatedGames: imported,
+        );
       }
       if (statsMap['xp'] is int) {
         await _prefs.setInt(_kXp, statsMap['xp'] as int);
@@ -2339,6 +2606,10 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _prefs.remove(_kSolved);
     _prefs.remove(_kEndgames);
     _prefs.remove(_kGames);
+    _prefs.remove(_kGamesMetaIndex);
+    for (final k in _prefs.getKeys().where((k) => k.startsWith(kGamePgnKeyPrefix)).toList()) {
+      _prefs.remove(k);
+    }
     _prefs.remove(_kXp);
     _prefs.remove(_kDailyActivity);
     _prefs.remove(_kLessonsDone);
@@ -2369,6 +2640,11 @@ class UserStatsNotifier extends Notifier<UserStats> {
     _prefs.remove(_kRankUpdatedAt);
     _prefs.remove(_kRarityUpdatedAt);
     _prefs.remove(_kTrainingPlanUpdatedAt);
+    _prefs.remove(_kPuzzleSrs);
+    _prefs.remove(_kPriorityEndgameDrills);
+    _prefs.remove(_kDailyPuzzlesDate);
+    _prefs.remove(_kDailyPuzzlesCount);
+    _prefs.remove('puzzles_rated_attempt_ids');
     _prefs.remove(_kSyncDirty);
     _prefs.remove(_kLastSyncIso);
   }

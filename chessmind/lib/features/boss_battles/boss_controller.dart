@@ -307,6 +307,7 @@ class BossBattleUiState {
 
 class BossBattleController extends Notifier<BossBattleUiState> {
   int _sessionNonce = 0;
+  int? _judgingNonce;
 
   static final _seedRng = math.Random();
 
@@ -1356,11 +1357,43 @@ class BossBattleController extends Notifier<BossBattleUiState> {
   }
 
   /// Judges the newest unjudged player move with the fixed-depth engine.
+  /// Kept for synchronous flush before computing [BossBattleReview].
   void _judgePendingMoves() {
     if (!state.history.any((r) => !r.judged)) return;
     state = state.copyWith(
       history: [for (final r in state.history) r.judged ? r : r.judge()],
     );
+  }
+
+  /// Off-frame async judging scheduled after the player's move renders so UI
+  /// gestures stay at 60fps. Any remaining unjudged moves are flushed
+  /// synchronously in [_finalizeMatchOutcome].
+  Future<void> _judgePendingMovesAsync(int nonce) async {
+    if (_judgingNonce == nonce) return;
+    if (!state.history.any((r) => !r.judged)) return;
+    _judgingNonce = nonce;
+    try {
+      await Future<void>.delayed(Duration.zero);
+      if (!ref.mounted || nonce != _sessionNonce) return;
+      final snapshot = state.history;
+      if (!snapshot.any((r) => !r.judged)) return;
+      final judgedByPly = <int, BossMoveRecord>{};
+      for (final r in snapshot) {
+        if (r.judged) continue;
+        judgedByPly[r.ply] = r.judge();
+        await Future<void>.delayed(Duration.zero);
+        if (!ref.mounted || nonce != _sessionNonce) return;
+      }
+      if (judgedByPly.isEmpty) return;
+      final live = state.history;
+      state = state.copyWith(
+        history: [
+          for (final r in live) r.judged ? r : (judgedByPly[r.ply] ?? r),
+        ],
+      );
+    } finally {
+      if (_judgingNonce == nonce) _judgingNonce = null;
+    }
   }
 
   Future<void> _runBotReply(int nonce, BossState current) async {
@@ -1393,8 +1426,8 @@ class BossBattleController extends Notifier<BossBattleUiState> {
               state.botTier,
               budgetMs: botBudgetMs,
             );
-      // Judge the player's move while native search runs in its isolate.
-      _judgePendingMoves();
+      // Judge the player's move off-frame while native search runs in its isolate.
+      unawaited(_judgePendingMovesAsync(nonce));
       res = await _withBotTimeout<BossStepResult>(search);
     } catch (_) {
       res = null; // FFI / isolate / JSON failure or timeout.

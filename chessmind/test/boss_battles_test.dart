@@ -1433,7 +1433,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1. Royal Gambit'), findsOneWidget);
       expect(find.textContaining('vs Black Guard'), findsOneWidget);
-      expect(find.text('Queen Leap'), findsOneWidget);
+      expect(find.text('Queen Leap'), findsNothing);
 
       // 2. First-time 3-step Spotlight appears when boss_briefing_seen is false and persists on Skip
       await tester.pumpWidget(

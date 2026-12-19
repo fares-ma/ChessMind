@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/storage/app_storage.dart';
@@ -191,9 +193,9 @@ class RankShieldEmblem extends StatelessWidget {
         boxShadow: active
             ? [
                 BoxShadow(
-                  color: rank.color.withValues(alpha: 0.28),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
                 ),
               ]
             : const [],
@@ -290,6 +292,26 @@ class _RankShieldPainter extends CustomPainter {
       oldDelegate.starColor != starColor ||
       oldDelegate.stars != stars;
 }
+
+/// Minimum rank-XP equivalent granted by a verified or calibrated Elo rating,
+/// so strong online players (e.g. Elo 2600+) don't appear as "Starter".
+int rankFloorXpForElo(int? calibratedElo) {
+  if (calibratedElo == null || calibratedElo < 400) return 0;
+  if (calibratedElo >= 2800) return 6000;
+  if (calibratedElo >= 2400) return 4200;
+  if (calibratedElo >= 2100) return 3000;
+  if (calibratedElo >= 1800) return 2100;
+  if (calibratedElo >= 1500) return 1400;
+  if (calibratedElo >= 1250) return 900;
+  if (calibratedElo >= 1000) return 500;
+  if (calibratedElo >= 700) return 250;
+  return 100;
+}
+
+/// Effective progression XP used to derive display ranks across Train, Profile,
+/// and Account Hub.
+int effectiveRankXp({required int xp, int? calibratedElo}) =>
+    math.max(xp, rankFloorXpForElo(calibratedElo));
 
 ChessRank rankForXp(int xp) {
   var current = kChessRanks.first;
@@ -520,9 +542,9 @@ final kChessAchievements = <ChessAchievement>[
   ),
   ChessAchievement(
     id: 'repertoire_6',
-    titleAr: 'باني الترسانة',
+    titleAr: 'باني الافتتاحيات',
     titleEn: 'Opening Architect',
-    descAr: 'أضف 6 خطوط افتتاحية إلى ترسانتك',
+    descAr: 'أضف 6 افتتاحيات إلى قائمتك',
     descEn: 'Build 6 lines in your opening repertoire',
     icon: Icons.auto_stories_rounded,
     color: Color(0xFFA855F7),

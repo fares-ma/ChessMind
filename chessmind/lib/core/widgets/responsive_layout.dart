@@ -15,13 +15,13 @@ class ResponsiveLayout {
       c.maxWidth >= 760 && c.maxWidth > c.maxHeight * 0.95;
 
   /// Computes a square chessboard dimension that fits [c] without overflowing
-  /// on compact phones (`375x667`, `390x844`) or large tablets (`800x1280`, `1280x800`).
+  /// on compact phones (`375x667`, `390x844`) or tablets (`800x1280`, `1280x800`).
   static double boardSizeFor(
     BoxConstraints c, {
     double reservedVertical = 250,
     double reservedHorizontal = 24,
     double maxPhoneSize = 500,
-    double maxTabletSize = 680,
+    double maxTabletSize = 740,
   }) {
     if (isSplitBoard(c)) {
       final raw = math.min(
@@ -32,11 +32,14 @@ class ResponsiveLayout {
       return raw.clamp(240.0, upper).toDouble();
     }
 
+    final isPortraitTablet = c.maxWidth >= 600;
     final raw = math.min(
       c.maxWidth - reservedHorizontal,
       c.maxHeight - reservedVertical,
     );
-    final upper = math.max(170.0, maxPhoneSize);
+    final upper = isPortraitTablet
+        ? math.max(240.0, maxTabletSize)
+        : math.max(170.0, maxPhoneSize);
     return raw.clamp(170.0, upper).toDouble();
   }
 }

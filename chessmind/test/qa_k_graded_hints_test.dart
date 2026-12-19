@@ -241,17 +241,17 @@ void main() {
   });
 
   group('Scoring is graded and documented', () {
-    test('puzzle XP: clean 15, idea 12, piece 9, move 2 (miss)', () {
+    test('puzzle XP: clean 15, idea 11, piece 8, move 0 (miss)', () {
       expect(HintScoring.puzzleXp(hintStage: 0, wrongMoves: 0), 15);
-      expect(HintScoring.puzzleXp(hintStage: 1, wrongMoves: 0), 12);
-      expect(HintScoring.puzzleXp(hintStage: 2, wrongMoves: 0), 9);
-      expect(HintScoring.puzzleXp(hintStage: 3, wrongMoves: 0), 2);
-      expect(HintScoring.puzzleXp(hintStage: 0, wrongMoves: 1), 9);
-      expect(HintScoring.puzzleXp(hintStage: 0, wrongMoves: 3), 5);
-      expect(HintScoring.puzzleXp(hintStage: 1, wrongMoves: 1), 9);
+      expect(HintScoring.puzzleXp(hintStage: 1, wrongMoves: 0), 11);
+      expect(HintScoring.puzzleXp(hintStage: 2, wrongMoves: 0), 8);
+      expect(HintScoring.puzzleXp(hintStage: 3, wrongMoves: 0), 0);
+      expect(HintScoring.puzzleXp(hintStage: 0, wrongMoves: 1), 8);
+      expect(HintScoring.puzzleXp(hintStage: 0, wrongMoves: 3), 4);
+      expect(HintScoring.puzzleXp(hintStage: 1, wrongMoves: 1), 8);
       expect(
         HintScoring.puzzleXp(hintStage: 0, wrongMoves: 0, revealed: true),
-        2,
+        0,
       );
     });
 
@@ -454,7 +454,7 @@ void main() {
       expect(c.read(userStatsProvider).puzzleElo, eloAfterMiss);
     });
 
-    test('XP is graded: idea hint then solve = 12 XP; not farmable by retry',
+    test('XP is graded: idea hint then solve = 11 XP; not farmable by retry',
         () async {
       final c = await _container();
       final ctrl = c.read(puzzlesControllerProvider.notifier);
@@ -464,15 +464,15 @@ void main() {
       await ctrl.onUserMove(Move.parse('h5f7')!);
       var st = c.read(puzzlesControllerProvider);
       expect(st.status, PuzzleStatus.solved);
-      expect(c.read(userStatsProvider).xp - xp0, 12);
-      expect(st.xpEarned, 12);
+      expect(c.read(userStatsProvider).xp - xp0, 11);
+      expect(st.xpEarned, 11);
 
       // Retry and solve cleanly: already rated → nothing more.
       ctrl.retryPuzzle();
       await ctrl.onUserMove(Move.parse('h5f7')!);
       st = c.read(puzzlesControllerProvider);
       expect(st.status, PuzzleStatus.solved);
-      expect(c.read(userStatsProvider).xp - xp0, 12);
+      expect(c.read(userStatsProvider).xp - xp0, 11);
     });
 
     test('hint → Retry → clean solve earns only the miss XP', () async {
@@ -536,8 +536,8 @@ void main() {
       await ctrl.onUserMove(Move.parse('h5f7')!);
       st = c.read(puzzlesControllerProvider);
       expect(st.status, PuzzleStatus.solved);
-      // One wrong move → 2 + round(13 × 0.5) = 9 XP.
-      expect(c.read(userStatsProvider).xp - xp0, 9);
+      // One wrong move → round(15 × 0.5) = 8 XP.
+      expect(c.read(userStatsProvider).xp - xp0, 8);
     });
 
     test('engine unavailable: still explains with verified facts only',

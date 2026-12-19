@@ -1,4 +1,5 @@
 import '../../core/storage/app_storage.dart';
+import '../review/online_import_service.dart';
 import 'chess_accounts_service.dart';
 
 class OpeningPerformance {
@@ -46,7 +47,10 @@ class SyncedGamesSummary {
   final OpeningPerformance? strongestOpening;
   final OpeningPerformance? weakestOpening;
 
-  int get winRate => totalGames == 0 ? 0 : ((wins * 100) / totalGames).round();
+  int get winRate {
+    final decided = wins + draws + losses;
+    return decided == 0 ? 0 : ((wins * 100) / decided).round();
+  }
   int get whiteWinRate =>
       asWhiteGames == 0 ? 0 : ((asWhiteWins * 100) / asWhiteGames).round();
   int get blackWinRate =>
@@ -105,6 +109,7 @@ class PlayerCalibrationService {
   /// Picks the most representative rating from a verified Lichess/Chess.com profile.
   /// Prefers Rapid (closest to classical learning), then Blitz, then Bullet.
   static int? representativeEloFromProfile(VerifiedChessProfile profile) {
+    if (profile.gamesCount != null && profile.gamesCount! < 5) return null;
     final candidates = [
       profile.rapidRating,
       profile.blitzRating,
@@ -281,17 +286,17 @@ class PlayerCalibrationService {
 
   static String? _extractOpeningName(String pgn) {
     final direct = _extractPgnTag(pgn, 'Opening');
-    if (direct != null) return _shortOpeningName(direct);
+    if (direct != null) {
+      final cleaned = OnlineImportService.cleanOpeningName(direct);
+      if (cleaned.isNotEmpty) return _shortOpeningName(cleaned);
+    }
 
     final ecoUrl = _extractPgnTag(pgn, 'ECOUrl');
     if (ecoUrl != null) {
       final segs = Uri.tryParse(ecoUrl)?.pathSegments ?? const <String>[];
       final nonEmpty = segs.where((s) => s.isNotEmpty).toList();
       if (nonEmpty.isNotEmpty) {
-        final raw = nonEmpty.last
-            .replaceAll('-', ' ')
-            .replaceAll(RegExp(r'\d+\..*$'), '')
-            .trim();
+        final raw = OnlineImportService.cleanOpeningName(nonEmpty.last);
         if (raw.isNotEmpty) return _shortOpeningName(raw);
       }
     }

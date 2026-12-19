@@ -15,6 +15,7 @@ import '../openings/openings_controller.dart';
 import '../openings/training/flash_session.dart';
 import '../puzzles/puzzle_progress_store.dart';
 import '../review/mistake_review_schedule.dart';
+import '../review/online_import_service.dart';
 import '../train/mistake_flashcards_service.dart';
 import 'auto_blunder_service.dart';
 import 'chess_accounts_service.dart';
@@ -204,10 +205,7 @@ class PlayerGuidedPlan {
         final ecoUrl = ecoUrlRe.firstMatch(g.pgn)?.group(1)?.trim() ?? '';
         if (ecoUrl.isNotEmpty) {
           final slug = ecoUrl.split('/').last.split('?').first;
-          rawOp = slug
-              .replaceAll('-', ' ')
-              .replaceAll(RegExp(r'\s+'), ' ')
-              .trim();
+          rawOp = OnlineImportService.cleanOpeningName(slug);
         }
       }
       if (rawOp.isEmpty || rawOp == '?' || rawOp.toLowerCase() == 'unknown') {
@@ -298,6 +296,25 @@ class PlayerGuidedPlan {
     final themeAr = CoachStudyDigest.themeLabelAr(primaryTheme);
     final themeEn = CoachStudyDigest.themeLabelEn(primaryTheme);
 
+    String arGames(int n) => switch (n) {
+          1 => 'مباراة واحدة',
+          2 => 'مباراتين',
+          >= 3 && <= 10 => '$n مباريات',
+          _ => '$n مباراة',
+        };
+    String arMistakes(int n) => switch (n) {
+          1 => 'خطأ واحد متكرر',
+          2 => 'خطأين متكررين',
+          >= 3 && <= 10 => '$n أخطاء متكررة',
+          _ => '$n خطأً متكرراً',
+        };
+    String arCards(int n) => switch (n) {
+          1 => 'بطاقة واحدة',
+          2 => 'بطاقتان',
+          >= 3 && <= 10 => '$n بطاقات',
+          _ => '$n بطاقة',
+        };
+
     // Build Strengths (مزاياك)
     final strengthsAr = <String>[];
     final strengthsEn = <String>[];
@@ -314,7 +331,7 @@ class PlayerGuidedPlan {
     }
     if (strongestOp != null) {
       strengthsAr.add(
-        'أقوى افتتاحياتك: «${strongestOp.name}» بنسبة فوز ${strongestOp.winRate.round()}% (${strongestOp.games} مباريات).',
+        'أقوى افتتاحياتك: «${strongestOp.name}» بنسبة فوز ${strongestOp.winRate.round()}% (${arGames(strongestOp.games)}).',
       );
       strengthsEn.add(
         'Strongest opening: "${strongestOp.name}" at ${strongestOp.winRate.round()}% win rate (${strongestOp.games} games).',
@@ -338,7 +355,7 @@ class PlayerGuidedPlan {
     final weaknessesEn = <String>[];
     final activeMistakes = stats.activeMistakeCardsCount;
     if (activeMistakes > 0) {
-      weaknessesAr.add('رصدنا $activeMistakes خطأ متكرر من مبارياتك — أبرزها في «$themeAr».');
+      weaknessesAr.add('رصدنا ${arMistakes(activeMistakes)} من مبارياتك — أبرزها في «$themeAr».');
       weaknessesEn.add('Detected $activeMistakes recurring mistakes — primarily "$themeEn".');
     } else {
       weaknessesAr.add('التركيز التكتيكي المطلوب لرفع مستواك الآن: «$themeAr».');
@@ -346,7 +363,7 @@ class PlayerGuidedPlan {
     }
     if (weakestOp != null && weakestOp.winRate < 55) {
       weaknessesAr.add(
-        'أضعف افتتاحياتك: «${weakestOp.name}» (${weakestOp.winRate.round()}% فوز فقط من ${weakestOp.games} مباريات).',
+        'أضعف افتتاحياتك: «${weakestOp.name}» (${weakestOp.winRate.round()}% فوز فقط من ${arGames(weakestOp.games)}).',
       );
       weaknessesEn.add(
         'Weakest opening: "${weakestOp.name}" (only ${weakestOp.winRate.round()}% win rate in ${weakestOp.games} games).',
@@ -354,10 +371,10 @@ class PlayerGuidedPlan {
     }
     final actualLossCount = math.min(3, lossCandidates.length);
     if (actualLossCount > 0) {
-      weaknessesAr.add('لديك $actualLossCount مباريات خاسرة حاسمة لم تُراجع بعد.');
+      weaknessesAr.add('لديك ${arGames(actualLossCount)} خاسرة حاسمة لم تُراجع بعد.');
       weaknessesEn.add('You have $actualLossCount instructive losses awaiting review.');
     } else if (priorityGames.isNotEmpty) {
-      weaknessesAr.add('لديك ${priorityGames.length} مباريات تعليمية جاهزة للمراجعة.');
+      weaknessesAr.add('لديك ${arGames(priorityGames.length)} تعليمية جاهزة للمراجعة.');
       weaknessesEn.add('You have ${priorityGames.length} instructive games awaiting review.');
     }
 
@@ -388,7 +405,7 @@ class PlayerGuidedPlan {
     if (activeMistakes > 0) {
       rawSteps.add((
         id: 'fix_mistakes',
-        titleAr: 'صحّح أخطاء مبارياتك ($activeMistakes بطاقات)',
+        titleAr: 'صحّح أخطاء مبارياتك (${arCards(activeMistakes)})',
         titleEn: 'Fix your real-game mistakes ($activeMistakes cards)',
         reasonAr: 'مقرّر أولاً: تصحيح الفرص الضائعة في «$themeAr» من مبارياتك الحقيقية.',
         reasonEn: 'Mandatory first: repair missed "$themeEn" tactics from your own games.',
@@ -466,13 +483,13 @@ class PlayerGuidedPlan {
       id: 'weak_opening',
       titleAr: weakOpName != null
           ? 'قوِّ افتتاحية «$weakOpName»'
-          : 'تثبيت ترسانة الافتتاحيات',
+          : 'تثبيت افتتاحياتك',
       titleEn: weakOpName != null
           ? 'Strengthen "$weakOpName"'
           : 'Drill your Opening Repertoire',
       reasonAr: weakOpName != null
           ? 'نتائجك في هذه الافتتاحية تحتاج رفعاً فورياً عبر التدريب المكرّر.'
-          : 'مراجعة سريعة لترسانتك حتى لا تخرج عن النظرية في أول 10 نقلات.',
+          : 'مراجعة سريعة لافتتاحياتك حتى لا تخرج عن النظرية في أول 10 نقلات.',
       reasonEn: weakOpName != null
           ? 'Your win rate in this opening needs an immediate boost.'
           : 'Quick spaced-repetition drill to stay sharp in the first 10 moves.',
@@ -746,8 +763,8 @@ class DailyPlanStep {
       case 'openings':
         return coachText(
           s,
-          fusha: 'مواقف من ترسانتك حان موعد مراجعتها حتى لا تنساها.',
-          egy: 'مواقف من ترسانتك جه وقت مراجعتها عشان ما تنساهاش.',
+          fusha: 'مواقف من افتتاحياتك حان موعد مراجعتها حتى لا تنساها.',
+          egy: 'مواقف من افتتاحياتك جه وقت مراجعتها عشان ما تنساهاش.',
           en: 'Positions from your repertoire that are due, so you do not forget them.',
         );
       default:

@@ -1463,6 +1463,7 @@ def test_v89_cors_web_platform_live_lobby_and_partial_sync_settings() -> None:
             syzygy_upstream_url="http://127.0.0.1:9",
             lichess_daily_url="http://127.0.0.1:9",
             max_body_bytes=1024 * 1024,
+            allow_localhost_cors=True,
         )
         client = TestClient(create_app(cfg))
         h1 = {"X-ChessMind-Key": "test-u1"}
@@ -1486,6 +1487,31 @@ def test_v89_cors_web_platform_live_lobby_and_partial_sync_settings() -> None:
             },
         )
         assert disallowed_preflight.headers.get("access-control-allow-origin") is None
+
+        # Production default (allow_localhost_cors=False) must reject localhost Origin
+        prod_cfg = Settings(
+            db_path=db_file,
+            key_u1="test-u1",
+            key_u2="test-u2",
+            key_u3="",
+            stockfish_path="nonexistent-stockfish-for-test",
+            max_concurrent_analyses=1,
+            max_engine_queue=4,
+            stockfish_hash_mb=16,
+            rate_limit_rpm=200,
+            syzygy_upstream_url="http://127.0.0.1:9",
+            lichess_daily_url="http://127.0.0.1:9",
+            max_body_bytes=1024 * 1024,
+        )
+        prod_client = TestClient(create_app(prod_cfg))
+        prod_preflight = prod_client.options(
+            "/v1/auth/guest",
+            headers={
+                "Origin": "http://127.0.0.1:8787",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert prod_preflight.headers.get("access-control-allow-origin") is None
 
         guest = client.post(
             "/v1/auth/guest",

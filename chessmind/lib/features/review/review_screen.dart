@@ -13,12 +13,12 @@ import '../../core/audio/review_voice/narration_script.dart';
 import '../../core/audio/review_voice/review_voice_pack.dart';
 import '../../core/audio/voice_coach_service.dart';
 import '../../core/coach/coach_text.dart';
+import '../../core/coach/impulse_detector_service.dart';
+import '../../core/coach/inline_what_if_controller.dart';
 import '../../core/engine/chess_engine_service.dart';
-import '../../core/engine/cloud_eval_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/chessmind_api_client.dart';
-import '../../core/services/external_ai_coach_service.dart';
-import '../../core/services/local_chess_coach_service.dart';
+import '../../core/router/shell_nav_state.dart';
 import '../../core/services/share_card_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
@@ -33,20 +33,17 @@ import '../../data/sample_games_data.dart';
 import '../account/chess_accounts_service.dart';
 import '../account/connect_accounts_sheet.dart';
 import '../account/guided_coach_plan.dart';
-import '../account/player_calibration_service.dart';
 import '../openings/openings_controller.dart';
-import '../train/ai_coach_sheet.dart';
 import '../train/mistake_flashcards_service.dart';
-import '../train/playout_and_position_lab_screen.dart';
 import 'game_review_service.dart';
 import 'move_explainer_service.dart';
-import 'online_analytics_service.dart';
 import 'online_import_service.dart';
 import 'mistake_review_schedule.dart';
 import 'post_game_service.dart';
 import 'review_confidence.dart';
 import 'review_engine_lines.dart';
 import 'review_narration_composer.dart';
+import 'story_review_extractor.dart';
 import '../../core/audio/app_haptics.dart';
 
 part 'review_screen_widgets.dart';
@@ -58,14 +55,6 @@ class ReviewScreen extends ConsumerStatefulWidget {
   ConsumerState<ReviewScreen> createState() => _ReviewScreenState();
 }
 
-typedef _MultiPvDisplayLine = ({
-  int rank,
-  String score,
-  int? cp,
-  int? mate,
-  String pvText,
-});
-
 class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   late final VoiceCoachService _voiceCoach;
   bool _isSpeaking = false;
@@ -74,15 +63,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   /// What the voiced review is saying right now (shown under the comment).
   String? _narrationCaption;
 
-  String? _multiPvFen;
-  bool _multiPvLoading = false;
-  bool _multiPvIsCloud = false;
-  int _multiPvDepth = 0;
-  List<_MultiPvDisplayLine> _multiPvLines = const [];
-  int _multiPvToken = 0;
-  bool _showAdvancedAnalysis = false;
   bool _showAccuracyOverlay = false;
   final GlobalKey _accuracyCardKey = GlobalKey();
+  ShellNavHiddenNotifier? _shellNavNotifier;
+  bool _reportedHidden = false;
+
+  void _syncShellNav(bool shouldHide) {
+    if (_reportedHidden == shouldHide) return;
+    _reportedHidden = shouldHide;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _shellNavNotifier?.setHidden(shouldHide, branch: 3);
+    });
+  }
+
+  static String _displayPlayerName(String raw, bool isAr) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed == '?' || trimmed == '-') {
+      return isAr ? 'الخصم' : 'Opponent';
+    }
+    return trimmed;
+  }
 
   Future<void> _shareAccuracyCard(
     BuildContext context,
@@ -93,7 +94,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final acc = side == Side.white ? report.whiteAccuracy : report.blackAccuracy;
     final fallback = isAr
         ? 'تحليل ChessMind • دقتي ${acc.toStringAsFixed(1)}% (${report.moves.length} نقلة)'
-        : 'ChessMind Review • Accuracy ${acc.toStringAsFixed(1)}% (${report.moves.length} plies)';
+        : 'ChessMind Review • Accuracy ${acc.toStringAsFixed(1)}% (${report.moves.length} moves)';
     final outcome = await ShareCardService.shareWidgetAsPng(
       boundaryKey: _accuracyCardKey,
       fileName: 'chessmind_game_highlight.png',
@@ -168,6 +169,155 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   GameReviewReport? _freshFor;
   final Map<int, FreshLines> _fresh = {};
   final Map<int, Future<FreshLines>> _freshPending = {};
+
+  // Package 4.1: Inline "What if?" sandbox directly on the Review board.
+  WhatIfState? _whatIf;
+  int _whatIfToken = 0;
+
+  // Package 4.2: In-place interactive 30-Second Story Review.
+  bool _storyMode = false;
+  List<StoryMoment> _storyMoments = const [];
+  int _storyIndex = 0;
+  int _storySolvedCount = 0;
+  bool _storyMomentSolved = false;
+  bool _storyCompleted = false;
+  bool _storyShowHint = false;
+  String? _storyFeedback;
+  Move? _storyLastMove;
+  Timer? _storyAdvanceTimer;
+
+  void _resetWhatIf({bool notify = true}) {
+    _whatIfToken++;
+    if (_whatIf == null) return;
+    if (notify && mounted) {
+      setState(() => _whatIf = null);
+    } else {
+      _whatIf = null;
+    }
+  }
+
+  Future<void> _onReviewWhatIfMove(Position anchorPos, Move move) async {
+    final basePos =
+        _whatIf?.active == true ? _whatIf!.currentPosition : anchorPos;
+    if (!basePos.isLegal(move)) return;
+    final anchorFen =
+        _whatIf?.active == true ? _whatIf!.anchorFen : anchorPos.fen;
+    final prevBranch =
+        _whatIf?.active == true ? _whatIf!.branchMoves : const <Move>[];
+    final token = ++_whatIfToken;
+    final after = basePos.playUnchecked(move);
+    setState(() {
+      _whatIf = WhatIfState(
+        active: true,
+        anchorFen: anchorFen,
+        currentPosition: after,
+        branchMoves: [...prevBranch, move],
+        lastMove: move,
+        thinking: true,
+      );
+    });
+    final res = await InlineWhatIfService.evaluateUserBranch(
+      currentPos: basePos,
+      anchorFen: anchorFen,
+      previousBranch: prevBranch,
+      userMove: move,
+      engine: ref.read(chessEngineProvider),
+    );
+    if (!mounted || token != _whatIfToken) return;
+    setState(() => _whatIf = res);
+  }
+
+  void _enterStoryMode(GameReviewReport report, Side userSide) {
+    _exitShowWhy();
+    _resetWhatIf(notify: false);
+    _storyAdvanceTimer?.cancel();
+    final moments = StoryReviewExtractor.extract(report, userSide: userSide);
+    if (moments.isEmpty) return;
+    setState(() {
+      _storyMode = true;
+      _storyMoments = moments;
+      _storyIndex = 0;
+      _storySolvedCount = 0;
+      _storyMomentSolved = false;
+      _storyCompleted = false;
+      _storyShowHint = false;
+      _storyFeedback = null;
+      _storyLastMove = null;
+    });
+  }
+
+  void _exitStoryMode() {
+    _storyAdvanceTimer?.cancel();
+    if (!_storyMode) return;
+    setState(() {
+      _storyMode = false;
+      _storyMoments = const [];
+      _storyIndex = 0;
+      _storyMomentSolved = false;
+      _storyCompleted = false;
+      _storyShowHint = false;
+      _storyFeedback = null;
+      _storyLastMove = null;
+    });
+  }
+
+  void _advanceStoryMoment({bool skipped = false}) {
+    _storyAdvanceTimer?.cancel();
+    if (!_storyMode) return;
+    final nextIdx = _storyIndex + 1;
+    if (nextIdx >= _storyMoments.length) {
+      setState(() {
+        _storyCompleted = true;
+        _storyShowHint = false;
+        _storyFeedback = null;
+      });
+      return;
+    }
+    setState(() {
+      _storyIndex = nextIdx;
+      _storyMomentSolved = false;
+      _storyShowHint = false;
+      _storyFeedback = skipped ? null : _storyFeedback;
+      _storyLastMove = null;
+    });
+  }
+
+  void _onStoryBoardMove(Move move, bool isAr) {
+    if (!_storyMode || _storyCompleted || _storyMoments.isEmpty) return;
+    final moment = _storyMoments[_storyIndex];
+    Position pos;
+    try {
+      pos = Position.setupPosition(Rule.chess, Setup.parseFen(moment.fenBefore));
+    } catch (_) {
+      return;
+    }
+    if (!pos.isLegal(move)) return;
+    final expected = Move.parse(moment.bestMoveUci);
+    final isCorrect = (expected != null && move.uci == expected.uci) ||
+        pos.playUnchecked(move).isCheckmate;
+    if (isCorrect) {
+      setState(() {
+        _storyLastMove = move;
+        if (!_storyMomentSolved) {
+          _storyMomentSolved = true;
+          _storySolvedCount++;
+        }
+        _storyFeedback = moment.explain(isAr);
+      });
+      _storyAdvanceTimer?.cancel();
+      _storyAdvanceTimer = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted && _storyMode && !_storyCompleted) {
+          _advanceStoryMoment();
+        }
+      });
+    } else {
+      setState(() {
+        _storyFeedback = isAr
+            ? 'ليست الأقوى هنا — جرّب نقلة أخرى أو استخدم التلميح.'
+            : 'Not the strongest here — try another move or tap Hint.';
+      });
+    }
+  }
 
   bool get _inShowWhy => _showWhyStartFen != null;
 
@@ -363,7 +513,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       if (!mounted) return;
       final review = ref.read(reviewControllerProvider);
       if (review.report != null && !review.isAnalyzing) {
-        _loadMultiPv(review.displayedPosition, ref.read(settingsProvider));
         final cur = review.currentMove;
         if (cur != null && cur.isError) _ensureFresh(review.report!, cur);
       }
@@ -373,112 +522,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   @override
   void dispose() {
     _showWhyTimer?.cancel();
-    _multiPvToken++;
+    _storyAdvanceTimer?.cancel();
     _voiceCoach.stop();
+    if (_reportedHidden) {
+      final notifier = _shellNavNotifier;
+      Future.microtask(() => notifier?.setHidden(false, branch: 3));
+    }
     super.dispose();
-  }
-
-  static String _formatUciPvToSan(
-    Position startPos,
-    List<String> movesUci, {
-    int maxMoves = 6,
-  }) {
-    Position cur = startPos;
-    final parts = <String>[];
-    for (final raw in movesUci.take(maxMoves)) {
-      final parsed = Move.parse(raw);
-      if (parsed == null) break;
-      final norm = parsed is NormalMove ? cur.normalizeMove(parsed) : parsed;
-      if (!cur.isLegal(norm)) break;
-      final moveNum = cur.fullmoves;
-      final isWhite = cur.turn == Side.white;
-      final (nextPos, san) = cur.makeSan(norm);
-      if (isWhite) {
-        parts.add('$moveNum. $san');
-      } else if (parts.isEmpty) {
-        parts.add('$moveNum... $san');
-      } else {
-        parts.add(san);
-      }
-      cur = nextPos;
-    }
-    return parts.join(' ');
-  }
-
-  Future<void> _loadMultiPv(
-    Position pos,
-    AppSettings settings, {
-    bool force = false,
-  }) async {
-    final fen = pos.fen;
-    if (!force &&
-        _multiPvFen == fen &&
-        (_multiPvLoading || _multiPvLines.isNotEmpty)) {
-      return;
-    }
-
-    final token = ++_multiPvToken;
-    if (mounted) {
-      setState(() {
-        _multiPvFen = fen;
-        _multiPvLoading = true;
-      });
-    }
-
-    try {
-      if (settings.cloudEvalEnabled) {
-        final cloud = await ref
-            .read(cloudEvalServiceProvider)
-            .fetchCloudEval(fen, multiPv: 3);
-        if (!mounted || token != _multiPvToken) return;
-        if (cloud != null && cloud.lines.isNotEmpty) {
-          final formatted = cloud.lines.take(3).map((line) {
-            final pvText = _formatUciPvToSan(pos, line.movesUci);
-            return (
-              rank: line.rank,
-              score: line.scoreLabel(),
-              cp: line.centipawns,
-              mate: line.mateIn,
-              pvText: pvText.isNotEmpty ? pvText : line.movesUci.take(4).join(' '),
-            );
-          }).toList(growable: false);
-
-          setState(() {
-            _multiPvLoading = false;
-            _multiPvIsCloud = true;
-            _multiPvDepth = cloud.depth;
-            _multiPvLines = formatted;
-          });
-          return;
-        }
-      }
-
-      final localLines = await ref
-          .read(chessEngineProvider)
-          .evaluateMultiPv(fen, multiPv: 3, depth: 8);
-      if (!mounted || token != _multiPvToken) return;
-
-      final formatted = localLines.take(3).map((line) {
-        final pvText = _formatUciPvToSan(pos, line.pv);
-        return (
-          rank: line.rank,
-          score: line.scoreLabel(),
-          cp: line.centipawns,
-          mate: line.mateIn,
-          pvText: pvText.isNotEmpty ? pvText : line.pv.take(4).join(' '),
-        );
-      }).toList(growable: false);
-
-      setState(() {
-        _multiPvLoading = false;
-        _multiPvIsCloud = false;
-        _multiPvDepth = localLines.isNotEmpty ? localLines.first.depth : 8;
-        _multiPvLines = formatted;
-      });
-    } catch (_) {
-      if (!mounted || token != _multiPvToken) return;
-      setState(() => _multiPvLoading = false);
-    }
   }
 
   Future<void> _stopSpeaking() async {
@@ -645,7 +695,28 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final isAr = settings.isArabic;
     final review = ref.watch(reviewControllerProvider);
     final ctrl = ref.read(reviewControllerProvider.notifier);
+    _shellNavNotifier = ref.read(shellNavHiddenProvider.notifier);
+    _syncShellNav(review.report != null || review.isAnalyzing);
     final ecoDb = ref.watch(ecoDatabaseProvider).value ?? EcoDatabase.fallback;
+
+    if (review.report != null &&
+        !review.isAnalyzing &&
+        ref.watch(reviewStoryAutoStartProvider)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (ref.read(reviewStoryAutoStartProvider.notifier).consume()) {
+          final rep = ref.read(reviewControllerProvider).report;
+          if (rep != null) {
+            final side = PostGameService.resolveUserSide(
+                  rep,
+                  ref.read(settingsProvider),
+                ) ??
+                review.orientation;
+            _enterStoryMode(rep, side);
+          }
+        }
+      });
+    }
 
     ref.listen<ReviewState>(reviewControllerProvider, (prev, next) {
       if (!next.isAnalyzing &&
@@ -712,18 +783,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         }
       }
 
-      if (_showAdvancedAnalysis &&
-          next.report != null &&
-          !next.isAnalyzing &&
-          (!identical(prev?.report, next.report) ||
-              next.selectedPly != prev?.selectedPly)) {
-        _loadMultiPv(next.displayedPosition, ref.read(settingsProvider));
-      }
-
       if (next.selectedPly != prev?.selectedPly ||
           !identical(prev?.report, next.report)) {
         if (_inShowWhy || _showWhyLoading) {
           _exitShowWhy();
+        }
+        if (_whatIf != null) {
+          _resetWhatIf(notify: true);
+        }
+        if (!identical(prev?.report, next.report) && _storyMode) {
+          _exitStoryMode();
         }
         final cur = next.currentMove;
         if (next.report != null && !next.isAnalyzing && cur != null && cur.isError) {
@@ -798,9 +867,46 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         showWhySans = at.sans;
       } catch (_) {}
     }
-    final boardLastMove = _inShowWhy
-        ? (showWhyLastMove ?? (_showWhyIsBest ? null : currentMove?.move))
-        : currentMove?.move;
+    final anchorPos = pos;
+    final activeStoryMoment = _storyMode &&
+            !_storyCompleted &&
+            _storyMoments.isNotEmpty &&
+            _storyIndex < _storyMoments.length
+        ? _storyMoments[_storyIndex]
+        : null;
+    Position? storyPos;
+    if (activeStoryMoment != null) {
+      try {
+        storyPos = Position.setupPosition(
+          Rule.chess,
+          Setup.parseFen(activeStoryMoment.fenBefore),
+        );
+        pos = storyPos;
+      } catch (_) {}
+    }
+    final canWhatIf = report != null && !_inShowWhy && !_storyMode;
+    final activeWhatIf = canWhatIf && _whatIf?.active == true ? _whatIf : null;
+    if (activeWhatIf != null) {
+      pos = activeWhatIf.currentPosition;
+    }
+    final boardLastMove = activeStoryMoment != null
+        ? _storyLastMove
+        : (activeWhatIf != null
+            ? activeWhatIf.lastMove
+            : (_inShowWhy
+                ? (showWhyLastMove ?? (_showWhyIsBest ? null : currentMove?.move))
+                : currentMove?.move));
+    final impulseInsight = report == null || !review.pgnInput.contains('%clk')
+        ? null
+        : ImpulseDetectorService.analyzeReport(
+            report,
+            pgn: review.pgnInput,
+            userSide: PostGameService.resolveUserSide(
+                  report,
+                  ref.read(settingsProvider),
+                ) ??
+                review.orientation,
+          );
     final reg = !settings.isArabic
         ? CoachRegister.english
         : (settings.coachEgyptian
@@ -824,7 +930,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final shapes = <Shape>{};
     final annotations = <Square, Annotation>{};
 
-    if (_inShowWhy) {
+    if (activeStoryMoment != null) {
+      if (_storyShowHint) {
+        final expected = Move.parse(activeStoryMoment.bestMoveUci);
+        if (expected is NormalMove) {
+          shapes.add(
+            Arrow(color: AppColors.emerald, orig: expected.from, dest: expected.to),
+          );
+        }
+      }
+    } else if (activeWhatIf != null) {
+      if (activeWhatIf.engineReplyMove is NormalMove) {
+        final rm = activeWhatIf.engineReplyMove! as NormalMove;
+        shapes.add(
+          Arrow(
+            color: AppColors.emerald.withValues(alpha: 0.78),
+            orig: rm.from,
+            dest: rm.to,
+          ),
+        );
+      }
+    } else if (_inShowWhy) {
       if (showWhyLastMove is NormalMove) {
         shapes.add(
           Arrow(
@@ -895,12 +1021,19 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
               onPressed: ctrl.flipBoard,
               icon: const Icon(Icons.swap_vert_rounded),
             ),
-          if (report == null)
+          if (report == null) ...[
+            IconButton(
+              key: const ValueKey('games_import_pgn_btn'),
+              tooltip: s.importPgn,
+              onPressed: () => _openImportDialog(context, review, s, isAr),
+              icon: const Icon(Icons.add_rounded),
+            ),
             IconButton(
               tooltip: isAr ? 'الملف الشخصي' : 'Profile',
               onPressed: () => context.push('/account'),
               icon: const Icon(Icons.person_outline_rounded),
-            )
+            ),
+          ]
           else
             // Secondary actions in one quiet "⋯" menu.
             PopupMenuButton<String>(
@@ -946,6 +1079,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 lichessUser: settings.lichessUsername,
                 chessComUser: settings.chessComUsername,
                 isSyncing: ref.watch(accountSyncProvider).isSyncing,
+                syncError: ref.watch(accountSyncProvider).errorMessage,
                 masterGames: ref.watch(masterGamesDatabaseProvider).value ??
                     kSampleMasterGames,
                 onAnalyzeSample: (pgn) => ctrl.analyzePgn(pgn),
@@ -962,7 +1096,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     reservedHorizontal: 54,
                     reservedVertical: 310,
                     maxPhoneSize: 480,
-                    maxTabletSize: 640,
+                    maxTabletSize: 720,
                   );
                   final boardSize = isSplit && report != null
                       ? math
@@ -1028,7 +1162,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                             children: [
                               Expanded(
                                 child: _AccuracyPill(
-                                  label: r.whiteName,
+                                  label: _displayPlayerName(r.whiteName, isAr),
                                   accuracy: r.whiteAccuracy,
                                   isWhite: true,
                                 ),
@@ -1046,7 +1180,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               ),
                               Expanded(
                                 child: _AccuracyPill(
-                                  label: r.blackName,
+                                  label: _displayPlayerName(r.blackName, isAr),
                                   accuracy: r.blackAccuracy,
                                   isWhite: false,
                                 ),
@@ -1148,6 +1282,104 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               ],
                             ),
                           ],
+                          if (r.moves.length >= 6) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                FilledButton.tonalIcon(
+                                  key: const ValueKey('review_story_mode_btn'),
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(0, 48),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    if (_storyMode) {
+                                      _exitStoryMode();
+                                    } else {
+                                      final side =
+                                          PostGameService.resolveUserSide(
+                                                r,
+                                                ref.read(settingsProvider),
+                                              ) ??
+                                              review.orientation;
+                                      _enterStoryMode(r, side);
+                                    }
+                                  },
+                                  icon: Icon(
+                                    _storyMode
+                                        ? Icons.close_rounded
+                                        : Icons.auto_stories_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    _storyMode
+                                        ? (isAr ? 'العودة للمراجعة' : 'Exit Story')
+                                        : (isAr
+                                            ? 'سيرة المباراة (30 ث)'
+                                            : '30s Story Review'),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (impulseInsight != null &&
+                              impulseInsight.totalErrors > 0) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              key: const ValueKey('impulse_insight_strip'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? AppColors.darkSurfaceElevated
+                                    : AppColors.lightSurfaceElevated,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.speed_rounded,
+                                    size: 15,
+                                    color: impulseInsight.kind ==
+                                            ErrorCauseKind.impulse
+                                        ? AppColors.amber
+                                        : Theme.of(context).colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      impulseInsight.summary(isAr),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1170,18 +1402,37 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         const SizedBox(width: 8),
                         ChessBoardWrapper(
                           size: boardSize,
-                          orientation: review.orientation,
+                          orientation: activeStoryMoment?.playerSide ??
+                              review.orientation,
                           boardTheme: settings.boardTheme,
                           pieceSet: settings.pieceSet,
                           showCoordinates: settings.showCoordinates,
                           shapes: shapes,
-                          annotations: annotations,
+                          annotations:
+                              (activeWhatIf != null || activeStoryMoment != null)
+                                  ? const {}
+                                  : annotations,
                           animateMoves: _inShowWhy,
+                          onMove: (m, {viaDragAndDrop}) {
+                            if (activeStoryMoment != null) {
+                              _onStoryBoardMove(m, isAr);
+                            } else if (canWhatIf) {
+                              _onReviewWhatIfMove(anchorPos, m);
+                            }
+                          },
                           gameData: GameData(
                             fen: pos.fen,
-                            playerSide: PlayerSide.none,
+                            playerSide: activeStoryMoment != null
+                                ? (activeStoryMoment.playerSide == Side.white
+                                    ? PlayerSide.white
+                                    : PlayerSide.black)
+                                : (canWhatIf
+                                    ? PlayerSide.both
+                                    : PlayerSide.none),
                             sideToMove: pos.turn,
-                            validMoves: const {},
+                            validMoves: (activeStoryMoment != null || canWhatIf)
+                                ? makeLegalMoves(pos)
+                                : const {},
                             lastMove: boardLastMove,
                             kingSquareInCheck: pos.isCheck
                                 ? pos.board.kingOf(pos.turn)
@@ -1192,12 +1443,20 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     ),
                   );
 
-                  Widget buildPlaybackRow(GameReviewReport r) => Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Row(
+                  Widget buildPlaybackRow(GameReviewReport r) {
+                    final nextMistake = mistakes.isEmpty
+                        ? null
+                        : mistakes.firstWhere(
+                            (m) => m.ply > review.selectedPly,
+                            orElse: () => mistakes.first,
+                          );
+                    return Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         IconButton.outlined(
+                          tooltip: isAr ? 'أول نقلة' : 'First move',
+                          constraints:
+                              const BoxConstraints(minWidth: 48, minHeight: 48),
                           onPressed: review.selectedPly > 0
                               ? () => ctrl.selectPly(0)
                               : null,
@@ -1205,21 +1464,60 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         ),
                         const SizedBox(width: 6),
                         IconButton.outlined(
+                          tooltip: isAr ? 'النقلة السابقة' : 'Previous move',
+                          constraints:
+                              const BoxConstraints(minWidth: 48, minHeight: 48),
                           onPressed: review.selectedPly > 0
                               ? () => ctrl.selectPly(review.selectedPly - 1)
                               : null,
                           icon: const Icon(Icons.chevron_left_rounded),
                         ),
-                        const SizedBox(width: 12),
-                        Text(
-                          '${review.selectedPly} / ${r.moves.length}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                        const SizedBox(width: 8),
+                        if (nextMistake != null)
+                          Flexible(
+                            child: FilledButton.tonal(
+                              key: const ValueKey('review_next_mistake_btn'),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                minimumSize: const Size(0, 48),
+                              ),
+                              onPressed: () {
+                                _exitShowWhy();
+                                ctrl.selectPly(nextMistake.ply);
+                              },
+                              child: Text(
+                                isAr ? 'الخطأ التالي' : 'Next Mistake',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Text(
+                                '${review.selectedPly} / ${r.moves.length}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
                         IconButton.outlined(
+                          tooltip: isAr ? 'النقلة التالية' : 'Next move',
+                          constraints:
+                              const BoxConstraints(minWidth: 48, minHeight: 48),
                           onPressed: review.selectedPly < r.moves.length
                               ? () => ctrl.selectPly(review.selectedPly + 1)
                               : null,
@@ -1227,376 +1525,142 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         ),
                         const SizedBox(width: 6),
                         IconButton.outlined(
+                          tooltip: isAr ? 'آخر نقلة' : 'Last move',
+                          constraints:
+                              const BoxConstraints(minWidth: 48, minHeight: 48),
                           onPressed: review.selectedPly < r.moves.length
                               ? () => ctrl.selectPly(r.moves.length)
                               : null,
                           icon: const Icon(Icons.last_page_rounded),
                         ),
                       ],
-                    ),
-                  );
+                    );
+                  }
 
-                  Widget buildEvalChartCard(GameReviewReport r) => Card(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 12, 14, 8),
-                      child: SizedBox(
-                        height: 110,
-                        child: _EvalChart(
-                          report: r,
-                          selectedPly: review.selectedPly,
-                          onSelectPly: ctrl.selectPly,
+                  Widget buildStoryCard() {
+                    final isDarkCard =
+                        Theme.of(context).brightness == Brightness.dark;
+                    final bg = isDarkCard
+                        ? AppColors.darkSurface
+                        : AppColors.lightSurface;
+                    final border = isDarkCard
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder;
+                    if (_storyCompleted) {
+                      return Container(
+                        key: const ValueKey('story_completed_banner'),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: bg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: border),
                         ),
-                      ),
-                    ),
-                  );
-
-                  Widget buildMoveChips(GameReviewReport r) => Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: r.moves.map((m) {
-                      final selected = review.selectedPly == m.ply;
-                      final prefix =
-                          m.ply.isOdd ? '${((m.ply + 1) ~/ 2)}. ' : '';
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => ctrl.selectPly(m.ply),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? m.classification.color.withValues(alpha: 0.24)
-                                : Theme.of(context).colorScheme.surface,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: selected
-                                  ? m.classification.color
-                                  : Theme.of(context).dividerColor,
-                            ),
-                          ),
-                          child: Text(
-                            m.verdictWithheld
-                                ? '$prefix${m.san}'
-                                : '$prefix${m.san} ${m.classification.symbol}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: m.isConfidentError
-                                  ? m.classification.color
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  );
-
-                  Widget buildAdvancedToggleCard(Position curPos) =>
-                      LotusElevatedCard(
-                        onTap: () {
-                          final next = !_showAdvancedAnalysis;
-                          setState(() => _showAdvancedAnalysis = next);
-                          if (next) {
-                            _loadMultiPv(
-                              curPos,
-                              ref.read(settingsProvider),
-                              force: true,
-                            );
-                          }
-                        },
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                        radius: 14,
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Icon(
-                              Icons.tune_rounded,
-                              size: 18,
-                              color: _showAdvancedAnalysis
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Theme.of(context).hintColor,
-                            ),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    isAr
-                                        ? 'تفاصيل متقدمة (للمتعمقين)'
-                                        : 'Advanced Analysis Details',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    isAr
-                                        ? 'مخطط التقييم، خطوط Stockfish، مختبر FEN، وقائمة النقلات'
-                                        : 'Eval graph, Stockfish Multi-PV lines, Position Lab & move list',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Theme.of(context).hintColor,
-                                    ),
-                                  ),
-                                ],
+                            Text(
+                              isAr
+                                  ? 'أتممت سيرة المباراة · $_storySolvedCount / ${_storyMoments.length}'
+                                  : 'Story complete · $_storySolvedCount / ${_storyMoments.length}',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
-                            Icon(
-                              _showAdvancedAnalysis
-                                  ? Icons.keyboard_arrow_up_rounded
-                                  : Icons.keyboard_arrow_down_rounded,
-                              size: 20,
+                            const SizedBox(height: 10),
+                            FilledButton(
+                              onPressed: _exitStoryMode,
+                              child: Text(
+                                isAr ? 'العودة للمراجعة' : 'Return to Review',
+                              ),
                             ),
                           ],
                         ),
                       );
-
-                  Widget buildKeyMomentsBar(GameReviewReport rep) {
-                    final criticalMoves = rep.moves
-                        .where((m) => m.isConfidentError)
-                        .toList(growable: false);
-                    if (criticalMoves.isEmpty) return const SizedBox.shrink();
-                    final nextCritical = criticalMoves.firstWhere(
-                      (m) => m.ply > review.selectedPly,
-                      orElse: () => criticalMoves.first,
-                    );
-                    final isFirstBeforeAny = review.selectedPly == 0;
-                    return LotusElevatedCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.flag_outlined,
-                            color: Theme.of(context).hintColor,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              isAr
-                                  ? 'اللحظات الحاسمة: ${criticalMoves.length} أخطاء للانتباه'
-                                  : 'Key Moments: ${criticalMoves.length} mistakes to review',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          TextButton.icon(
-                            onPressed: () {
-                              _exitShowWhy();
-                              ctrl.selectPly(nextCritical.ply);
-                            },
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              minimumSize: const Size(0, 32),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            icon: const Icon(Icons.skip_next_rounded, size: 16),
-                            label: Text(
-                              isFirstBeforeAny
-                                  ? (isAr ? 'أول خطأ' : 'First Mistake')
-                                  : (isAr ? 'الخطأ التالي' : 'Next Mistake'),
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-
-                  Widget buildLotusReviewInsightsStrip(GameReviewReport rep) {
-                    final hasBadges = rep.badges.isNotEmpty;
-                    final hasDev = rep.firstTheoryDeviationPly != null;
-                    final hasHighlights = rep.highlights.isNotEmpty;
-                    if (!hasBadges && !hasDev && !hasHighlights) {
-                      return const SizedBox.shrink();
                     }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (hasBadges) ...[
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
+                    final moment = activeStoryMoment;
+                    if (moment == null) return const SizedBox.shrink();
+                    return Container(
+                      key: const ValueKey('story_mode_card'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
-                              for (final b in rep.badges)
+                              Expanded(
+                                child: Text(
+                                  '${_storyIndex + 1} / ${_storyMoments.length} · ${moment.kindLabel(isAr)}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              for (var i = 0; i < _storyMoments.length; i++)
                                 Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 5,
-                                  ),
+                                  width: 7,
+                                  height: 7,
+                                  margin:
+                                      const EdgeInsetsDirectional.only(start: 4),
                                   decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: Theme.of(context).dividerColor,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        b.icon,
-                                        size: 14,
-                                        color: Theme.of(context).hintColor,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        b.label(isAr),
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
+                                    shape: BoxShape.circle,
+                                    color: i == _storyIndex
+                                        ? Theme.of(context).colorScheme.primary
+                                        : border,
                                   ),
                                 ),
                             ],
                           ),
                           const SizedBox(height: 8),
-                        ],
-                        if (hasDev) ...[
-                          InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () {
-                              _exitShowWhy();
-                              ctrl.selectPly(rep.firstTheoryDeviationPly!);
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 9,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: Theme.of(context).dividerColor,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.menu_book_rounded,
-                                    size: 17,
-                                    color: Theme.of(context).hintColor,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      isAr
-                                          ? 'انحراف عن مسارك الافتتاحي في النقلة ${(rep.firstTheoryDeviationPly! + 1) ~/ 2}${rep.theoryDeviationExpectedSan != null ? ' (المسار: ${rep.theoryDeviationExpectedSan})' : ''}'
-                                          : 'Left Your Theory on move ${(rep.firstTheoryDeviationPly! + 1) ~/ 2}${rep.firstTheoryDeviationPly!.isEven ? '...' : '.'}${rep.theoryDeviationExpectedSan != null ? ' (repertoire: ${rep.theoryDeviationExpectedSan})' : ''}',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    Icons.chevron_right_rounded, // auto-mirrors in RTL
-                                    size: 18,
-                                    color: Theme.of(context).hintColor,
-                                  ),
-                                ],
-                              ),
+                          Text(
+                            _storyFeedback ?? moment.prompt(isAr),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              height: 1.35,
                             ),
                           ),
                           const SizedBox(height: 8),
-                        ],
-                        if (hasHighlights)
-                          SizedBox(
-                            height: 68,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: rep.highlights.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (context, idx) {
-                                final h = rep.highlights[idx];
-                                final hColor = Theme.of(context).dividerColor;
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () {
-                                    _exitShowWhy();
-                                    ctrl.selectPly(h.ply);
-                                  },
-                                  child: Container(
-                                    width: 215,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 11,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: hColor),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                h.title(isAr),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                            Text(
-                                              '${(h.ply + 1) ~/ 2}${h.moverSide == Side.white ? '.' : '...'} ${h.san}',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: Theme.of(context)
-                                                    .hintColor,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          h.subtitle(isAr),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: Theme.of(context).hintColor,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              TextButton.icon(
+                                onPressed: () =>
+                                    setState(() => _storyShowHint = true),
+                                icon: const Icon(
+                                  Icons.lightbulb_outline_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(isAr ? 'تلميح' : 'Hint'),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    _advanceStoryMoment(skipped: true),
+                                child: Text(isAr ? 'تخطي' : 'Skip'),
+                              ),
+                              TextButton(
+                                onPressed: _exitStoryMode,
+                                child: Text(
+                                  isAr ? 'العودة للمراجعة' : 'Exit',
+                                ),
+                              ),
+                            ],
                           ),
-                      ],
+                        ],
+                      ),
                     );
                   }
 
@@ -1621,6 +1685,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         showWhySans: showWhySans,
                         hasBestMove: _isDifferentBestMove(move),
                         repertoireMatch: repertoireMatch,
+                        whatIfState: activeWhatIf,
+                        onExitWhatIf: () => _resetWhatIf(notify: true),
                         onStartShowWhy: report == null
                             ? null
                             : () => _startShowWhy(report, move),
@@ -1641,6 +1707,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                   move,
                                   best: _showWhyIsBest,
                                 ),
+                        onStepPrev: review.selectedPly > 0
+                            ? () => ctrl.selectPly(review.selectedPly - 1)
+                            : null,
+                        onStepNext: report != null &&
+                                review.selectedPly < report.moves.length
+                            ? () => ctrl.selectPly(review.selectedPly + 1)
+                            : null,
                         onExitShowWhy: _exitShowWhy,
                         onToggleSpeak: () {
                           if (_isSpeaking) {
@@ -1655,76 +1728,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           }
                         },
                       );
-
-                  Widget buildPostGameEntry() => Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          key: const ValueKey('open-post-game'),
-                          onPressed: () {
-                            _stopSpeaking();
-                            context.push('/post-game');
-                          },
-                          child: Text(ReviewUiText.title(reg)),
-                        ),
-                      );
-
-                  Widget buildAskAiRow(Position curPos) => Row(
-                    children: [
-                      Expanded(
-                        child: TextButton.icon(
-                          onPressed: () {
-                            final targetFen = currentMove?.fenBefore ?? curPos.fen;
-                            final ev = currentMove != null
-                                ? currentMove.evalBefore
-                                : review.currentEval;
-                            final evTxt = ev.mateIn != null
-                                ? '#${ev.mateIn}'
-                                : (ev.centipawns != null
-                                    ? (ev.centipawns! / 100.0).toStringAsFixed(1)
-                                    : null);
-                            final pvSan = LocalChessCoachService.pvToSanList(
-                              targetFen,
-                              ev.pv,
-                            );
-                            final refSan = (currentMove != null &&
-                                    currentMove.isError)
-                                ? LocalChessCoachService.pvToSanList(
-                                    currentMove.fenAfter,
-                                    currentMove.evalAfter.pv,
-                                  )
-                                : const <String>[];
-                            AiCoachSheet.show(
-                              context,
-                              positionContext: AiCoachPositionContext(
-                                fen: targetFen,
-                                fenAfter: currentMove?.fenAfter,
-                                playedSan: currentMove?.san,
-                                bestMoveSan: currentMove != null
-                                    ? MoveExplainerService.bestSanOf(currentMove)
-                                    : null,
-                                evaluationText: evTxt,
-                                pvMoves: pvSan,
-                                refutationMoves: refSan,
-                                userColor: currentMove?.moverSide == Side.white
-                                    ? 'white'
-                                    : (currentMove?.moverSide == Side.black
-                                        ? 'black'
-                                        : null),
-                                isArabic: isAr,
-                              ),
-                            );
-                          },
-                          icon: const Icon(
-                            Icons.chat_bubble_outline_rounded,
-                            size: 17,
-                          ),
-                          label: Text(
-                            isAr ? 'اسأل المدرب عن هذه النقلة' : 'Ask the coach about this move',
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
 
                   if (isSplit) {
                     return Row(
@@ -1764,88 +1767,66 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               if (report != null) ...[
                                 buildSummaryCard(report),
                                 const SizedBox(height: 8),
-                                if (!review.isAnalyzing) ...[
-                                  buildPostGameEntry(),
-                                  const SizedBox(height: 8),
-                                ],
-                                buildKeyMomentsBar(report),
-                                const SizedBox(height: 8),
-                                buildLotusReviewInsightsStrip(report),
+                                SizedBox(
+                                  height: 56,
+                                  child: _EvalChart(
+                                    report: report,
+                                    selectedPly: review.selectedPly,
+                                    onSelectPly: (ply) {
+                                      if (_showAccuracyOverlay) {
+                                        setState(
+                                          () => _showAccuracyOverlay = false,
+                                        );
+                                      }
+                                      ctrl.selectPly(ply);
+                                    },
+                                  ),
+                                ),
                                 const SizedBox(height: 8),
                               ],
-                              if (currentMove != null &&
-                                  currentExplanation != null) ...[
-                                buildCoachCard(currentMove, currentExplanation),
-                                const SizedBox(height: 8),
-                              ],
-                              if (report != null && !review.isAnalyzing) ...[
-                                buildAskAiRow(pos),
-                                const SizedBox(height: 10),
-                                buildAdvancedToggleCard(pos),
-                                if (_showAdvancedAnalysis) ...[
-                                  const SizedBox(height: 10),
-                                  buildEvalChartCard(report),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
+                              if (_storyMode)
+                                buildStoryCard()
+                              else if (currentMove != null &&
+                                  currentExplanation != null)
+                                buildCoachCard(currentMove, currentExplanation)
+                              else if (activeWhatIf != null)
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? AppColors.darkSurface
+                                        : AppColors.lightSurface,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: Theme.of(context).brightness ==
+                                              Brightness.dark
+                                          ? AppColors.darkBorder
+                                          : AppColors.lightBorder,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      OutlinedButton.icon(
-                                        onPressed: () {
-                                          Navigator.of(context).push(
-                                            MaterialPageRoute<void>(
-                                              builder: (_) => PlayoutScreen(
-                                                initialFen: pos.fen,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                        icon: const Icon(
-                                          Icons.psychology_alt_rounded,
-                                          size: 18,
-                                        ),
-                                        label: Text(
-                                          isAr ? 'اعرض السبب / استكمل الدور' : 'Show Why / Playout',
+                                      Text(
+                                        activeWhatIf.verdict(isAr) ??
+                                            (isAr
+                                                ? 'جاري تحليل النقلة...'
+                                                : 'Evaluating branch...'),
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                       ),
-                                      OutlinedButton.icon(
-                                        onPressed: () {
-                                          Navigator.of(context).push(
-                                            MaterialPageRoute<void>(
-                                              builder: (_) =>
-                                                  PositionAnalyzerScreen(
-                                                initialFen: pos.fen,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                        icon: const Icon(
-                                          Icons.biotech_rounded,
-                                          size: 18,
-                                        ),
-                                        label: Text(
-                                          isAr ? 'مختبر FEN' : 'Position Lab',
-                                        ),
+                                      const SizedBox(height: 8),
+                                      WhatIfReturnPill(
+                                        isArabic: isAr,
+                                        onPressed: () =>
+                                            _resetWhatIf(notify: true),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  _MultiPvEngineCard(
-                                    s: s,
-                                    isLoading: _multiPvLoading,
-                                    isCloud: _multiPvIsCloud,
-                                    depth: _multiPvDepth,
-                                    lines: _multiPvLines,
-                                    onRefresh: () => _loadMultiPv(
-                                      pos,
-                                      ref.read(settingsProvider),
-                                      force: true,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  buildMoveChips(report),
-                                ],
-                              ],
+                                ),
                             ],
                           ),
                         ),
@@ -1853,78 +1834,230 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     );
                   }
 
+                  final maxByHeight =
+                      (constraints.maxHeight - 270.0).clamp(240.0, 762.0);
                   final portraitBoardSize = math
-                      .min(constraints.maxWidth, 520.0)
-                      .clamp(220.0, 520.0)
+                      .min(constraints.maxWidth - 38.0, maxByHeight)
+                      .clamp(220.0, 762.0)
                       .toDouble();
 
                   Widget buildLotusPortraitHeader(GameReviewReport r) {
                     final viewingWhite = review.orientation == Side.white;
-                    final opponent = viewingWhite ? r.blackName : r.whiteName;
+                    final opponent = _displayPlayerName(
+                      viewingWhite ? r.blackName : r.whiteName,
+                      isAr,
+                    );
                     final String outcomeText;
                     final Color outcomeColor;
+                    final isDark =
+                        Theme.of(context).brightness == Brightness.dark;
                     if (r.result == '1-0') {
                       outcomeText = viewingWhite
                           ? (isAr ? 'فوز' : 'Won')
                           : (isAr ? 'خسارة' : 'Lost');
-                      outcomeColor =
-                          viewingWhite ? AppColors.emerald : AppColors.coral;
+                      outcomeColor = viewingWhite
+                          ? AppColors.emeraldText(isDark)
+                          : AppColors.coralText(isDark);
                     } else if (r.result == '0-1') {
                       outcomeText = !viewingWhite
                           ? (isAr ? 'فوز' : 'Won')
                           : (isAr ? 'خسارة' : 'Lost');
-                      outcomeColor =
-                          !viewingWhite ? AppColors.emerald : AppColors.coral;
+                      outcomeColor = !viewingWhite
+                          ? AppColors.emeraldText(isDark)
+                          : AppColors.coralText(isDark);
                     } else {
                       outcomeText = isAr ? 'تعادل' : 'Draw';
-                      outcomeColor = AppColors.amber;
+                      outcomeColor = AppColors.amberText(isDark);
                     }
                     final playerAcc =
                         viewingWhite ? r.whiteAccuracy : r.blackAccuracy;
 
                     return Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      child: Row(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(
-                            child: Text(
-                              isAr ? 'ضد $opponent' : 'vs. $opponent',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () => setState(
-                              () => _showAccuracyOverlay = !_showAccuracyOverlay,
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: outcomeColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                '$outcomeText • ${playerAcc.toStringAsFixed(0)}%',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: outcomeColor,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  isAr ? 'ضد $opponent' : 'vs. $opponent',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                 ),
                               ),
-                            ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => setState(
+                                  () => _showAccuracyOverlay =
+                                      !_showAccuracyOverlay,
+                                ),
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(minHeight: 40),
+                                  child: Container(
+                                    alignment: Alignment.center,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: outcomeColor.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      '$outcomeText • ${playerAcc.toStringAsFixed(0)}%',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: outcomeColor,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
+                          if (mistakes.isNotEmpty || r.moves.length >= 6) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                if (mistakes.isNotEmpty)
+                                  FilledButton.tonalIcon(
+                                    key: const ValueKey(
+                                      'review_retry_mistakes_portrait_btn',
+                                    ),
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(0, 48),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                    onPressed: () => _openRetryMistakes(
+                                      context,
+                                      mistakes,
+                                      openingLabel,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.replay_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      '${s.retryMistakes} (${mistakes.length})',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                if (r.moves.length >= 6)
+                                  FilledButton.tonalIcon(
+                                    key: const ValueKey('review_story_mode_btn'),
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(0, 48),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      if (_storyMode) {
+                                        _exitStoryMode();
+                                      } else {
+                                        final side =
+                                            PostGameService.resolveUserSide(
+                                                  r,
+                                                  ref.read(settingsProvider),
+                                                ) ??
+                                                review.orientation;
+                                        _enterStoryMode(r, side);
+                                      }
+                                    },
+                                    icon: Icon(
+                                      _storyMode
+                                          ? Icons.close_rounded
+                                          : Icons.auto_stories_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      _storyMode
+                                          ? (isAr
+                                              ? 'العودة للمراجعة'
+                                              : 'Exit Story')
+                                          : (isAr
+                                              ? 'سيرة المباراة (30 ث)'
+                                              : '30s Story Review'),
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                          if (impulseInsight != null &&
+                              impulseInsight.totalErrors > 0) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              key: const ValueKey('impulse_insight_strip'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? AppColors.darkSurfaceElevated
+                                    : AppColors.lightSurfaceElevated,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.speed_rounded,
+                                    size: 15,
+                                    color: impulseInsight.kind ==
+                                            ErrorCauseKind.impulse
+                                        ? AppColors.amber
+                                        : Theme.of(context).colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      impulseInsight.summary(isAr),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     );
@@ -1951,18 +2084,39 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                 ChessBoardWrapper(
                                   size: portraitBoardSize,
                                   edgeToEdge: true,
-                                  orientation: review.orientation,
+                                  orientation: activeStoryMoment?.playerSide ??
+                                      review.orientation,
                                   boardTheme: settings.boardTheme,
                                   pieceSet: settings.pieceSet,
                                   showCoordinates: settings.showCoordinates,
                                   shapes: shapes,
-                                  annotations: annotations,
+                                  annotations: (activeWhatIf != null ||
+                                          activeStoryMoment != null)
+                                      ? const {}
+                                      : annotations,
                                   animateMoves: _inShowWhy,
+                                  onMove: (m, {viaDragAndDrop}) {
+                                    if (activeStoryMoment != null) {
+                                      _onStoryBoardMove(m, isAr);
+                                    } else if (canWhatIf) {
+                                      _onReviewWhatIfMove(anchorPos, m);
+                                    }
+                                  },
                                   gameData: GameData(
                                     fen: pos.fen,
-                                    playerSide: PlayerSide.none,
+                                    playerSide: activeStoryMoment != null
+                                        ? (activeStoryMoment.playerSide ==
+                                                Side.white
+                                            ? PlayerSide.white
+                                            : PlayerSide.black)
+                                        : (canWhatIf
+                                            ? PlayerSide.both
+                                            : PlayerSide.none),
                                     sideToMove: pos.turn,
-                                    validMoves: const {},
+                                    validMoves: (activeStoryMoment != null ||
+                                            canWhatIf)
+                                        ? makeLegalMoves(pos)
+                                        : const {},
                                     lastMove: boardLastMove,
                                     kingSquareInCheck: pos.isCheck
                                         ? pos.board.kingOf(pos.turn)
@@ -2018,7 +2172,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         ),
                         if (report != null)
                           SizedBox(
-                            height: 82,
+                            height: 48,
                             child: _EvalChart(
                               report: report,
                               selectedPly: review.selectedPly,
@@ -2035,43 +2189,55 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (report != null) ...[
-                                buildPlaybackRow(report),
-                                const SizedBox(height: 8),
-                                if (!review.isAnalyzing) ...[
-                                  buildPostGameEntry(),
-                                  const SizedBox(height: 8),
-                                ],
-                                buildKeyMomentsBar(report),
-                                const SizedBox(height: 8),
-                                buildLotusReviewInsightsStrip(report),
-                                const SizedBox(height: 8),
-                              ],
-                              if (currentMove != null &&
-                                  currentExplanation != null)
-                                buildCoachCard(currentMove, currentExplanation),
-                              if (report != null && !review.isAnalyzing) ...[
-                                const SizedBox(height: 8),
-                                buildAskAiRow(pos),
-                                const SizedBox(height: 10),
-                                buildAdvancedToggleCard(pos),
-                                if (_showAdvancedAnalysis) ...[
+                              if (_storyMode)
+                                buildStoryCard()
+                              else ...[
+                                if (report != null) ...[
+                                  buildPlaybackRow(report),
                                   const SizedBox(height: 10),
-                                  _MultiPvEngineCard(
-                                    s: s,
-                                    isLoading: _multiPvLoading,
-                                    isCloud: _multiPvIsCloud,
-                                    depth: _multiPvDepth,
-                                    lines: _multiPvLines,
-                                    onRefresh: () => _loadMultiPv(
-                                      pos,
-                                      ref.read(settingsProvider),
-                                      force: true,
+                                ],
+                                if (currentMove != null &&
+                                    currentExplanation != null)
+                                  buildCoachCard(currentMove, currentExplanation)
+                                else if (activeWhatIf != null)
+                                  Container(
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context).brightness ==
+                                              Brightness.dark
+                                          ? AppColors.darkSurface
+                                          : AppColors.lightSurface,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: Theme.of(context).brightness ==
+                                                Brightness.dark
+                                            ? AppColors.darkBorder
+                                            : AppColors.lightBorder,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          activeWhatIf.verdict(isAr) ??
+                                              (isAr
+                                                  ? 'جاري تحليل النقلة...'
+                                                  : 'Evaluating branch...'),
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        WhatIfReturnPill(
+                                          isArabic: isAr,
+                                          onPressed: () =>
+                                              _resetWhatIf(notify: true),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  const SizedBox(height: 8),
-                                  buildMoveChips(report),
-                                ],
                               ],
                             ],
                           ),
@@ -2167,7 +2333,7 @@ class _PhaseAccuracyChip extends StatelessWidget {
   }
 }
 
-class _CoachExplanationCard extends StatelessWidget {
+class _CoachExplanationCard extends StatefulWidget {
   const _CoachExplanationCard({
     required this.move,
     required this.explanation,
@@ -2185,6 +2351,8 @@ class _CoachExplanationCard extends StatelessWidget {
     required this.showWhySans,
     required this.hasBestMove,
     required this.repertoireMatch,
+    this.whatIfState,
+    this.onExitWhatIf,
     required this.onStartShowWhy,
     required this.onStartShowBest,
     required this.onShowWhyBack,
@@ -2192,6 +2360,8 @@ class _CoachExplanationCard extends StatelessWidget {
     required this.onShowWhyReplay,
     required this.onExitShowWhy,
     required this.onToggleSpeak,
+    this.onStepPrev,
+    this.onStepNext,
   });
 
   final AnalyzedMove move;
@@ -2214,6 +2384,8 @@ class _CoachExplanationCard extends StatelessWidget {
   final List<String> showWhySans;
   final bool hasBestMove;
   final ({String status, String? lineName, String? expectedSan})? repertoireMatch;
+  final WhatIfState? whatIfState;
+  final VoidCallback? onExitWhatIf;
   final VoidCallback? onStartShowWhy;
   final VoidCallback? onStartShowBest;
   final VoidCallback? onShowWhyBack;
@@ -2221,184 +2393,307 @@ class _CoachExplanationCard extends StatelessWidget {
   final VoidCallback? onShowWhyReplay;
   final VoidCallback onExitShowWhy;
   final VoidCallback onToggleSpeak;
+  final VoidCallback? onStepPrev;
+  final VoidCallback? onStepNext;
+
+  @override
+  State<_CoachExplanationCard> createState() => _CoachExplanationCardState();
+
+  static String? _computeBestSan(AnalyzedMove move) {
+    final bestUci = move.bestMoveUci;
+    if (bestUci == null) return null;
+    try {
+      final Position pos = Chess.fromSetup(Setup.parseFen(move.fenBefore));
+      if (isSameMove(pos, bestUci, move.uci)) return null;
+      final parsed = Move.parse(bestUci);
+      if (parsed == null) return bestUci;
+      final norm = parsed is NormalMove ? pos.normalizeMove(parsed) : parsed;
+      if (!pos.isLegal(norm)) return bestUci;
+      final (_, san) = pos.makeSan(norm);
+      return san;
+    } catch (_) {
+      return bestUci == move.uci ? null : bestUci;
+    }
+  }
+}
+
+class _CoachExplanationCardState extends State<_CoachExplanationCard> {
+  double _dragAccumDx = 0.0;
 
   @override
   Widget build(BuildContext context) {
+    final move = widget.move;
+    final explanation = widget.explanation;
+    final s = widget.s;
+    final isAr = widget.isAr;
+    final reg = widget.reg;
+    final withheld = widget.withheld;
+    final isSpeaking = widget.isSpeaking;
+    final narrationCaption = widget.narrationCaption;
+    final inShowWhy = widget.inShowWhy;
+    final showWhyLoading = widget.showWhyLoading;
+    final showWhyStep = widget.showWhyStep;
+    final showWhySans = widget.showWhySans;
+    final hasBestMove = widget.hasBestMove;
+    final repertoireMatch = widget.repertoireMatch;
+    final onStartShowWhy = widget.onStartShowWhy;
+    final onStartShowBest = widget.onStartShowBest;
+    final onShowWhyBack = widget.onShowWhyBack;
+    final onShowWhyNext = widget.onShowWhyNext;
+    final onExitShowWhy = widget.onExitShowWhy;
+    final onToggleSpeak = widget.onToggleSpeak;
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final cls = move.classification;
-    // A book/best/brilliant move needs no "Best: X" alternative — showing one
-    // next to a "book move" verdict reads as a contradiction.
     final bestSan = (cls == MoveClassification.book ||
             cls == MoveClassification.best ||
+            cls == MoveClassification.great ||
             cls == MoveClassification.brilliant)
         ? null
-        : _computeBestSan(move);
+        : _CoachExplanationCard._computeBestSan(move);
     final isError = move.isError;
     final neutral = Theme.of(context).hintColor;
     final badgeColor = withheld ? neutral : cls.color;
+    final verdictTextColor = withheld ? neutral : cls.textColor(isDark);
     final label = s.classificationLabel(cls.key);
+    final normCaption = (narrationCaption ?? '').trim();
+    final normExp = explanation.trim();
+    final showNarrationCaption = isSpeaking &&
+        normCaption.isNotEmpty &&
+        normCaption != normExp &&
+        !normExp.contains(normCaption);
+
     Widget link(String text, VoidCallback? onTap, {Key? key}) => TextButton(
           key: key,
           onPressed: onTap,
           style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            minimumSize: const Size(0, 30),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            minimumSize: const Size(48, 48),
           ),
           child: Text(text, style: const TextStyle(fontSize: 12.5)),
         );
 
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: badgeColor.withValues(alpha: 0.45)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (!withheld) ...[
-                CircleAvatar(
-                  radius: 13,
-                  backgroundColor: badgeColor,
-                  child: Text(
-                    cls.symbol,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Container(
-                    padding: withheld
-                        ? EdgeInsets.zero
-                        : const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                    decoration: withheld
-                        ? null
-                        : BoxDecoration(
-                            color: badgeColor.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+
+    return GestureDetector(
+      key: const ValueKey('review_coach_swipe_card'),
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => _dragAccumDx = 0.0,
+      onHorizontalDragUpdate: (details) {
+        _dragAccumDx += details.delta.dx;
+        const threshold = 36.0;
+        if (_dragAccumDx.abs() >= threshold) {
+          final draggedRight = _dragAccumDx > 0;
+          _dragAccumDx = 0.0;
+          // In RTL swiping right advances to next move; in LTR swiping left advances.
+          final stepForward = isRtl ? draggedRight : !draggedRight;
+          if (stepForward) {
+            if (widget.onStepNext != null) {
+              appHapticFromContext(context, AppHapticKind.selection);
+              widget.onStepNext!();
+            }
+          } else {
+            if (widget.onStepPrev != null) {
+              appHapticFromContext(context, AppHapticKind.selection);
+              widget.onStepPrev!();
+            }
+          }
+        }
+      },
+      onHorizontalDragEnd: (_) => _dragAccumDx = 0.0,
+      child: Card(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: badgeColor.withValues(alpha: 0.45)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (!withheld) ...[
+                  CircleAvatar(
+                    radius: 13,
+                    backgroundColor: badgeColor,
                     child: Text(
-                      // A withheld verdict is said in the sentence below,
-                      // never as a label.
-                      withheld
-                          ? (isAr ? AppStrings.bidiLtr(move.san) : move.san)
-                          : '${isAr ? AppStrings.bidiLtr(move.san) : move.san} — $label',
-                      key: const ValueKey('review-verdict-label'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: badgeColor,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                if (bestSan != null)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 4),
-                    child: Text(
-                      '${s.bestMoveLabel}: ${isAr ? AppStrings.bidiLtr(bestSan) : bestSan}',
+                      cls.symbol,
                       style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.emerald,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
                       ),
                     ),
                   ),
-                if (voiceEnabled)
+                  const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: Container(
+                      padding: withheld
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                      decoration: withheld
+                          ? null
+                          : BoxDecoration(
+                              color: badgeColor.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                      child: Text(
+                        withheld
+                            ? (isAr ? AppStrings.bidiLtr(move.san) : move.san)
+                            : '${isAr ? AppStrings.bidiLtr(move.san) : move.san} — $label',
+                        key: const ValueKey('review-verdict-label'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: verdictTextColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  if (bestSan != null)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 4),
+                      child: Text(
+                        '${s.bestMoveLabel}: ${isAr ? AppStrings.bidiLtr(bestSan) : bestSan}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.emeraldText(isDark),
+                        ),
+                      ),
+                    ),
                   IconButton(
+                    key: const ValueKey('review_speak_on_demand_btn'),
                     tooltip: isSpeaking ? s.stopSpeaking : s.speakExplanation,
-                    visualDensity: VisualDensity.compact,
+                    constraints:
+                        const BoxConstraints(minWidth: 48, minHeight: 48),
                     onPressed: onToggleSpeak,
                     icon: Icon(
                       isSpeaking
                           ? Icons.stop_circle_rounded
                           : Icons.volume_up_rounded,
-                      color: isSpeaking ? AppColors.coral : AppColors.emerald,
-                    ),
-                  ),
-              ],
-            ),
-            if (repertoireMatch != null) ...[
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: (repertoireMatch!.status == 'theory'
-                          ? AppColors.emerald
-                          : AppColors.amber)
-                      .withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  repertoireMatch!.status == 'theory'
-                      ? (isAr
-                          ? '✓ نظريتك (${repertoireMatch!.lineName ?? ''})'
-                          : '✓ Your Theory (${repertoireMatch!.lineName ?? ''})')
-                      : (isAr
-                          ? 'لقد خرجت عمّا تعلّمته — المحفوظ كان ${repertoireMatch!.expectedSan}'
-                          : 'You deviated from what you learned — saved move: ${repertoireMatch!.expectedSan}'),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: repertoireMatch!.status == 'theory'
-                        ? AppColors.emerald
-                        : AppColors.amber,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 6),
-            Text(
-              explanation,
-              key: const ValueKey('review-explanation'),
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    height: 1.4,
-                    fontWeight: FontWeight.w500,
-                  ),
-            ),
-            if (isSpeaking &&
-                narrationCaption != null &&
-                narrationCaption!.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.record_voice_over_rounded,
-                    size: 16,
-                    color: AppColors.emerald,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      narrationCaption!,
-                      key: const ValueKey('review-narration-caption'),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontStyle: FontStyle.italic,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.emerald,
-                      ),
+                      color: isSpeaking
+                          ? AppColors.coralText(isDark)
+                          : AppColors.emeraldText(isDark),
                     ),
                   ),
                 ],
               ),
-            ],
+              if (widget.whatIfState != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? AppColors.darkSurfaceElevated
+                        : AppColors.lightSurfaceElevated,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.whatIfState!.verdict(isAr) ??
+                            (isAr
+                                ? 'جاري تحليل النقلة...'
+                                : 'Evaluating branch...'),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (widget.onExitWhatIf != null) ...[
+                        const SizedBox(height: 6),
+                        WhatIfReturnPill(
+                          isArabic: isAr,
+                          compact: true,
+                          onPressed: widget.onExitWhatIf!,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              if (repertoireMatch != null) ...[
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (repertoireMatch.status == 'theory'
+                            ? AppColors.emerald
+                            : AppColors.amber)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    repertoireMatch.status == 'theory'
+                        ? (isAr
+                            ? '✓ نظريتك (${repertoireMatch.lineName ?? ''})'
+                            : '✓ Your Theory (${repertoireMatch.lineName ?? ''})')
+                        : (isAr
+                            ? 'لقد خرجت عمّا تعلّمته — المحفوظ كان ${repertoireMatch.expectedSan}'
+                            : 'You deviated from what you learned — saved move: ${repertoireMatch.expectedSan}'),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: repertoireMatch.status == 'theory'
+                          ? AppColors.emeraldText(isDark)
+                          : AppColors.amberText(isDark),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                explanation,
+                key: const ValueKey('review-explanation'),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      height: 1.4,
+                      fontWeight: FontWeight.w500,
+                    ),
+              ),
+              if (showNarrationCaption) ...[
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.record_voice_over_rounded,
+                      size: 16,
+                      color: AppColors.emeraldText(isDark),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        normCaption,
+                        key: const ValueKey('review-narration-caption'),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontStyle: FontStyle.italic,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.emeraldText(isDark),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             if (inShowWhy) ...[
               const SizedBox(height: 6),
               Text(
@@ -2436,198 +2731,6 @@ class _CoachExplanationCard extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-
-  static String? _computeBestSan(AnalyzedMove move) {
-    final bestUci = move.bestMoveUci;
-    if (bestUci == null) return null;
-    try {
-      final Position pos = Chess.fromSetup(Setup.parseFen(move.fenBefore));
-      if (isSameMove(pos, bestUci, move.uci)) return null;
-      final parsed = Move.parse(bestUci);
-      if (parsed == null) return bestUci;
-      final norm = parsed is NormalMove ? pos.normalizeMove(parsed) : parsed;
-      if (!pos.isLegal(norm)) return bestUci;
-      final (_, san) = pos.makeSan(norm);
-      return san;
-    } catch (_) {
-      return bestUci == move.uci ? null : bestUci;
-    }
-  }
-}
-
-class _MultiPvEngineCard extends StatelessWidget {
-  const _MultiPvEngineCard({
-    required this.s,
-    required this.isLoading,
-    required this.isCloud,
-    required this.depth,
-    required this.lines,
-    required this.onRefresh,
-  });
-
-  final AppStrings s;
-  final bool isLoading;
-  final bool isCloud;
-  final int depth;
-  final List<_MultiPvDisplayLine> lines;
-  final VoidCallback onRefresh;
-
-  Color _scoreColor(_MultiPvDisplayLine line) {
-    if (line.mate != null) {
-      return line.mate! >= 0 ? AppColors.emerald : AppColors.coral;
-    }
-    final cp = line.cp ?? 0;
-    if (cp >= 50) return AppColors.emerald;
-    if (cp <= -50) return AppColors.coral;
-    return AppColors.amber;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final badgeColor = isCloud ? AppColors.emerald : AppColors.sky;
-
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: (isCloud ? AppColors.emerald : theme.dividerColor).withValues(
-            alpha: isCloud ? 0.45 : 0.9,
-          ),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  isCloud ? Icons.cloud_done_rounded : Icons.memory_rounded,
-                  size: 16,
-                  color: badgeColor,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    s.topEngineLines,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                if (depth > 0) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: badgeColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: badgeColor.withValues(alpha: 0.4),
-                      ),
-                    ),
-                    child: Text(
-                      isCloud
-                          ? '${s.cloudEvalBadge} • ${s.depthLabel} $depth'
-                          : '${s.depthLabel} $depth',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: badgeColor,
-                      ),
-                    ),
-                  ),
-                ],
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: s.analyzeNow,
-                  onPressed: isLoading ? null : onRefresh,
-                  icon: const Icon(Icons.refresh_rounded, size: 17),
-                ),
-              ],
-            ),
-            if (isLoading) ...[
-              const SizedBox(height: 6),
-              const LinearProgressIndicator(minHeight: 2),
-            ],
-            if (lines.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              for (var i = 0; i < lines.length; i++) ...[
-                Padding(
-                  padding: EdgeInsets.only(bottom: i < lines.length - 1 ? 5 : 0),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 20,
-                        height: 20,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: theme.dividerColor.withValues(alpha: 0.35),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          '${lines[i].rank}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        constraints: const BoxConstraints(minWidth: 48),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
-                        ),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: _scoreColor(lines[i]).withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        child: Text(
-                          lines[i].score,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: _scoreColor(lines[i]),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Text(
-                            lines[i].pvText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ],
-        ),
       ),
     );
   }
@@ -2821,7 +2924,7 @@ class _RetryMistakesSheetState extends ConsumerState<_RetryMistakesSheet> {
               reservedHorizontal: 28,
               reservedVertical: 290,
               maxPhoneSize: 420,
-              maxTabletSize: 560,
+              maxTabletSize: 640,
             );
 
             Widget buildBoard() => ChessBoardWrapper(

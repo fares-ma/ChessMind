@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import json
 import chess
@@ -29,7 +30,7 @@ class SyzygyService:
             )
 
         fk = fen_4_key(board.fen())
-        cached_raw = self._db.get_syzygy_cache(fk)
+        cached_raw = await asyncio.to_thread(self._db.get_syzygy_cache, fk)
         if cached_raw is not None:
             data = json.loads(cached_raw)
             data["cached"] = True
@@ -113,5 +114,5 @@ class SyzygyService:
             cached=False,
         )
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self._db.put_syzygy_cache(fk, out.model_dump_json(), now_iso)
+        await asyncio.to_thread(self._db.put_syzygy_cache, fk, out.model_dump_json(), now_iso)
         return out

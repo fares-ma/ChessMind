@@ -36,6 +36,7 @@ class ChessMindBrandLogo extends ConsumerWidget {
           width: size,
           height: size,
           fit: BoxFit.contain,
+          excludeFromSemantics: true,
         ),
       );
     }
@@ -55,6 +56,7 @@ class ChessMindBrandLogo extends ConsumerWidget {
       child: SvgPicture.asset(
         'assets/branding/chessmind_mark_foreground.svg',
         fit: BoxFit.contain,
+        excludeFromSemantics: true,
       ),
     );
   }
@@ -90,6 +92,7 @@ class MoveQualityBadge extends StatelessWidget {
       width: size,
       height: size,
       fit: BoxFit.contain,
+      semanticsLabel: clean,
     );
   }
 }
@@ -112,52 +115,19 @@ class LotusPathMascot extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  accentColor.withValues(alpha: isDark ? 0.30 : 0.20),
-                  accentColor.withValues(alpha: 0.0),
-                ],
-              ),
-            ),
+      child: Center(
+        child: Opacity(
+          opacity: isDark ? 0.18 : 0.22,
+          child: SvgPicture.asset(
+            isDark
+                ? 'assets/branding/chessmind_mark_foreground.svg'
+                : 'assets/branding/chessmind_mark_foreground_dark.svg',
+            width: size * 0.54,
+            height: size * 0.54,
+            fit: BoxFit.contain,
+            excludeFromSemantics: true,
           ),
-          Container(
-            width: size * 0.72,
-            height: size * 0.72,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFFF7F8FA),
-              border: Border.all(
-                color: accentColor.withValues(alpha: 0.75),
-                width: 2.0,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: accentColor.withValues(alpha: isDark ? 0.38 : 0.22),
-                  blurRadius: 16,
-                  spreadRadius: 1,
-                ),
-              ],
-            ),
-            child: ClipOval(
-              child: Center(
-                child: SvgPicture.asset(
-                  'assets/branding/chessmind_mark_foreground_dark.svg',
-                  width: size * 0.48,
-                  height: size * 0.48,
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -198,6 +168,7 @@ class LotusMoveClassCircle extends StatelessWidget {
           size: size * 0.60,
         ),
       MoveClassification.brilliant ||
+      MoveClassification.great ||
       MoveClassification.inaccuracy ||
       MoveClassification.blunder =>
         Text(
@@ -205,23 +176,26 @@ class LotusMoveClassCircle extends StatelessWidget {
           style: TextStyle(
             color: Colors.white,
             fontWeight: FontWeight.w800,
-            fontSize: classification == MoveClassification.blunder
-                ? size * 0.46
+            fontSize: (classification == MoveClassification.blunder ||
+                    classification == MoveClassification.brilliant)
+                ? size * 0.44
                 : size * 0.56,
             height: 1.0,
           ),
         ),
     };
 
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: classification.color,
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: classification.color,
+        ),
+        child: inner,
       ),
-      child: inner,
     );
   }
 }

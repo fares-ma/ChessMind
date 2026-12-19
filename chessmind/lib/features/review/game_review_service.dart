@@ -14,18 +14,39 @@ import '../../data/binary_opening_book.dart';
 import '../../data/eco_database_loader.dart';
 import '../../data/openings_data.dart';
 import '../../data/sample_games_data.dart';
+import '../account/closed_loop_trainer_service.dart';
 import '../account/guided_coach_plan.dart';
 import '../openings/openings_controller.dart';
+import 'review_cache_store.dart';
 import 'review_confidence.dart';
 
+/// Lightweight evaluation snapshot captured silently during Play vs Bot for
+/// instant 0ms post-game summary construction.
+class PlyEvalSnapshot {
+  const PlyEvalSnapshot({
+    required this.ply,
+    required this.evalBefore,
+    required this.evalAfter,
+    this.secondGapCp,
+    this.secondUci,
+  });
+
+  final int ply; // 1-based ply index
+  final EngineEvaluation evalBefore;
+  final EngineEvaluation evalAfter;
+  final int? secondGapCp;
+  final String? secondUci;
+}
+
 enum MoveClassification {
-  brilliant('brilliant', '!', Color(0xFF3B82F6)),
-  best('best', '★', Color(0xFF22C55E)),
-  book('book', 'B', Color(0xFFFF6A00)),
-  good('good', '✓', Color(0xFF4BBA3A)),
-  inaccuracy('inaccuracy', '?', Color(0xFFF59E0B)),
-  mistake('mistake', '✕', Color(0xFFFB923C)),
-  blunder('blunder', '??', Color(0xFFEF4444));
+  brilliant('brilliant', '!!', Color(0xFF1D4ED8)),
+  great('great', '!', Color(0xFF0369A1)),
+  best('best', '★', Color(0xFF15803D)),
+  book('book', 'B', Color(0xFFC2410C)),
+  good('good', '✓', Color(0xFF2E7D32)),
+  inaccuracy('inaccuracy', '?', Color(0xFFB45309)),
+  mistake('mistake', '✕', Color(0xFFC2410C)),
+  blunder('blunder', '??', Color(0xFFB91C1C));
 
   const MoveClassification(this.key, this.symbol, this.color);
 
@@ -33,9 +54,15 @@ enum MoveClassification {
   final String symbol;
   final Color color;
 
+  Color textColor(bool isDark) => AppColors.ensureForegroundContrast(
+        color,
+        isDark ? AppColors.darkSurface : AppColors.lightSurface,
+      );
+
   String lotusLabel(bool isArabic) => switch (this) {
     MoveClassification.book => isArabic ? 'نقلة افتتاحية' : 'Book Move',
     MoveClassification.brilliant => isArabic ? 'نقلة عبقرية' : 'Brilliant',
+    MoveClassification.great => isArabic ? 'نقلة حاسمة' : 'Great Move',
     MoveClassification.best => isArabic ? 'الأفضل' : 'Best Move',
     MoveClassification.good => isArabic ? 'نقلة جيدة' : 'Good Move',
     MoveClassification.inaccuracy => isArabic ? 'غير دقيقة' : 'Inaccuracy',
@@ -414,7 +441,7 @@ class ReviewState {
   Position get displayedPosition {
     final rep = report;
     if (rep == null) return Chess.initial;
-    if (selectedPly <= 0) {
+    if (selectedPly <= 0 || rep.moves.isEmpty) {
       return Chess.fromSetup(Setup.parseFen(rep.initialFen));
     }
     final idx = (selectedPly - 1).clamp(0, rep.moves.length - 1);
@@ -432,7 +459,7 @@ class ReviewState {
   EngineEvaluation get currentEval {
     final rep = report;
     if (rep == null) return const EngineEvaluation(centipawns: 20);
-    if (selectedPly <= 0) return rep.initialEval;
+    if (selectedPly <= 0 || rep.moves.isEmpty) return rep.initialEval;
     return rep.moves[(selectedPly - 1).clamp(0, rep.moves.length - 1)].evalAfter;
   }
 
@@ -563,6 +590,7 @@ class GameReviewService {
     String? secondBestUci,
     int? secondBestGapCp,
     bool isChess960 = false,
+    int minReliableDepth = ReviewConfidence.kMinReliableDepth,
   }) {
     final depth = math.min(evalBefore.depth, evalAfter.depth);
     // A mate found inside the horizon is exact even in a shallow search.
@@ -599,6 +627,7 @@ class GameReviewService {
       playedIsSecondBest: playedIsSecond,
       secondBestGapCp: secondBestGapCp,
       mateProven: mateProven,
+      minReliableDepth: minReliableDepth,
     );
   }
 
@@ -625,6 +654,13 @@ class GameReviewService {
       return MoveClassification.brilliant;
     }
     if (ply <= 4 && centipawnLoss <= 30) return MoveClassification.book;
+    if (isBestMove &&
+        ply > 6 &&
+        !isBookMove &&
+        secondBestGapCp != null &&
+        secondBestGapCp >= 180) {
+      return MoveClassification.great;
+    }
     if (isBestMove || centipawnLoss <= 15) return MoveClassification.best;
     if (centipawnLoss <= 45) return MoveClassification.good;
     if (centipawnLoss <= 110) return MoveClassification.inaccuracy;
@@ -948,6 +984,9 @@ class GameReviewService {
         secondBestUci: secondUcis[i],
         secondBestGapCp: gapCp,
         isChess960: parsed.isChess960,
+        minReliableDepth: engine.isNativeStockfish
+            ? ReviewConfidence.kMinReliableDepth
+            : 3,
       );
 
       analyzed.add(
@@ -1043,6 +1082,169 @@ class GameReviewService {
     );
   }
 
+  /// Builds a complete [GameReviewReport] immediately (< 5ms) from silent
+  /// [PlyEvalSnapshot]s recorded during Play vs Bot, falling back to a calm
+  /// neutral evaluation for any unrecorded ply.
+  static Future<GameReviewReport?> buildReportFromSnapshots({
+    required String pgn,
+    required List<PlyEvalSnapshot> snapshots,
+    Side? userSide,
+    int? userRating,
+    int? opponentRating,
+    String? openingName,
+    int minReliableDepth = 3,
+  }) async {
+    final parsed = parsePgnMoves(pgn);
+    if (parsed == null || parsed.plies.isEmpty) return null;
+
+    final byPly = <int, PlyEvalSnapshot>{
+      for (final s in snapshots) s.ply: s,
+    };
+    final total = parsed.plies.length;
+    final analyzed = <AnalyzedMove>[];
+    final whiteAccs = <double>[];
+    final blackAccs = <double>[];
+    EngineEvaluation? lastKnownEval;
+
+    for (var i = 0; i < total; i++) {
+      final plyIdx = i + 1;
+      final ply = parsed.plies[i];
+      final snap = byPly[plyIdx];
+      final evalBefore = snap?.evalBefore ??
+          lastKnownEval ??
+          const EngineEvaluation(centipawns: 20, depth: 0);
+      final evalAfter = snap?.evalAfter ?? evalBefore;
+      lastKnownEval = evalAfter;
+
+      final gapCp = snap?.secondGapCp;
+      final secondUci = snap?.secondUci;
+      final beforeScore = evalBefore.effectiveCentipawns();
+      final afterScore = evalAfter.effectiveCentipawns();
+      final rawLoss = ply.side == Side.white
+          ? (beforeScore - afterScore)
+          : (afterScore - beforeScore);
+      final cpl = snap == null ? 0 : math.max(0, rawLoss);
+      final winDrop = snap == null
+          ? 0.0
+          : math.max(0.0, _winPct(evalBefore, ply.side) - _winPct(evalAfter, ply.side));
+      final acc = _moveAccuracyFromWinDrop(winDrop);
+      if (ply.side == Side.white) {
+        whiteAccs.add(acc);
+      } else {
+        blackAccs.add(acc);
+      }
+
+      final playedUci = ply.move.uci;
+      final bestUci = evalBefore.bestMoveUci;
+      final isBest = snap != null &&
+          isSameMove(
+            ply.posBefore,
+            bestUci,
+            playedUci,
+            isChess960: parsed.isChess960,
+          );
+      final gaveMate = ply.san.endsWith('#');
+      final cls = classify(
+        ply: plyIdx,
+        centipawnLoss: cpl,
+        isBestMove: isBest,
+        gaveMate: gaveMate,
+        winDrop: winDrop,
+        secondBestGapCp: gapCp,
+        isSacrifice: isMaterialSacrifice(ply.posBefore, ply.move),
+      );
+      final confidence = assessConfidence(
+        classification: cls,
+        posBefore: ply.posBefore,
+        playedUci: playedUci,
+        mover: ply.side,
+        centipawnLoss: cpl,
+        evalBefore: evalBefore,
+        evalAfter: evalAfter,
+        secondBestUci: secondUci,
+        secondBestGapCp: gapCp,
+        isChess960: parsed.isChess960,
+        minReliableDepth: minReliableDepth,
+      );
+      analyzed.add(
+        AnalyzedMove(
+          ply: plyIdx,
+          san: ply.san,
+          uci: playedUci,
+          move: ply.move,
+          fenBefore: ply.fenBefore,
+          fenAfter: ply.fenAfter,
+          moverSide: ply.side,
+          evalBefore: evalBefore,
+          evalAfter: evalAfter,
+          bestMoveUci: bestUci,
+          centipawnLoss: cpl,
+          classification: cls,
+          secondBestGapCp: gapCp,
+          isOnlyMove: isBest && (gapCp ?? 0) >= 220 && plyIdx > 6,
+          secondBestUci: secondUci,
+          confidence: confidence,
+        ),
+      );
+    }
+
+    double avg(List<double> v) =>
+        v.isEmpty ? 0.0 : (v.reduce((a, b) => a + b) / v.length).clamp(0.0, 100.0);
+    final whiteAcc = avg(whiteAccs);
+    final blackAcc = avg(blackAccs);
+    final effUserSide = userSide ?? Side.white;
+    return GameReviewReport(
+      whiteName: parsed.white,
+      blackName: parsed.black,
+      result: parsed.result,
+      initialFen: parsed.initialFen,
+      initialEval: analyzed.first.evalBefore,
+      moves: analyzed,
+      whiteAccuracy: whiteAcc,
+      blackAccuracy: blackAcc,
+      estimatedWhiteElo: estimatePerformanceElo(
+        accuracy: whiteAcc,
+        blunders: analyzed
+            .where((m) =>
+                m.moverSide == Side.white &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.blunder)
+            .length,
+        mistakes: analyzed
+            .where((m) =>
+                m.moverSide == Side.white &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.mistake)
+            .length,
+      ),
+      estimatedBlackElo: estimatePerformanceElo(
+        accuracy: blackAcc,
+        blunders: analyzed
+            .where((m) =>
+                m.moverSide == Side.black &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.blunder)
+            .length,
+        mistakes: analyzed
+            .where((m) =>
+                m.moverSide == Side.black &&
+                !m.verdictWithheld &&
+                m.classification == MoveClassification.mistake)
+            .length,
+      ),
+      highlights: _extractHighlights(analyzed),
+      badges: _computeBadges(
+        result: parsed.result,
+        totalPlies: total,
+        userSide: effUserSide,
+        userAccuracy: effUserSide == Side.white ? whiteAcc : blackAcc,
+        userRating: userRating,
+        opponentRating: opponentRating,
+      ),
+      openingName: openingName ?? parsed.openingName,
+    );
+  }
+
   /// Hydrates a full [GameReviewReport] from a remote `/v1/engine/game` response
   /// and caches ply evaluations in the local Rust Zobrist table.
   static GameReviewReport fromServerReport(
@@ -1102,6 +1304,7 @@ class GameReviewService {
       final cls = switch (p.classification) {
         'book' => MoveClassification.book,
         'brilliant' => MoveClassification.brilliant,
+        'great' => MoveClassification.great,
         'best' => MoveClassification.best,
         'good' => MoveClassification.good,
         'inaccuracy' => MoveClassification.inaccuracy,
@@ -1239,14 +1442,20 @@ class GameReviewService {
     );
   }
 
+  /// Extracts up to 3 key game moments (only move, turning point, checkmate).
+  static List<GameHighlight> extractHighlights(List<AnalyzedMove> moves) =>
+      _extractHighlights(moves);
+
   static List<GameHighlight> _extractHighlights(List<AnalyzedMove> moves) {
     final highlights = <GameHighlight>[];
     final usedPlies = <int>{};
 
-    // 1) Brilliant / Only Move highlight
+    // 1) Brilliant / Great / Only Move highlight
     for (final m in moves) {
       if (m.verdictWithheld) continue;
-      if (m.isOnlyMove || m.classification == MoveClassification.brilliant) {
+      if (m.isOnlyMove ||
+          m.classification == MoveClassification.brilliant ||
+          m.classification == MoveClassification.great) {
         usedPlies.add(m.ply);
         highlights.add(
           GameHighlight(
@@ -1258,7 +1467,7 @@ class GameReviewService {
             moverSide: m.moverSide,
             titleAr: m.san.endsWith('#') ? 'كش مات الحسم' : 'النقلة الوحيدة (!)',
             titleEn: m.san.endsWith('#') ? 'Checkmate Finish' : 'Only Move (!)',
-            subtitleAr: 'نقلة ${m.san} حافظت على التفوق الحاسم',
+            subtitleAr: 'نقلة \u2066${m.san}\u2069 حافظت على التفوق الحاسم',
             subtitleEn: '${m.san} found the sole winning continuation',
           ),
         );
@@ -1294,7 +1503,7 @@ class GameReviewService {
           titleAr: isBlunder ? 'نقطة التحوّل (غلطة)' : 'نقطة التحوّل الحاسمة',
           titleEn: isBlunder ? 'Decisive Mistake' : 'Turning Point',
           subtitleAr:
-              'نقلة ${maxSwingMove.san} قلبت فرص الفوز بنسبة ${maxSwing.round()}%',
+              'نقلة \u2066${maxSwingMove.san}\u2069 قلبت فرص الفوز بنسبة ${maxSwing.round()}%',
           subtitleEn:
               '${maxSwingMove.san} shifted win chances by ${maxSwing.round()}%',
         ),
@@ -1315,7 +1524,7 @@ class GameReviewService {
           moverSide: m.moverSide,
           titleAr: 'كش مات النهاية',
           titleEn: 'Checkmate Finish',
-          subtitleAr: 'حُسمت المباراة بنقلة ${m.san}',
+          subtitleAr: 'حُسمت المباراة بنقلة \u2066${m.san}\u2069',
           subtitleEn: 'Game sealed cleanly with ${m.san}',
         ),
       );
@@ -1373,7 +1582,28 @@ class ReviewController extends Notifier<ReviewState> {
     state = state.copyWith(pgnInput: pgn, clearError: true);
   }
 
-  Future<void> analyzePgn(String pgn) async {
+  Future<void> analyzePgn(
+    String pgn, {
+    bool forceReanalyze = false,
+    int? initialPly,
+    Side userSide = Side.white,
+  }) async {
+    if (!forceReanalyze) {
+      final cached = ref.read(reviewCacheStoreProvider).get(pgn);
+      if (cached != null) {
+        final maxPly = cached.moves.length;
+        state = state.copyWith(
+          pgnInput: pgn,
+          report: cached,
+          selectedPly: (initialPly ?? 0).clamp(0, maxPly),
+          isAnalyzing: false,
+          analyzedCount: maxPly,
+          totalPlies: maxPly,
+          clearError: true,
+        );
+        return;
+      }
+    }
     final token = ++_analysisToken;
     final parsed = GameReviewService.parsePgnMoves(pgn);
     if (parsed == null) {
@@ -1427,12 +1657,18 @@ class ReviewController extends Notifier<ReviewState> {
               final report = GameReviewService.fromServerReport(
                 cloudRes.data!,
                 pgn: pgn,
+                userSide: userSide,
                 userRepertoireByFenKey: repLookup,
                 userRating: userRating,
               );
+              ref.read(reviewCacheStoreProvider).put(pgn, report);
+              ref.read(closedLoopTrainerServiceProvider).processReviewedGame(
+                    report: report,
+                    userSide: userSide,
+                  );
               state = state.copyWith(
                 report: report,
-                selectedPly: 0,
+                selectedPly: (initialPly ?? 0).clamp(0, report.moves.length),
                 isAnalyzing: false,
               );
               ref.read(guidedChainProgressProvider.notifier).markDone('review_game');
@@ -1446,9 +1682,10 @@ class ReviewController extends Notifier<ReviewState> {
       final report = await GameReviewService.analyzePgn(
         pgn: pgn,
         engine: engine,
-        depth: engine.isNativeStockfish ? 10 : 2,
-        moveTimeMs: engine.isNativeStockfish ? 160 : null,
+        depth: engine.isNativeStockfish ? 10 : 4,
+        moveTimeMs: engine.isNativeStockfish ? 160 : 95,
         isCancelled: () => token != _analysisToken,
+        userSide: userSide,
         userRepertoireByFenKey: repLookup,
         userRating: userRating,
         onProgress: (done, total) {
@@ -1458,16 +1695,29 @@ class ReviewController extends Notifier<ReviewState> {
         },
       );
       if (!_disposed && token == _analysisToken) {
+        ref.read(reviewCacheStoreProvider).put(pgn, report);
+        ref.read(closedLoopTrainerServiceProvider).processReviewedGame(
+              report: report,
+              userSide: userSide,
+            );
         state = state.copyWith(
           report: report,
-          selectedPly: 0,
+          selectedPly: (initialPly ?? 0).clamp(0, report.moves.length),
           isAnalyzing: false,
         );
         ref.read(guidedChainProgressProvider.notifier).markDone('review_game');
       }
-    } catch (_) {
-      if (token == _analysisToken) {
+    } on FormatException {
+      if (!_disposed && token == _analysisToken) {
         state = state.copyWith(isAnalyzing: false, errorKey: 'invalidPgn');
+      }
+    } on ArgumentError {
+      if (!_disposed && token == _analysisToken) {
+        state = state.copyWith(isAnalyzing: false, errorKey: 'invalidPgn');
+      }
+    } catch (_) {
+      if (!_disposed && token == _analysisToken) {
+        state = state.copyWith(isAnalyzing: false, errorKey: 'analysisFailed');
       }
     }
   }

@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../openings/openings_controller.dart';
+import '../openings/training/flash_session.dart';
 import '../puzzles/puzzles_controller.dart';
 import '../review/game_review_service.dart';
 import 'guided_coach_plan.dart';
@@ -51,6 +53,9 @@ class CoachReportScreen extends ConsumerWidget {
       case 'guided_lesson':
         if (context.mounted) context.go('/train');
       case 'weak_opening':
+        ref
+            .read(openingsControllerProvider.notifier)
+            .startSession(OpeningSessionMode.rehearse);
         if (context.mounted) context.push('/openings');
       default:
         if (context.mounted) context.go('/train');
@@ -187,7 +192,7 @@ class CoachReportScreen extends ConsumerWidget {
 
               // 3) Weaknesses (عيوبك)
               LotusSectionHeader(
-                title: isAr ? 'عيوبك (ما يجب إصلاحه الآن)' : 'What to work on',
+                title: isAr ? 'نقاط التحسين' : 'What to work on',
               ),
               LotusElevatedCard(
                 padding: const EdgeInsets.all(14),

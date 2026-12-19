@@ -142,7 +142,7 @@ class AppStrings {
       case 'pin':
         return isArabic ? 'التثبيت' : 'Pin';
       case 'skewer':
-        return isArabic ? 'السيخ' : 'Skewer';
+        return isArabic ? 'الطعن التكتيكي' : 'Skewer';
       case 'discoveredAttack':
         return isArabic ? 'هجوم مكشوف' : 'Discovered Attack';
       case 'sacrifice':
@@ -209,10 +209,10 @@ class AppStrings {
   String get explorerTab => isArabic ? 'الخطوط' : 'Variations';
   String get repertoireTab => isArabic ? 'الدورة' : 'Course';
   String get flashModeTab => isArabic ? 'تمرين' : 'Drill';
-  String get whiteRepertoire => isArabic ? 'ترسانة الأبيض' : 'White Repertoire';
-  String get blackRepertoire => isArabic ? 'ترسانة الأسود' : 'Black Repertoire';
-  String get addToRepertoire => isArabic ? 'أضف لترسانتي' : 'Add to Repertoire';
-  String get removeFromRepertoire => isArabic ? 'إزالة من ترسانتي' : 'Remove';
+  String get whiteRepertoire => isArabic ? 'افتتاحيات الأبيض' : 'White Repertoire';
+  String get blackRepertoire => isArabic ? 'افتتاحيات الأسود' : 'Black Repertoire';
+  String get addToRepertoire => isArabic ? 'أضف لافتتاحياتي' : 'Add to Repertoire';
+  String get removeFromRepertoire => isArabic ? 'إزالة من افتتاحياتي' : 'Remove';
   String get dueCardsLabel => isArabic ? 'بطاقات مستحقة اليوم' : 'Due Today';
   String get startFlashSession => isArabic ? 'ابدأ جلسة الفلاش' : 'Start Flash Session';
   String get noDueCards =>
@@ -305,12 +305,14 @@ class AppStrings {
     switch (key) {
       case 'brilliant':
         return isArabic ? 'نقلة عبقرية' : 'Brilliant Move';
+      case 'great':
+        return isArabic ? 'نقلة حاسمة' : 'Great Move';
       case 'best':
         return isArabic ? 'أفضل نقلة' : 'Best Move';
       case 'good':
         return isArabic ? 'نقلة جيدة' : 'Good Move';
       case 'book':
-        return isArabic ? 'نقلة نظرية' : 'Book Move';
+        return isArabic ? 'نقلة افتتاحية' : 'Book Move';
       case 'inaccuracy':
         return isArabic ? 'عدم دقة' : 'Inaccuracy';
       case 'mistake':
@@ -379,7 +381,7 @@ class AppStrings {
   String get lichessTokenHint => isArabic ? 'ألصق رمز lip_... المجاني من Lichess' : 'Paste free lip_... token from Lichess';
   String get cloudEvalEnabled => isArabic ? 'تقييم Lichess السحابي (عمق 40–60)' : 'Lichess Cloud Eval (Depth 40-60)';
   String get cloudEvalBadge => isArabic ? 'تقييم سحابي' : 'Cloud Eval';
-  String get topEngineLines => isArabic ? 'أفضل 3 خطوط للمحرك (Multi-PV)' : 'Top 3 Engine Lines (Multi-PV)';
+  String get topEngineLines => isArabic ? 'أفضل 3 نقلات مقترحة' : 'Top 3 Suggested Moves';
   String get depthLabel => isArabic ? 'عمق' : 'Depth';
   String get lichessDailyPuzzle => isArabic ? 'لغز Lichess اليومي المباشر' : 'Lichess Live Daily Puzzle';
   String get liveDailyBadge => isArabic ? 'مباشر' : 'Live';

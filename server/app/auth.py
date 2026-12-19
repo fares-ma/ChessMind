@@ -155,7 +155,7 @@ class AuthManager:
         self._ip_buckets: dict[str, deque[float]] = {}
 
     def _is_trusted_proxy(self, host: str) -> bool:
-        if host in self._trusted_proxies or host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        if host in self._trusted_proxies or host in ("127.0.0.1", "::1", "localhost"):
             return True
         try:
             addr = ipaddress.ip_address(host)
@@ -206,8 +206,6 @@ class AuthManager:
             for hop in reversed(valid_hops):
                 if not self._is_trusted_proxy(hop):
                     return hop
-            if valid_hops:
-                return valid_hops[0]
         return peer_host
 
     def check_ip_rate_limit(self, request: Request) -> str:

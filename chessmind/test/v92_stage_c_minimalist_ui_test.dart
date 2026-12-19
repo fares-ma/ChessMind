@@ -20,7 +20,7 @@ void main() {
       expect(AppColors.lightBg, const Color(0xFFF7F6F3));
       expect(AppColors.darkBg, const Color(0xFF0D1117));
       expect(AppColors.emerald, const Color(0xFF0F8A65));
-      expect(AppColors.emeraldNeon, const Color(0xFF10B981));
+      expect(AppColors.emeraldNeon, const Color(0xFF0F8A65));
       expect(AppAccentTheme.curated.length, 3);
       expect(const AppSettings().accentTheme, AppAccentTheme.lotusAtelier);
     });
@@ -122,13 +122,20 @@ void main() {
         await tester.tap(find.text('الافتتاحيات'));
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byKey(const ValueKey('lotus_intro_card')), findsNothing);
-        expect(find.byKey(const ValueKey('train_browse_openings_chip')), findsOneWidget);
+        expect(find.byKey(const ValueKey('openings_visual_add_card')), findsOneWidget);
 
         // Switch to Endgames subtab
         await tester.tap(find.text('نهايات'));
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byKey(const ValueKey('lotus_intro_card')), findsNothing);
-        expect(find.byKey(const ValueKey('train_browse_endgames_chip')), findsOneWidget);
+        expect(find.byKey(const ValueKey('train_browse_endgames_chip')), findsNothing);
+        expect(find.byKey(const ValueKey('train_review_endgames_chip')), findsNothing);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('endgames_too_easy_skip')),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.byKey(const ValueKey('endgames_too_easy_skip')), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

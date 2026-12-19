@@ -166,14 +166,18 @@ class PostGameService {
   /// Stable id of a game (its move list), so re-reviewing the same game
   /// replaces its statistics instead of counting it twice.
   static String gameKey(GameReviewReport report) {
+    // JS-safe dual 32-bit FNV-1a hash (avoids 64-bit integer literals that fail dart2js).
     final text = '${report.initialFen}|${report.moves.map((m) => m.uci).join(' ')}';
-    var h = 0xcbf29ce484222325;
-    const prime = 0x100000001b3;
+    var h1 = 0x811c9dc5;
+    var h2 = 0x01000193;
+    const prime = 0x01000193;
     for (final c in utf8.encode(text)) {
-      h ^= c;
-      h = (h * prime) & 0x7fffffffffffffff;
+      h1 ^= c;
+      h1 = (h1 * prime) & 0xffffffff;
+      h2 ^= (c + 0x9e) & 0xff;
+      h2 = (h2 * prime) & 0xffffffff;
     }
-    return 'g${h.toRadixString(36)}';
+    return 'g${h1.toRadixString(36)}${h2.toRadixString(36)}';
   }
 
   /// Pattern tags of every confident error of [side] in [report], computed

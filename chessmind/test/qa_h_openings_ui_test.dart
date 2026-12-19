@@ -60,6 +60,10 @@ void main() {
           find.byType(ListView).first,
           const Offset(0, -250),
         );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('openings_crushing_filter')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('openings_crushing_filter')));
         await tester.pumpAndSettle();
         final empty = find.textContaining(isAr ? 'لا توجد خطوط ساحقة' : 'No crushing lines');
@@ -73,11 +77,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(isAr ? 'خطوط ساحقة' : 'Crushing lines'), findsOneWidget);
         expect(find.text(isAr ? 'كش مات ليغال' : "Legal's Mate"), findsOneWidget);
-        await tester.tap(find.text(isAr ? 'تعلّم وأضف للترسانة' : 'Learn & add').first);
+        await tester.tap(find.text(isAr ? 'تعلّم وأضف لافتتاحياتي' : 'Learn & add').first);
         await tester.pumpAndSettle();
         // Learning the first crushing line starts immediately (guided step).
         expect(find.textContaining(isAr ? 'الخطوة 1/4' : 'step 1/4'), findsOneWidget);
-        await tester.ensureVisible(find.byKey(const ValueKey('openings_end_session')));
+        await tester.tap(find.byKey(const ValueKey('openings_drill_lines_btn')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('openings_end_session')));
         await tester.pumpAndSettle();
@@ -88,7 +92,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('openings_from_games_tile')));
         await tester.pumpAndSettle();
-        expect(find.text(isAr ? 'ترسانتي من مبارياتي' : 'My repertoire from my games'), findsWidgets);
+        expect(find.text(isAr ? 'افتتاحياتي من مبارياتي' : 'My repertoire from my games'), findsWidgets);
         expect(find.text(isAr ? 'استيراد مبارياتي' : 'Import my games'), findsOneWidget);
         await tester.tapAt(const Offset(10, 10));
         await tester.pumpAndSettle();
@@ -97,7 +101,7 @@ void main() {
         await tester.tap(find.text(isAr ? 'تمرين' : 'Drill'));
         await tester.pumpAndSettle();
         expect(find.text(isAr ? 'جديد 7' : 'NEW 7'), findsOneWidget);
-        expect(find.text(isAr ? 'متدرَّب 0' : 'TRAINED 0'), findsOneWidget);
+        expect(find.text(isAr ? 'مُتدرَّب 0' : 'TRAINED 0'), findsOneWidget);
         await tester.tap(find.text(isAr ? 'ابدأ جلسة الفلاش' : 'Start Flash Session'));
         await tester.pumpAndSettle();
         expect(find.textContaining(isAr ? 'الخطوة 1/4' : 'step 1/4'), findsOneWidget);

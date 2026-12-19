@@ -2,7 +2,6 @@ import 'package:chessmind/core/services/share_card_service.dart';
 import 'package:chessmind/core/storage/app_storage.dart';
 import 'package:chessmind/core/theme/app_theme.dart';
 import 'package:chessmind/core/widgets/session_summary_dialog.dart';
-import 'package:chessmind/core/widgets/starburst_celebration.dart';
 import 'package:chessmind/data/binary_opening_book.dart';
 import 'package:chessmind/data/opening_stats_loader.dart';
 import 'package:chessmind/features/openings/dynamic_opening_course_service.dart';
@@ -296,7 +295,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(StarburstCelebrationOverlay), findsOneWidget);
+      expect(find.byType(SessionSummaryDialog), findsOneWidget);
       expect(find.text('Lesson Completed!'), findsOneWidget);
       expect(tester.takeException(), isNull);
 

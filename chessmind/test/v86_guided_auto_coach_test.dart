@@ -140,7 +140,7 @@ void main() {
     // Verify zero duplicate logo on first Onboarding screen!
     // Minimal Lotus-style first screen: no duplicate logo (none at all).
     expect(find.byType(ChessMindBrandLogo), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('onboarding_primary')));
+    await tester.tap(find.byKey(const ValueKey('onboarding_skip_no_account')));
     await tester.pumpAndSettle();
 
     // Navigate via `اختبر مستواي` (which uses `context.go('/placement')`, an empty stack!)
@@ -215,6 +215,6 @@ void main() {
 
     expect(find.text('تقرير المدرب وخطة اليوم'), findsOneWidget);
     expect(find.text('مزاياك (نقاط القوة)'), findsOneWidget);
-    expect(find.text('عيوبك (ما يجب إصلاحه الآن)'), findsOneWidget);
+    expect(find.text('نقاط التحسين'), findsOneWidget);
   });
 }

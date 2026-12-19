@@ -32,6 +32,13 @@ class AppEditionConfig {
     defaultValue: true,
   );
 
+  /// Disabled by default for Google Play builds (Play policy forbids in-app APK sideloading).
+  /// Pass `--dart-define=ENABLE_APK_SELF_UPDATE=true` for direct sideload APK builds only.
+  static const bool enableApkSelfUpdate = bool.fromEnvironment(
+    'ENABLE_APK_SELF_UPDATE',
+    defaultValue: false,
+  );
+
   static String get slug => 'full';
 
   static String label(bool isArabic, {AppEdition? edition}) =>

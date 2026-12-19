@@ -5,9 +5,8 @@ import '../audio/chess_sound_service.dart';
 import '../storage/app_storage.dart';
 import '../theme/app_theme.dart';
 import '../../features/profile/ranks_and_badges.dart';
-import 'starburst_celebration.dart';
 
-/// Celebratory post-session summary modal (Lotus / MAUI SessionSummaryPage parity).
+/// Calm, single-card matte post-session summary modal.
 class SessionSummaryDialog extends ConsumerWidget {
   const SessionSummaryDialog({
     super.key,
@@ -89,142 +88,105 @@ class SessionSummaryDialog extends ConsumerWidget {
     final isAr = settings.isArabic;
     final stats = ref.watch(userStatsProvider);
     final forgivingStreak = stats.effectiveForgivingStreak;
-    final rank = rankForXp(stats.xp);
-    final progress = progressToNextRank(stats.xp);
-    final accentPrimary = Theme.of(context).colorScheme.primary;
+    final rankXp = effectiveRankXp(
+      xp: stats.xp,
+      calibratedElo: stats.placementEstimatedElo,
+    );
+    final rank = rankForXp(rankXp);
+    final progress = progressToNextRank(rankXp);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accentPrimary = theme.colorScheme.primary;
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final elevated =
+        isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
     final acc = accuracyPct ??
         (correctCount != null && totalCount != null && totalCount! > 0
             ? (correctCount! / totalCount!) * 100.0
             : null);
 
+    final summaryParts = <String>[
+      '+$xpEarned XP',
+      if (acc != null) '${isAr ? 'الدقة' : 'Accuracy'} ${acc.round()}%',
+      isAr ? 'السلسلة $forgivingStreak' : '$forgivingStreak-day streak',
+    ];
+
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: const BoxConstraints(maxWidth: 380),
         child: Padding(
           padding: const EdgeInsets.all(22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Lotus `light.json` + `star_burst.json`, re-implemented natively.
-              StarburstCelebrationOverlay(
-                size: 132,
-                enabled: !settings.reduceVisualEffects,
-                primaryColor: accentPrimary,
-                secondaryColor: const Color(0xFFFFC73F),
-                child: Container(
-                  width: 72,
-                  height: 72,
-                  // Flat accent disc (no gradient / glow).
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: accentPrimary,
-                  ),
-                  padding: const EdgeInsets.all(12),
-                  child: Image.asset(
-                    'assets/icons/badges/flame_new.webp',
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => Icon(
-                      Icons.local_fire_department_rounded,
-                      size: 38,
-                      color: Theme.of(context).colorScheme.onPrimary,
-                    ),
-                  ),
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accentPrimary.withValues(alpha: 0.14),
+                ),
+                child: Icon(
+                  Icons.check_rounded,
+                  size: 30,
+                  color: accentPrimary,
                 ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                isAr
-                    ? '$forgivingStreak يوم متتالي'
-                    : '$forgivingStreak Day Streak',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w900,
-                      color: accentPrimary,
-                    ),
-              ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 12),
               Text(
                 isAr ? titleAr : titleEn,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
               ),
               if ((isAr ? subtitleAr : subtitleEn) != null) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Text(
                   (isAr ? subtitleAr : subtitleEn)!,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).hintColor,
-                    fontSize: 13,
-                  ),
+                  style: TextStyle(color: muted, fontSize: 13),
                 ),
               ],
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: _MetricChip(
-                      icon: Icons.star_rounded,
-                      color: accentPrimary,
-                      value: '+$xpEarned XP',
-                      label: isAr ? 'خبرة مكتسبة' : 'XP Earned',
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (acc != null)
-                    Expanded(
-                      child: _MetricChip(
-                        icon: Icons.track_changes_rounded,
-                        color: accentPrimary,
-                        value: '${acc.round()}%',
-                        label: isAr ? 'الدقة' : 'Accuracy',
-                      ),
-                    ),
-                  if (acc != null) const SizedBox(width: 8),
-                  Expanded(
-                    child: _MetricChip(
-                      icon: Icons.local_fire_department_rounded,
-                      color: accentPrimary,
-                      value: '$forgivingStreak',
-                      label: isAr ? 'السلسلة' : 'Streak',
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              _WeeklyStreakDotsRow(
-                dailyActivity: stats.dailyActivity,
-                isAr: isAr,
-              ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.all(12),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
+                  color: elevated,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Theme.of(context).dividerColor),
                 ),
                 child: Column(
                   children: [
+                    Text(
+                      summaryParts.join('  ·  '),
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
-                        RankShieldEmblem(rank: rank, size: 32, active: true),
+                        RankShieldEmblem(rank: rank, size: 26, active: true),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             rank.title(isAr),
                             style: const TextStyle(
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
                             ),
                           ),
                         ),
                         Text(
-                          '${stats.xp} XP',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
+                          '$rankXp XP',
+                          style: TextStyle(
                             fontSize: 12,
+                            color: muted,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
@@ -234,7 +196,7 @@ class SessionSummaryDialog extends ConsumerWidget {
                       borderRadius: BorderRadius.circular(6),
                       child: LinearProgressIndicator(
                         value: progress,
-                        minHeight: 7,
+                        minHeight: 6,
                         valueColor: AlwaysStoppedAnimation(accentPrimary),
                       ),
                     ),
@@ -247,7 +209,7 @@ class SessionSummaryDialog extends ConsumerWidget {
                 child: FilledButton(
                   style: FilledButton.styleFrom(
                     backgroundColor: accentPrimary,
-                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                    foregroundColor: theme.colorScheme.onPrimary,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
@@ -260,139 +222,6 @@ class SessionSummaryDialog extends ConsumerWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _WeeklyStreakDotsRow extends StatelessWidget {
-  const _WeeklyStreakDotsRow({
-    required this.dailyActivity,
-    required this.isAr,
-  });
-
-  final Map<String, int> dailyActivity;
-  final bool isAr;
-
-  static String _weekdayShort(int weekday, bool isAr) {
-    if (isAr) {
-      return const ['ن', 'ث', 'ر', 'خ', 'ج', 'س', 'ح'][weekday - 1];
-    }
-    return const ['M', 'T', 'W', 'T', 'F', 'S', 'S'][weekday - 1];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final theme = Theme.of(context);
-    final accentPrimary = theme.colorScheme.primary;
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceElevated : const Color(0xFFF6F4F1),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: theme.dividerColor.withValues(alpha: 0.45),
-        ),
-      ),
-      child: Row(
-        children: List.generate(7, (i) {
-          final day = today.subtract(Duration(days: 6 - i));
-          final active = (dailyActivity[UserStats.dateKey(day)] ?? 0) > 0;
-          final isToday = i == 6;
-          return Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _weekdayShort(day.weekday, isAr),
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
-                    color: isToday
-                        ? accentPrimary
-                        : theme.hintColor,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: active
-                        ? accentPrimary
-                        : theme.dividerColor.withValues(alpha: 0.25),
-                    border: isToday && !active
-                        ? Border.all(
-                            color: accentPrimary,
-                            width: 1.5,
-                          )
-                        : null,
-                  ),
-                  child: active
-                      ? Icon(
-                          Icons.check_rounded,
-                          size: 15,
-                          color: theme.colorScheme.onPrimary,
-                        )
-                      : null,
-                ),
-              ],
-            ),
-          );
-        }),
-      ),
-    );
-  }
-}
-
-class _MetricChip extends StatelessWidget {
-  const _MetricChip({
-    required this.icon,
-    required this.color,
-    required this.value,
-    required this.label,
-  });
-
-  final IconData icon;
-  final Color color;
-  final String value;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Theme.of(context).dividerColor),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 13.5,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-          ),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              color: Theme.of(context).hintColor,
-            ),
-          ),
-        ],
       ),
     );
   }

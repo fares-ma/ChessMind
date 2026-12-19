@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/app_edition.dart';
 import '../../core/engine/chess_engine_service.dart';
@@ -15,6 +17,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_widgets.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../account/account_hub_screen.dart' show openChangePasswordDialog;
+import '../account/chess_accounts_service.dart';
 import '../account/connect_accounts_sheet.dart';
 import '../../core/audio/app_haptics.dart';
 import '../../core/audio/audio_mix.dart';
@@ -28,7 +32,11 @@ import 'board_style_picker.dart';
 /// Arabic & English terminology, zero developer jargon on the main surface,
 /// and all optional server / external AI fields tucked inside Advanced Settings.
 class SettingsScreen extends ConsumerWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.embedded = false});
+
+  /// When true, renders the scrollable body without wrapping in a nested
+  /// [Scaffold]/[AppBar] (used inside the unified 2-tab [AccountHubScreen]).
+  final bool embedded;
 
   String _maskToken(String token) {
     final trimmed = token.trim();
@@ -56,10 +64,14 @@ class SettingsScreen extends ConsumerWidget {
           content: TextField(
             controller: textCtrl,
             obscureText: hidden,
+            textDirection: TextDirection.ltr,
             decoration: InputDecoration(
               hintText: hintText,
               suffixIcon: obscureText
                   ? IconButton(
+                      tooltip: hidden
+                          ? (s.isArabic ? 'إظهار' : 'Show')
+                          : (s.isArabic ? 'إخفاء' : 'Hide'),
                       icon: Icon(
                         hidden
                             ? Icons.visibility_outlined
@@ -341,32 +353,19 @@ class SettingsScreen extends ConsumerWidget {
       ThemeMode.dark => 2,
     };
 
-    final connectedSummary = [
-      if (settings.lichessUsername.isNotEmpty) 'Lichess: ${settings.lichessUsername}',
-      if (settings.chessComUsername.isNotEmpty) 'Chess.com: ${settings.chessComUsername}',
-    ];
-
     final engineBadge = engine is StockfishEngineService
         ? (engine.isNativeStockfish
             ? engine.engineDisplayName
-            : 'Stockfish 19 Full NNUE')
+            : 'Stockfish')
         : engine.engineDisplayName;
+    final syncState = ref.watch(accountSyncProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: const LotusBackOrHomeButton(),
-        title: Text(
-          isAr ? 'الإعدادات' : 'Settings',
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
-        ),
-      ),
-      body: SafeArea(
-        child: WideReadingColumn(
-          maxWidth: 760,
-          horizontalPadding: 20,
-          child: ListView(
-            padding: const EdgeInsets.only(top: 8, bottom: 40),
-            children: [
+    final body = WideReadingColumn(
+      maxWidth: 760,
+      horizontalPadding: 20,
+      child: ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 40),
+        children: [
               // 1) Appearance & Language (exact Lotus terminology)
               LotusSectionHeader(
                 title: isAr ? 'المظهر' : 'Appearance',
@@ -449,6 +448,7 @@ class SettingsScreen extends ConsumerWidget {
                       key: const ValueKey('settings-coach-dialect'),
                       icon: Icons.forum_rounded,
                       title: 'لهجة المدرب',
+                      mergeSemantics: false,
                       subtitle: settings.coachEgyptian
                           ? 'عامية مصرية (نص وصوت باللهجة المصرية)'
                           : 'فصحى مبسّطة',
@@ -544,23 +544,81 @@ class SettingsScreen extends ConsumerWidget {
 
               const SizedBox(height: 22),
 
-              // 4) Online Accounts & Notifications
+              // 4) Online Accounts, Cloud & Notifications
               LotusSectionHeader(
-                title: isAr ? 'الحسابات والتنبيهات' : 'Accounts & Reminders',
+                title: isAr ? 'الحسابات والسحابة والتنبيهات' : 'Accounts, Cloud & Reminders',
               ),
               LotusGroupedList(
                 children: [
                   LotusListRow(
-                    icon: Icons.link_rounded,
-                    title: isAr ? 'الحسابات على الإنترنت' : 'Online accounts',
-                    subtitle: connectedSummary.isEmpty
-                        ? (isAr ? 'غير متصل' : 'Not connected')
-                        : connectedSummary.join(' • '),
-                    trailingText: connectedSummary.isEmpty
-                        ? (isAr ? 'اتصال' : 'Connect')
-                        : (isAr ? 'تعديل' : 'Edit'),
-                    onTap: () => ConnectAccountsSheet.show(context),
+                    icon: Icons.public_rounded,
+                    title: 'Lichess',
+                    subtitle: settings.lichessUsername.isNotEmpty
+                        ? settings.lichessUsername
+                        : (isAr ? 'غير متصل' : 'Not connected'),
+                    trailingText: syncState.isSyncing &&
+                            settings.lichessUsername.isNotEmpty
+                        ? (isAr ? 'جارٍ...' : 'Sync...')
+                        : (settings.lichessUsername.isNotEmpty
+                            ? (isAr ? 'تغيير' : 'Edit')
+                            : (isAr ? 'اتصال' : 'Connect')),
+                    onTap: () => ConnectAccountsSheet.show(
+                      context,
+                      initialPlatform: 'lichess',
+                    ),
                   ),
+                  LotusListRow(
+                    icon: Icons.grid_view_rounded,
+                    title: 'Chess.com',
+                    subtitle: settings.chessComUsername.isNotEmpty
+                        ? settings.chessComUsername
+                        : (isAr ? 'غير متصل' : 'Not connected'),
+                    trailingText: syncState.isSyncing &&
+                            settings.chessComUsername.isNotEmpty
+                        ? (isAr ? 'جارٍ...' : 'Sync...')
+                        : (settings.chessComUsername.isNotEmpty
+                            ? (isAr ? 'تغيير' : 'Edit')
+                            : (isAr ? 'اتصال' : 'Connect')),
+                    onTap: () => ConnectAccountsSheet.show(
+                      context,
+                      initialPlatform: 'chesscom',
+                    ),
+                  ),
+                  LotusListRow(
+                    icon: Icons.bolt_rounded,
+                    title: isAr ? 'تسريع السيرفر السحابي' : 'Cloud Turbo Boost',
+                    subtitle: isAr
+                        ? 'تحليل أعمق ومزامنة تلقائية عند الاتصال'
+                        : 'Deeper analysis & automatic sync when online',
+                    trailing: Switch.adaptive(
+                      value: settings.useCloudServer,
+                      onChanged: ctrl.setUseCloudServer,
+                    ),
+                  ),
+                  LotusListRow(
+                    icon: Icons.cloud_sync_outlined,
+                    title: isAr ? 'حساب المزامنة السحابية' : 'Cloud Sync Account',
+                    subtitle: settings.isRegisteredAccount
+                        ? (settings.accountEmail.isNotEmpty
+                            ? settings.accountEmail
+                            : settings.displayName)
+                        : (isAr
+                            ? 'احفظ تقدمك وافتتاحياتك بين أجهزتك'
+                            : 'Sync your progress & openings across devices'),
+                    trailingText: settings.isRegisteredAccount
+                        ? (isAr ? 'متصل' : 'Synced')
+                        : (isAr ? 'تسجيل' : 'Sign in'),
+                    onTap: () => context.push('/account-auth'),
+                  ),
+                  if (settings.isRegisteredAccount)
+                    LotusListRow(
+                      icon: Icons.lock_reset_rounded,
+                      title: isAr ? 'تغيير كلمة المرور' : 'Change Password',
+                      subtitle: isAr
+                          ? 'تحديث كلمة مرور حسابك السحابي'
+                          : 'Update your cloud account password',
+                      onTap: () => openChangePasswordDialog(context, ref, isAr),
+                    ),
                   LotusListRow(
                     icon: Icons.notifications_outlined,
                     title: isAr ? 'الإشعارات' : 'Notifications',
@@ -607,6 +665,7 @@ class SettingsScreen extends ConsumerWidget {
                     LotusListRow(
                       icon: Icons.schedule_rounded,
                       title: isAr ? 'وقت التذكير اليومي' : 'Daily reminder time',
+                      mergeSemantics: false,
                       trailing: DropdownButton<int>(
                         value: settings.dailyReminderHour,
                         underline: const SizedBox.shrink(),
@@ -652,24 +711,25 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                     subtitle: Text(
                       isAr
-                          ? 'المحرك الأوفلاين • النسخ الاحتياطي • المدرب الذكي • السيرفر'
-                          : 'Offline engine • Backup • Cloud AI • Server',
+                          ? 'خيارات إضافية والنسخ الاحتياطي'
+                          : 'Extra options & backup',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: muted,
                         fontSize: 12,
                       ),
                     ),
                     children: [
-                      ListTile(
-                        leading: const Icon(Icons.memory_rounded, size: 20),
-                        title: Text(engineBadge),
-                        subtitle: Text(
-                          isAr
-                              ? 'الافتتاحيات والألغاز والدروس تعمل دون إنترنت'
-                              : 'Openings, puzzles and lessons work offline',
-                          style: const TextStyle(fontSize: 12),
+                      if (kDebugMode)
+                        ListTile(
+                          leading: const Icon(Icons.memory_rounded, size: 20),
+                          title: Text(engineBadge),
+                          subtitle: Text(
+                            isAr
+                                ? 'الافتتاحيات والألغاز والدروس تعمل دون إنترنت'
+                                : 'Openings, puzzles and lessons work offline',
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
-                      ),
                       SwitchListTile.adaptive(
                         title: Text(
                           isAr
@@ -687,6 +747,21 @@ class SettingsScreen extends ConsumerWidget {
                         ),
                         value: settings.puzzleRetryAfterMistake,
                         onChanged: ctrl.setPuzzleRetryAfterMistake,
+                      ),
+                      SwitchListTile.adaptive(
+                        key: const ValueKey('settings_smart_brake_switch'),
+                        title: Text(
+                          isAr
+                              ? 'فرملة الـ 3 ثوانٍ الذكية'
+                              : 'Smart 3-Second Brake',
+                        ),
+                        subtitle: Text(
+                          isAr
+                              ? 'تذكير لطيف بالتأني بعد خطأين متتاليين بسرعة'
+                              : 'Gentle pause cue after 2 rapid mistakes in a row',
+                        ),
+                        value: settings.smartBrakeEnabled,
+                        onChanged: ctrl.setSmartBrakeEnabled,
                       ),
                       SwitchListTile.adaptive(
                         title: Text(isAr ? 'نقلات سريعة' : 'Fast moves'),
@@ -783,18 +858,19 @@ class SettingsScreen extends ConsumerWidget {
                         title: Text(isAr ? 'استيراد بياناتي' : 'Import my data'),
                         onTap: () => _importBackup(context, ref, s),
                       ),
-                      ListTile(
-                        leading: const Icon(Icons.health_and_safety_outlined, size: 20),
-                        title: Text(
-                          isAr ? 'صحة التطبيق والتحديثات' : 'App Health & Updates',
+                      if (kDebugMode)
+                        ListTile(
+                          leading: const Icon(Icons.health_and_safety_outlined, size: 20),
+                          title: Text(
+                            isAr ? 'صحة التطبيق والتحديثات' : 'App Health & Updates',
+                          ),
+                          subtitle: Text(
+                            '${AppEditionConfig.label(isAr)} • v${AppEditionConfig.appVersionName}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: const LotusChevron(size: 18),
+                          onTap: () => context.push('/diagnostics'),
                         ),
-                        subtitle: Text(
-                          '${AppEditionConfig.label(isAr)} • v${AppEditionConfig.appVersionName}',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        trailing: const LotusChevron(size: 18),
-                        onTap: () => context.push('/diagnostics'),
-                      ),
                       SwitchListTile.adaptive(
                         title: Text(
                           isAr
@@ -825,192 +901,190 @@ class SettingsScreen extends ConsumerWidget {
                         value: settings.cloudAiCoachEnabled,
                         onChanged: ctrl.setCloudAiCoachEnabled,
                       ),
-                      SwitchListTile.adaptive(
-                        title: Text(
-                          isAr
-                              ? 'تقييم Lichess السحابي عند توفر الإنترنت'
-                              : 'Lichess Cloud Evaluation when online',
-                        ),
-                        value: settings.cloudEvalEnabled,
-                        onChanged: ctrl.setCloudEvalEnabled,
-                      ),
-                      if (settings.useCloudServer) ...[
-                        ListTile(
-                          leading: const Icon(Icons.account_circle_outlined, size: 20),
-                          title: Text(
-                            settings.isRegisteredAccount
-                                ? (settings.accountEmail.isNotEmpty
-                                    ? settings.accountEmail
-                                    : settings.displayName)
-                                : (isAr ? 'حساب المزامنة السحابية' : 'Cloud Sync Account'),
-                          ),
-                          trailing: const LotusChevron(size: 18),
-                          onTap: () => context.push('/account-auth'),
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.health_and_safety_outlined, size: 20),
-                          title: Text(isAr ? 'فحص اتصال السيرفر' : 'Check Server Health'),
-                          trailing: const LotusChevron(size: 18),
-                          onTap: () async {
-                            final res = await ref
-                                .read(chessMindApiClientProvider)
-                                .getHealth();
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  res.success
-                                      ? (isAr
-                                          ? 'متصل بالسيرفر ✓ — ${res.data!.stockfishVersion}'
-                                          : 'Server connected ✓ — ${res.data!.stockfishVersion}')
-                                      : (isAr
-                                          ? 'تعذّر الوصول إلى السيرفر. تحقّق من الرابط والاتصال.'
-                                          : 'Can’t reach the server. Check the URL and your connection.'),
+                      if (kDebugMode) ...[
+                        if (settings.useCloudServer) ...[
+                          ListTile(
+                            leading: const Icon(Icons.health_and_safety_outlined, size: 20),
+                            title: Text(isAr ? 'فحص اتصال السيرفر' : 'Check Server Health'),
+                            trailing: const LotusChevron(size: 18),
+                            onTap: () async {
+                              final res = await ref
+                                  .read(chessMindApiClientProvider)
+                                  .getHealth();
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    res.success
+                                        ? (isAr
+                                            ? 'متصل بالسيرفر ✓ — ${res.data!.stockfishVersion}'
+                                            : 'Server connected ✓ — ${res.data!.stockfishVersion}')
+                                        : (isAr
+                                            ? 'تعذّر الوصول إلى السيرفر. تحقّق من الرابط والاتصال.'
+                                            : 'Can’t reach the server. Check the URL and your connection.'),
+                                  ),
                                 ),
+                              );
+                            },
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.dns_outlined, size: 20),
+                            title: Text(isAr ? 'رابط السيرفر' : 'Server URL'),
+                            subtitle: Text(settings.serverBaseUrl),
+                            trailing: const Icon(Icons.edit_outlined, size: 18),
+                            onTap: () => _editTextValue(
+                              context,
+                              title: isAr ? 'رابط السيرفر' : 'Server URL',
+                              current: settings.serverBaseUrl,
+                              hintText: ChessMindApiClient.defaultBaseUrl,
+                              s: s,
+                              onSave: (v) => ctrl.setServerConfig(
+                                baseUrl: v,
+                                apiKey: settings.serverApiKey,
                               ),
-                            );
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.dns_outlined, size: 20),
-                          title: Text(isAr ? 'رابط السيرفر' : 'Server URL'),
-                          subtitle: Text(settings.serverBaseUrl),
-                          trailing: const Icon(Icons.edit_outlined, size: 18),
-                          onTap: () => _editTextValue(
-                            context,
-                            title: isAr ? 'رابط السيرفر' : 'Server URL',
-                            current: settings.serverBaseUrl,
-                            hintText: ChessMindApiClient.defaultBaseUrl,
-                            s: s,
-                            onSave: (v) => ctrl.setServerConfig(
-                              baseUrl: v,
-                              apiKey: settings.serverApiKey,
                             ),
                           ),
-                        ),
+                        ],
                       ],
                       ListTile(
-                        leading: const Icon(Icons.key_rounded, size: 20),
-                        title: Text(s.lichessTokenLabel),
-                        subtitle: Text(_maskToken(settings.lichessApiToken)),
-                        trailing: const Icon(Icons.edit_outlined, size: 18),
-                        onTap: () => _editTextValue(
-                          context,
-                          title: s.lichessTokenLabel,
-                          current: settings.lichessApiToken,
-                          hintText: s.lichessTokenHint,
-                          s: s,
-                          obscureText: true,
-                          onSave: ctrl.setLichessApiToken,
-                        ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.key_outlined, size: 20),
-                        title: Text(
-                          isAr ? 'مفتاح ذكاء اصطناعي خارجي (اختياري)' : 'External AI Coach Key (Optional)',
-                        ),
-                        subtitle: Text(
-                          '${settings.aiProvider.label(isAr)} • ${_maskToken(settings.aiApiKey)}',
-                        ),
-                        trailing: const Icon(Icons.edit_outlined, size: 18),
-                        onTap: () => _editTextValue(
-                          context,
-                          title: isAr
-                              ? 'مفتاح Gemini / OpenAI / Claude'
-                              : 'Gemini / OpenAI / Claude Key',
-                          current: settings.aiApiKey,
-                          hintText: 'AIza... / sk-...',
-                          s: s,
-                          obscureText: true,
-                          onSave: (key) => ctrl.setExternalAiConfig(
-                            provider: settings.aiProvider == ExternalAiProvider.none
-                                ? ExternalAiProvider.gemini
-                                : settings.aiProvider,
-                            apiKey: key,
-                            model: settings.aiModel,
-                            customEndpoint: settings.aiCustomEndpoint,
+                          leading: const Icon(Icons.key_rounded, size: 20),
+                          title: Text(s.lichessTokenLabel),
+                          subtitle: Text(_maskToken(settings.lichessApiToken)),
+                          trailing: const Icon(Icons.edit_outlined, size: 18),
+                          onTap: () => _editTextValue(
+                            context,
+                            title: s.lichessTokenLabel,
+                            current: settings.lichessApiToken,
+                            hintText: s.lichessTokenHint,
+                            s: s,
+                            obscureText: true,
+                            onSave: ctrl.setLichessApiToken,
                           ),
                         ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                        child: DropdownButtonFormField<ExternalAiProvider>(
-                          initialValue: settings.aiProvider,
-                          isExpanded: true,
-                          decoration: InputDecoration(
-                            labelText: isAr ? 'مزود الذكاء الاصطناعي' : 'AI Provider',
-                            isDense: true,
-                          ),
-                          items: [
-                            for (final p in ExternalAiProvider.values)
-                              DropdownMenuItem(
-                                value: p,
-                                child: Text(
-                                  p.label(isAr),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                          ],
-                          onChanged: (p) {
-                            if (p == null) return;
-                            ctrl.setExternalAiConfig(
-                              provider: p,
-                              apiKey: settings.aiApiKey,
-                              model: p == settings.aiProvider ? settings.aiModel : '',
-                              customEndpoint: settings.aiCustomEndpoint,
-                            );
-                          },
-                        ),
-                      ),
-                      if (settings.aiProvider != ExternalAiProvider.none)
                         ListTile(
-                          leading: const Icon(Icons.memory_rounded, size: 20),
-                          title: Text(isAr ? 'اسم الموديل' : 'Model Name'),
+                          leading: const Icon(Icons.key_outlined, size: 20),
+                          title: Text(
+                            isAr ? 'مفتاح ذكاء اصطناعي خارجي (اختياري)' : 'External AI Coach Key (Optional)',
+                          ),
                           subtitle: Text(
-                            settings.aiModel.isEmpty
-                                ? settings.aiProvider.defaultModel
-                                : settings.aiModel,
+                            '${settings.aiProvider.label(isAr)} • ${_maskToken(settings.aiApiKey)}',
                           ),
                           trailing: const Icon(Icons.edit_outlined, size: 18),
                           onTap: () => _editTextValue(
                             context,
-                            title: isAr ? 'اسم الموديل' : 'Model Name',
-                            current: settings.aiModel,
-                            hintText: settings.aiProvider.defaultModel,
+                            title: isAr
+                                ? 'مفتاح Gemini / OpenAI / Claude'
+                                : 'Gemini / OpenAI / Claude Key',
+                            current: settings.aiApiKey,
+                            hintText: 'AIza... / sk-...',
                             s: s,
-                            onSave: (m) => ctrl.setExternalAiConfig(
-                              provider: settings.aiProvider,
-                              apiKey: settings.aiApiKey,
-                              model: m,
-                              customEndpoint: settings.aiCustomEndpoint,
-                            ),
-                          ),
-                        ),
-                      if (settings.aiProvider == ExternalAiProvider.customOpenAiCompatible)
-                        ListTile(
-                          leading: const Icon(Icons.link_rounded, size: 20),
-                          title: Text(isAr ? 'رابط المزود المخصّص' : 'Custom OpenAI Endpoint'),
-                          subtitle: Text(
-                            settings.aiCustomEndpoint.isEmpty
-                                ? 'https://api.example.com/v1/chat/completions'
-                                : settings.aiCustomEndpoint,
-                          ),
-                          trailing: const Icon(Icons.edit_outlined, size: 18),
-                          onTap: () => _editTextValue(
-                            context,
-                            title: isAr ? 'رابط المزود' : 'Custom Endpoint URL',
-                            current: settings.aiCustomEndpoint,
-                            hintText: 'https://.../v1/chat/completions',
-                            s: s,
-                            onSave: (ep) => ctrl.setExternalAiConfig(
-                              provider: settings.aiProvider,
-                              apiKey: settings.aiApiKey,
+                            obscureText: true,
+                            onSave: (key) => ctrl.setExternalAiConfig(
+                              provider: settings.aiProvider == ExternalAiProvider.none
+                                  ? ExternalAiProvider.gemini
+                                  : settings.aiProvider,
+                              apiKey: key,
                               model: settings.aiModel,
-                              customEndpoint: ep,
+                              customEndpoint: settings.aiCustomEndpoint,
                             ),
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                          child: DropdownButtonFormField<ExternalAiProvider>(
+                            initialValue: settings.aiProvider,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: isAr ? 'مزود الذكاء الاصطناعي' : 'AI Provider',
+                              isDense: true,
+                            ),
+                            items: [
+                              for (final p in ExternalAiProvider.values)
+                                DropdownMenuItem(
+                                  value: p,
+                                  child: Text(
+                                    p.label(isAr),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (p) {
+                              if (p == null) return;
+                              ctrl.setExternalAiConfig(
+                                provider: p,
+                                apiKey: settings.aiApiKey,
+                                model: p == settings.aiProvider ? settings.aiModel : '',
+                                customEndpoint: settings.aiCustomEndpoint,
+                              );
+                            },
+                          ),
+                        ),
+                        if (settings.aiProvider != ExternalAiProvider.none)
+                          ListTile(
+                            leading: const Icon(Icons.memory_rounded, size: 20),
+                            title: Text(isAr ? 'اسم الموديل' : 'Model Name'),
+                            subtitle: Text(
+                              settings.aiModel.isEmpty
+                                  ? settings.aiProvider.defaultModel
+                                  : settings.aiModel,
+                            ),
+                            trailing: const Icon(Icons.edit_outlined, size: 18),
+                            onTap: () => _editTextValue(
+                              context,
+                              title: isAr ? 'اسم الموديل' : 'Model Name',
+                              current: settings.aiModel,
+                              hintText: settings.aiProvider.defaultModel,
+                              s: s,
+                              onSave: (m) => ctrl.setExternalAiConfig(
+                                provider: settings.aiProvider,
+                                apiKey: settings.aiApiKey,
+                                model: m,
+                                customEndpoint: settings.aiCustomEndpoint,
+                              ),
+                            ),
+                          ),
+                        if (settings.aiProvider == ExternalAiProvider.customOpenAiCompatible)
+                          ListTile(
+                            leading: const Icon(Icons.link_rounded, size: 20),
+                            title: Text(isAr ? 'رابط المزود المخصّص' : 'Custom OpenAI Endpoint'),
+                            subtitle: Text(
+                              settings.aiCustomEndpoint.isEmpty
+                                  ? 'https://api.example.com/v1/chat/completions'
+                                  : settings.aiCustomEndpoint,
+                            ),
+                            trailing: const Icon(Icons.edit_outlined, size: 18),
+                            onTap: () => _editTextValue(
+                              context,
+                              title: isAr ? 'رابط المزود' : 'Custom Endpoint URL',
+                              current: settings.aiCustomEndpoint,
+                              hintText: 'https://.../v1/chat/completions',
+                              s: s,
+                              onSave: (ep) => ctrl.setExternalAiConfig(
+                                provider: settings.aiProvider,
+                                apiKey: settings.aiApiKey,
+                                model: settings.aiModel,
+                                customEndpoint: ep,
+                              ),
+                            ),
+                          ),
+                      ListTile(
+                        leading: const Icon(Icons.privacy_tip_outlined, size: 20),
+                        title: Text(
+                          isAr
+                              ? 'سياسة الخصوصية وحذف البيانات'
+                              : 'Privacy Policy & Data Deletion',
+                        ),
+                        subtitle: const Text(
+                          'chess.digitbox.tech/privacy',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                        onTap: () => launchUrl(
+                          Uri.parse('https://chess.digitbox.tech/privacy'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1070,8 +1144,17 @@ class SettingsScreen extends ConsumerWidget {
               ),
             ],
           ),
+        );
+    if (embedded) return body;
+    return Scaffold(
+      appBar: AppBar(
+        leading: const LotusBackOrHomeButton(),
+        title: Text(
+          isAr ? 'الإعدادات' : 'Settings',
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
         ),
       ),
+      body: SafeArea(child: body),
     );
   }
 }

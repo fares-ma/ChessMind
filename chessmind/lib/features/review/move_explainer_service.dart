@@ -100,6 +100,8 @@ class MoveExplainerService {
         ),
       MoveClassification.brilliant =>
         _explainBrilliant(move, analysis, isArabic: isArabic),
+      MoveClassification.great =>
+        _explainGreat(move, analysis, isArabic: isArabic),
       MoveClassification.best => _explainBest(move, analysis, isArabic: isArabic),
       MoveClassification.good =>
         _explainGood(move, analysis, bestSan: bestSan, isArabic: isArabic),
@@ -245,6 +247,36 @@ class MoveExplainerService {
         }
       }
 
+      // Detect open file claimed by rook/queen and friendly hanging piece saved.
+      bool claimedOpenFile = false;
+      bool savedHangingPiece = false;
+      if (move.move is NormalMove) {
+        final nm = move.move as NormalMove;
+        if (movedRole == Role.rook || movedRole == Role.queen) {
+          var hasOwnPawn = false;
+          for (final sq in posAfter.board.bySide(move.moverSide).intersect(posAfter.board.pawns).squares) {
+            if (sq.file == nm.to.file) {
+              hasOwnPawn = true;
+              break;
+            }
+          }
+          claimedOpenFile = !hasOwnPawn;
+        }
+        final wasHanging = _isSquareHanging(
+          posBefore.board,
+          nm.from,
+          move.moverSide,
+          enemy,
+        );
+        final isNowHanging = _isSquareHanging(
+          posAfter.board,
+          nm.to,
+          move.moverSide,
+          enemy,
+        );
+        savedHangingPiece = wasHanging && !isNowHanging && (movedRole != Role.pawn);
+      }
+
       return _PositionFacts(
         isCheckmate: isCheckmate,
         isCheck: isCheck,
@@ -253,6 +285,8 @@ class MoveExplainerService {
         isEnPassant: isEnPassant,
         isCenterControl: isCenterControl,
         isDevelopment: isDevelopment,
+        claimedOpenFile: claimedOpenFile,
+        savedHangingPiece: savedHangingPiece,
         capturedRole: capturedRole,
         promotedRole: promotedRole,
         movedRole: movedRole,
@@ -479,6 +513,42 @@ class MoveExplainerService {
         : 'Brilliant move (${move.san})! Deep positional and tactical insight that seizes a winning edge.';
   }
 
+  static String _explainGreat(
+    AnalyzedMove move,
+    _PositionFacts f, {
+    required bool isArabic,
+  }) {
+    final gapCp = move.secondBestGapCp;
+    final gapText = gapCp != null ? (gapCp / 100.0).toStringAsFixed(1) : null;
+    if (f.isCheckmate) {
+      return isArabic
+          ? 'نقلة حاسمة (${move.san}) — تنهي المباراة بكش مات فوري!'
+          : 'Great finishing move (${move.san}) — delivers immediate checkmate!';
+    }
+    if (f.forkTargets.length >= 2) {
+      final targetsAr = f.forkTargets.take(2).map(_pieceNameAr).join(' و');
+      final targetsEn = f.forkTargets.take(2).map(_pieceNameEn).join(' and ');
+      return isArabic
+          ? 'نقلة حاسمة (${move.san})! الضربة الوحيدة التي تصنع شوكة على $targetsAr.'
+          : 'Great move (${move.san})! The sole tactic that forks the $targetsEn.';
+    }
+    if (f.savedHangingPiece && f.movedRole != null) {
+      final pAr = _pieceNameAr(f.movedRole!);
+      final pEn = _pieceNameEn(f.movedRole!);
+      return isArabic
+          ? 'نقلة حاسمة (${move.san})! تنقذ $pAr من التهديد وتحافظ على تفوقك${gapText != null ? ' بفارق $gapText بيدق عن البديل الثاني' : ''}.'
+          : 'Great move (${move.san})! Rescues your $pEn and preserves your edge${gapText != null ? ' by $gapText pawns over any alternative' : ''}.';
+    }
+    if (gapText != null) {
+      return isArabic
+          ? 'نقلة حاسمة (${move.san}) — الخيار الوحيد الذي يحافظ على الموقف بفارق $gapText بيدق عن أقرب بديل.'
+          : 'Great move (${move.san}) — the only move keeping the position together by $gapText pawns over the runner-up.';
+    }
+    return isArabic
+        ? 'نقلة حاسمة (${move.san}) — الوحيدة التي تحفظ الأفضلية في موقف حرج.'
+        : 'Great move (${move.san}) — the critical resource holding your advantage.';
+  }
+
   static String _explainBest(
     AnalyzedMove move,
     _PositionFacts f, {
@@ -495,6 +565,13 @@ class MoveExplainerService {
       return isArabic
           ? 'أفضل نقلة! ${move.san} تفرض شوكة قوية تهاجم $targetsAr في وقت واحد.'
           : 'Best move! ${move.san} launches a powerful fork attacking the $targetsEn simultaneously.';
+    }
+    if (f.savedHangingPiece && f.movedRole != null) {
+      final pAr = _pieceNameAr(f.movedRole!);
+      final pEn = _pieceNameEn(f.movedRole!);
+      return isArabic
+          ? 'أفضل نقلة (${move.san}) — تنقذ $pAr المهدد وتحافظ على تماسك الموقف.'
+          : 'Best move (${move.san}) — saves your threatened $pEn and keeps the position solid.';
     }
     if (f.promotedRole != null) {
       final promoAr = _pieceNameAr(f.promotedRole!);
@@ -538,14 +615,21 @@ class MoveExplainerService {
           ? 'ممتاز! إخراج $pAr مبكراً (${move.san}) ينشّط قطعك ويجهّزك للتبييت بسرعة.'
           : 'Great choice! Developing your $pEn early (${move.san}) activates your army and prepares castling.';
     }
+    if (f.claimedOpenFile && f.movedRole != null) {
+      final pAr = _pieceNameAr(f.movedRole!);
+      final pEn = _pieceNameEn(f.movedRole!);
+      return isArabic
+          ? 'أفضل نقلة (${move.san}) — $pAr يسيطر على عمود مفتوح ويزيد الضغط على معسكر الخصم.'
+          : 'Best move (${move.san}) — puts your $pEn on an open file to build pressure.';
+    }
     if (f.isCenterControl) {
       return isArabic
           ? 'نقلة ذكية (${move.san}) تفرض سيطرتك على مربعات الوسط وتضيّق المساحة على الخصم.'
           : 'Smart move (${move.san}) seizing the center and cramping your opponent\'s pieces.';
     }
     return isArabic
-        ? 'أفضل نقلة في هذا الموقف (${move.san}) — تحافظ على تناسق قطعك وتمنحك خطة واضحة.'
-        : 'Best move here (${move.san}) — keeps your pieces coordinated with a clear plan.';
+        ? 'أفضل نقلة (${move.san}) — تحافظ على تناسق قطعك وتمنع تهديدات الخصم.'
+        : 'Best move (${move.san}) — keeps your pieces coordinated and neutralizes threats.';
   }
 
   static String _explainGood(
@@ -554,6 +638,20 @@ class MoveExplainerService {
     required String? bestSan,
     required bool isArabic,
   }) {
+    if (f.savedHangingPiece && f.movedRole != null) {
+      final pAr = _pieceNameAr(f.movedRole!);
+      final pEn = _pieceNameEn(f.movedRole!);
+      return isArabic
+          ? 'نقلة جيدة (${move.san}) — تسحب $pAr من دائرة الخطر وتحافظ على التوازن.'
+          : 'Good move (${move.san}) — moves your $pEn to safety and keeps balance.';
+    }
+    if (f.claimedOpenFile && f.movedRole != null) {
+      final pAr = _pieceNameAr(f.movedRole!);
+      final pEn = _pieceNameEn(f.movedRole!);
+      return isArabic
+          ? 'نقلة جيدة (${move.san}) — تنشّط $pAr على عمود مفتوح.'
+          : 'Good move (${move.san}) — activates your $pEn on an open file.';
+    }
     if (f.forkTargets.length >= 2) {
       return isArabic
           ? 'نقلة جيدة (${move.san}) تخلق هجوماً مزدوجاً مزعجاً على قطع الخصم.'
@@ -607,6 +705,8 @@ class _PositionFacts {
     this.isEnPassant = false,
     this.isCenterControl = false,
     this.isDevelopment = false,
+    this.claimedOpenFile = false,
+    this.savedHangingPiece = false,
     this.capturedRole,
     this.promotedRole,
     this.movedRole,
@@ -624,6 +724,8 @@ class _PositionFacts {
   final bool isEnPassant;
   final bool isCenterControl;
   final bool isDevelopment;
+  final bool claimedOpenFile;
+  final bool savedHangingPiece;
   final Role? capturedRole;
   final Role? promotedRole;
   final Role? movedRole;

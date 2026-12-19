@@ -70,15 +70,15 @@ jobs:
           flutter pub get
           mkdir -p dist_outputs
           if [ "${ARM32_ONLY}" = "true" ]; then
-            flutter build apk --release --target-platform android-arm
+            flutter build apk --release --target-platform android-arm --dart-define=ENABLE_APK_SELF_UPDATE=true
             cp build/app/outputs/flutter-apk/app-release.apk dist_outputs/app-arm32-release.apk
             test -s dist_outputs/app-arm32-release.apk
           else
-            flutter build apk --release --target-platform android-arm64
+            flutter build apk --release --target-platform android-arm64 --dart-define=ENABLE_APK_SELF_UPDATE=true
             cp build/app/outputs/flutter-apk/app-release.apk dist_outputs/app-arm64-release.apk
-            flutter build apk --release --target-platform android-arm
+            flutter build apk --release --target-platform android-arm --dart-define=ENABLE_APK_SELF_UPDATE=true
             cp build/app/outputs/flutter-apk/app-release.apk dist_outputs/app-arm32-release.apk
-            flutter build appbundle --release
+            flutter build appbundle --release --obfuscate --split-debug-info=dist_outputs/debug-symbols
             cp build/app/outputs/bundle/release/app-release.aab dist_outputs/app-release.aab
             test -s dist_outputs/app-arm64-release.apk
             test -s dist_outputs/app-arm32-release.apk
@@ -146,12 +146,21 @@ jobs:
           PY
           fi
 
+          if [ -f "chessmind/dist_outputs/app-release.aab" ]; then
+            jarsigner -verify "chessmind/dist_outputs/app-release.aab"
+          fi
+
       - name: Measure exact APK/AAB sizes, update release_meta.json & publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           ARM32_ONLY: ${{ inputs.arm32_only }}
         run: |
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
+            echo "ERROR: Invalid release tag format: ${TAG}" >&2
+            exit 1
+          fi
+
           UPLOAD_FILES=()
           SIZE64_BYTES=0
           SIZE64_MB=""
@@ -162,7 +171,7 @@ jobs:
             OUT_APK64="ChessMind-${TAG}-arm64.apk"
             cp "chessmind/dist_outputs/app-arm64-release.apk" "${OUT_APK64}"
             SIZE64_BYTES=$(stat -c%s "${OUT_APK64}")
-            SIZE64_MB=$(python3 -c "print(f'{${SIZE64_BYTES} / (1024*1024):.1f}')")
+            SIZE64_MB=$(B="${SIZE64_BYTES}" python3 -c "import os; print(f'{int(os.environ[\"B\"]) / (1024*1024):.1f}')")
             echo "Built ${OUT_APK64}: ${SIZE64_BYTES} bytes (${SIZE64_MB} MB)"
             UPLOAD_FILES+=("${OUT_APK64}")
           fi
@@ -171,7 +180,7 @@ jobs:
             OUT_APK32="ChessMind-${TAG}-arm32.apk"
             cp "chessmind/dist_outputs/app-arm32-release.apk" "${OUT_APK32}"
             SIZE32_BYTES=$(stat -c%s "${OUT_APK32}")
-            SIZE32_MB=$(python3 -c "print(f'{${SIZE32_BYTES} / (1024*1024):.1f}')")
+            SIZE32_MB=$(B="${SIZE32_BYTES}" python3 -c "import os; print(f'{int(os.environ[\"B\"]) / (1024*1024):.1f}')")
             echo "Built ${OUT_APK32}: ${SIZE32_BYTES} bytes (${SIZE32_MB} MB)"
             UPLOAD_FILES+=("${OUT_APK32}")
           fi
@@ -180,24 +189,49 @@ jobs:
             OUT_AAB="ChessMind-${TAG}-play.aab"
             cp "chessmind/dist_outputs/app-release.aab" "${OUT_AAB}"
             AAB_BYTES=$(stat -c%s "${OUT_AAB}")
-            AAB_MB=$(python3 -c "print(f'{${AAB_BYTES} / (1024*1024):.1f}')")
+            AAB_MB=$(B="${AAB_BYTES}" python3 -c "import os; print(f'{int(os.environ[\"B\"]) / (1024*1024):.1f}')")
             echo "Built ${OUT_AAB}: ${AAB_BYTES} bytes (${AAB_MB} MB)"
             UPLOAD_FILES+=("${OUT_AAB}")
           fi
 
-          python3 - <<PY
+          export SIZE64_BYTES SIZE64_MB SIZE32_BYTES SIZE32_MB
+          python3 - <<'PY'
+          from datetime import datetime, timezone
           import json
+          import os
+          import re
+
+          tag = os.environ["TAG"]
+          ver = tag.lstrip("v")
+          arm32_only = os.environ.get("ARM32_ONLY", "false").lower() == "true"
+          s64 = int(os.environ.get("SIZE64_BYTES") or "0")
+          s64_mb = os.environ.get("SIZE64_MB", "")
+          s32 = int(os.environ.get("SIZE32_BYTES") or "0")
+          s32_mb = os.environ.get("SIZE32_MB", "")
+
+          pubspec = open("chessmind/pubspec.yaml", "r", encoding="utf-8").read()
+          m = re.search(r"^version:\s*([^\s+]+)(?:\+(\d+))?", pubspec, re.MULTILINE)
+          pub_ver = m.group(1) if m else ver
+          pub_code = int(m.group(2)) if (m and m.group(2)) else None
+
           path = "server/release_meta.json"
           with open(path, "r", encoding="utf-8") as f:
               data = json.load(f)
-          ver = "${TAG}".lstrip("v")
+
+          if arm32_only and s64 == 0 and data.get("version") and data["version"] != ver:
+              raise SystemExit(
+                  f"Refusing arm32_only update for {tag} while full/arm64 is still on v{data['version']}"
+              )
+
           data["version"] = ver
+          if pub_code is not None and pub_ver == ver:
+              data["version_code"] = pub_code
+          data["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
           editions = data.setdefault("editions", {})
 
-          s64 = int("${SIZE64_BYTES}")
           if s64 > 0:
-              out64 = "ChessMind-${TAG}-arm64.apk"
-              dl64 = f"https://github.com/fares-ma/ChessMind/releases/download/${TAG}/{out64}"
+              out64 = f"ChessMind-{tag}-arm64.apk"
+              dl64 = f"https://github.com/fares-ma/ChessMind/releases/download/{tag}/{out64}"
               data["filename"] = out64
               data["download_url"] = dl64
               full_ed = editions.setdefault("full", {})
@@ -205,20 +239,19 @@ jobs:
               full_ed["abi"] = "arm64-v8a"
               full_ed["download_path"] = dl64
               full_ed["size_bytes"] = s64
-              full_ed["size_mb"] = "${SIZE64_MB}"
+              full_ed["size_mb"] = s64_mb
 
-          s32 = int("${SIZE32_BYTES}")
           if s32 > 0:
-              out32 = "ChessMind-${TAG}-arm32.apk"
-              dl32 = f"https://github.com/fares-ma/ChessMind/releases/download/${TAG}/{out32}"
+              out32 = f"ChessMind-{tag}-arm32.apk"
+              dl32 = f"https://github.com/fares-ma/ChessMind/releases/download/{tag}/{out32}"
               editions["arm32"] = {
                   "filename": out32,
                   "abi": "armeabi-v7a",
                   "download_path": dl32,
                   "size_bytes": s32,
-                  "size_mb": "${SIZE32_MB}",
+                  "size_mb": s32_mb,
                   "summary_ar": "نسخة 32-bit للأجهزة والتابلت (armeabi-v7a) مع Stockfish 19 Big NNUE وحزم الصوت أوفلاين بالكامل",
-                  "summary_en": "32-bit armeabi-v7a edition for tablets & 32-bit devices with Stockfish 19 Big NNUE & AR/EN voice packs"
+                  "summary_en": "32-bit armeabi-v7a edition for tablets & 32-bit devices with Stockfish 19 Big NNUE & AR/EN voice packs",
               }
 
           with open(path, "w", encoding="utf-8") as f:
@@ -235,9 +268,8 @@ jobs:
             git push origin main
           fi
 
-          cat > /tmp/release_notes.md <<'EOF'
-          ## ChessMind v9.2.1 — Complete Self-Contained Offline Release
-
+          printf '## ChessMind %s — Complete Self-Contained Offline Release\n\n' "${TAG}" > /tmp/release_notes.md
+          cat >> /tmp/release_notes.md <<'EOF'
           ### العربية
           - **تطبيق متكامل 100% أوفلاين بدون أي اعتماد على السيرفر**: دمج شبكة المحرك الكاملة `Stockfish 19 Full Big NNUE` (~3600 إيلو) وحزم التعليق الصوتي الإنجليزية والعربية (`AR` / `AR_EG` / `EN`) بالكامل داخل الـ APK دون حاجة لأي تنزيل إضافي؛ ويظل السيرفر اختيارياً فقط للأونلاين والأصدقاء.
           - **دعم الأجهزة 64-bit و32-bit**: تتوفر نسخة `arm64-v8a` للهواتف الحديثة ونسخة `armeabi-v7a` (`arm32`) للأجهزة اللوحية والتابلت الأقدم.
@@ -259,3 +291,7 @@ jobs:
           else
             gh release create "${TAG}" "${UPLOAD_FILES[@]}" --title "ChessMind ${TAG}" --notes-file /tmp/release_notes.md
           fi
+
+      - name: Clean up signing keystore from runner disk
+        if: always()
+        run: rm -f chessmind/android/app/chessmind-v8-release.jks

@@ -58,7 +58,7 @@ void main() {
 
     await tester.tap(find.descendant(of: navBar, matching: find.text('مباريات')));
     await tester.pumpAndSettle();
-    expect(find.text('استيراد PGN'), findsWidgets);
+    expect(find.byKey(const ValueKey('games_import_pgn_btn')), findsOneWidget);
 
     // Return to Learn tab -> Open Account via top Profile avatar icon -> Toggle to English
     await tester.tap(find.descendant(of: navBar, matching: find.text('تعلّم')));

@@ -15,6 +15,7 @@ import '../../core/platform/platform_compat.dart';
 import '../../core/services/daily_reminder_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/storage/secure_secrets_store.dart';
+import '../review/background_game_pre_analyzer.dart';
 import '../review/online_import_service.dart';
 import '../train/mistake_flashcards_service.dart';
 import 'auto_blunder_service.dart';
@@ -397,7 +398,7 @@ class ChessAccountsService {
         )
         .timeout(_timeout);
     if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
-    return _parseLichessUserJson(resp.body);
+    return parseLichessUserJson(resp.body);
   }
 
   /// Verifies a Lichess username live (`GET /api/user/<username>`).
@@ -413,7 +414,7 @@ class ChessAccountsService {
         )
         .timeout(_timeout);
     if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
-    return _parseLichessUserJson(resp.body);
+    return parseLichessUserJson(resp.body);
   }
 
   /// Verifies a Chess.com username live (`GET /pub/player/<user>` + `/stats`).
@@ -475,13 +476,23 @@ class ChessAccountsService {
     );
   }
 
-  static VerifiedChessProfile? _parseLichessUserJson(String body) {
+  /// Parses a Lichess user/account JSON payload, ignoring provisional ratings
+  /// (`prov == true` or fewer than 5 games) so new accounts do not get placed at
+  /// Lichess's default 1500 rating.
+  static VerifiedChessProfile? parseLichessUserJson(String body) {
     final decoded = jsonDecode(body);
     if (decoded is! Map<String, dynamic>) return null;
     final username = (decoded['username'] as String? ?? '').trim();
     if (username.isEmpty) return null;
     final perfs = decoded['perfs'] as Map<String, dynamic>? ?? const {};
-    int? ratingOf(String k) => ((perfs[k] as Map?)?['rating'] as num?)?.toInt();
+    int? ratingOf(String k) {
+      final m = perfs[k] as Map?;
+      if (m == null) return null;
+      final prov = m['prov'] == true;
+      final games = (m['games'] as num?)?.toInt() ?? 0;
+      if (prov || games < 5) return null;
+      return (m['rating'] as num?)?.toInt();
+    }
     final countMap = decoded['count'] as Map<String, dynamic>?;
 
     return VerifiedChessProfile(
@@ -819,10 +830,12 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
                 route: '/coach-report',
               )
               .ignore();
-          _scheduleAutoDeepStockfishScan(
-            games: targetForDigest,
-            usernames: userHandles,
-          );
+          if (!engine.isNativeStockfish) {
+            _scheduleAutoDeepStockfishScan(
+              games: targetForDigest,
+              usernames: userHandles,
+            );
+          }
         } else if (extractedCards.isEmpty && updatedDigest == null) {
           updatedDigest = AutoBlunderExtractor.buildStudyDigest(
             analyzedGames: importedBatch,
@@ -832,6 +845,16 @@ class AccountSyncNotifier extends Notifier<AccountSyncState> {
         }
 
         await prefs.setStringList(_kPendingDigestIds, pendingIds);
+        if (!isFlutterTestEnv && !kIsWeb) {
+          ref
+              .read(backgroundGamePreAnalyzerProvider)
+              .preAnalyzeGames(
+                importedBatch,
+                maxGames: 3,
+                usernames: userHandles,
+              )
+              .ignore();
+        }
       }
 
       if (_disposed) return syncedTotal;

@@ -18,7 +18,7 @@ import chess.pgn
 import httpx
 import io
 
-from .auth import hash_recovery_code, verify_recovery_code
+from .auth import hash_password, hash_recovery_code, verify_recovery_code
 from .friend_play import FRIEND_PLAY_SCHEMA, FRIEND_PLAY_TABLES, FriendPlayMixin
 from .models import (
     ApiError,
@@ -270,6 +270,7 @@ class Database(FriendPlayMixin):
         conn = sqlite3.connect(self._db_path, timeout=15.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
     def _ensure_schema_exists(self) -> None:
@@ -836,19 +837,21 @@ class Database(FriendPlayMixin):
         async with self._daily_lock:
             today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
             now_dt = datetime.now(timezone.utc)
-            fallback_existing: PuzzleItem | None = None
-            conn = self.connect()
-            try:
-                row = conn.execute(
-                    "SELECT puzzle_json, source, fetched_at FROM daily_puzzles WHERE date_utc = ?",
-                    (today,),
-                ).fetchone()
-                if row is not None:
+
+            def _read_cached_daily() -> tuple[DailyPuzzleResponse | None, PuzzleItem | None]:
+                conn = self.connect()
+                try:
+                    row = conn.execute(
+                        "SELECT puzzle_json, source, fetched_at FROM daily_puzzles WHERE date_utc = ?",
+                        (today,),
+                    ).fetchone()
+                    if row is None:
+                        return None, None
                     puz = PuzzleItem(**json.loads(row["puzzle_json"]))
                     puz = puz.model_copy(update={"themes": sanitize_puzzle_themes(puz.themes)})
                     src = "lichess" if row["source"] == "lichess" else "local_fallback"
                     if src == "lichess":
-                        return DailyPuzzleResponse(date_utc=today, puzzle=puz, source=src)
+                        return DailyPuzzleResponse(date_utc=today, puzzle=puz, source=src), None
                     # Retry Lichess after 15 minutes when serving a local_fallback
                     fresh_fallback = False
                     try:
@@ -860,10 +863,14 @@ class Database(FriendPlayMixin):
                     except Exception:
                         fresh_fallback = False
                     if fresh_fallback:
-                        return DailyPuzzleResponse(date_utc=today, puzzle=puz, source="local_fallback")
-                    fallback_existing = puz
-            finally:
-                conn.close()
+                        return DailyPuzzleResponse(date_utc=today, puzzle=puz, source="local_fallback"), None
+                    return None, puz
+                finally:
+                    conn.close()
+
+            cached_resp, fallback_existing = await asyncio.to_thread(_read_cached_daily)
+            if cached_resp is not None:
+                return cached_resp
 
             # Fetch live Lichess daily puzzle and normalize to Frozen Canonical Puzzle Move Rule
             fetched_puzzle: PuzzleItem | None = None
@@ -918,45 +925,53 @@ class Database(FriendPlayMixin):
                 if fallback_existing is not None:
                     fetched_puzzle = fallback_existing
                 else:
+                    def _pick_local_fallback() -> PuzzleItem:
+                        conn = self.connect()
+                        try:
+                            cnt = int(
+                                conn.execute(
+                                    "SELECT COUNT(*) FROM puzzles WHERE rating BETWEEN 1100 AND 1900"
+                                ).fetchone()[0]
+                            )
+                            if cnt <= 0:
+                                raise ApiError(503, "UPSTREAM_ERROR", "No puzzles available for daily puzzle.")
+                            digest = int(hashlib.sha256(today.encode("utf-8")).hexdigest()[:8], 16)
+                            off = digest % cnt
+                            r = conn.execute(
+                                "SELECT id, fen, rating, moves_uci, themes, source FROM puzzles WHERE rating BETWEEN 1100 AND 1900 LIMIT 1 OFFSET ?",
+                                (off,),
+                            ).fetchone()
+                            return PuzzleItem(
+                                id=str(r["id"]),
+                                fen=str(r["fen"]),
+                                rating=int(r["rating"]),
+                                moves_uci=str(r["moves_uci"]).split(),
+                                themes=sanitize_puzzle_themes(str(r["themes"]).split()),
+                                source=str(r["source"]),
+                            )
+                        finally:
+                            conn.close()
+
+                    fetched_puzzle = await asyncio.to_thread(_pick_local_fallback)
+
+            def _store_daily_puzzle(puz_json: str, label: str, fetched_iso: str) -> None:
+                with self._sync_lock:
                     conn = self.connect()
                     try:
-                        cnt = int(
-                            conn.execute("SELECT COUNT(*) FROM puzzles WHERE rating BETWEEN 1100 AND 1900").fetchone()[0]
+                        conn.execute(
+                            "INSERT OR REPLACE INTO daily_puzzles (date_utc, puzzle_json, source, fetched_at) VALUES (?, ?, ?, ?)",
+                            (today, puz_json, label, fetched_iso),
                         )
-                        if cnt <= 0:
-                            raise ApiError(503, "UPSTREAM_ERROR", "No puzzles available for daily puzzle.")
-                        digest = int(hashlib.sha256(today.encode("utf-8")).hexdigest()[:8], 16)
-                        off = digest % cnt
-                        r = conn.execute(
-                            "SELECT id, fen, rating, moves_uci, themes, source FROM puzzles WHERE rating BETWEEN 1100 AND 1900 LIMIT 1 OFFSET ?",
-                            (off,),
-                        ).fetchone()
-                        fetched_puzzle = PuzzleItem(
-                            id=str(r["id"]),
-                            fen=str(r["fen"]),
-                            rating=int(r["rating"]),
-                            moves_uci=str(r["moves_uci"]).split(),
-                            themes=sanitize_puzzle_themes(str(r["themes"]).split()),
-                            source=str(r["source"]),
-                        )
+                        conn.commit()
                     finally:
                         conn.close()
 
-            with self._sync_lock:
-                conn = self.connect()
-                try:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO daily_puzzles (date_utc, puzzle_json, source, fetched_at) VALUES (?, ?, ?, ?)",
-                        (
-                            today,
-                            fetched_puzzle.model_dump_json(),
-                            src_label,
-                            now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                        ),
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
+            await asyncio.to_thread(
+                _store_daily_puzzle,
+                fetched_puzzle.model_dump_json(),
+                src_label,
+                now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
 
             return DailyPuzzleResponse(
                 date_utc=today,
@@ -2770,30 +2785,79 @@ class Database(FriendPlayMixin):
         cap = max(1, min(limit, 100))
         conn = self.connect()
         try:
-            all_rows: list[dict[str, object]] = []
+            entries: list[dict[str, object]] = []
+            viewer_entry: dict[str, object] | None = None
+            total = 0
             if board_norm == "online_elo":
+                total = int(conn.execute("SELECT COUNT(*) FROM mp_ratings").fetchone()[0])
                 rows = conn.execute(
                     """
                     SELECT r.user_id, u.display_name, r.rating AS score, r.games_played, r.wins
                     FROM mp_ratings r
                     LEFT JOIN users u ON u.user_id = r.user_id
                     ORDER BY r.rating DESC, r.wins DESC, r.user_id ASC
-                    """
+                    LIMIT ?
+                    """,
+                    (cap,),
                 ).fetchall()
-                for r in rows:
+                for idx, r in enumerate(rows):
                     uid = str(r["user_id"])
-                    all_rows.append(
-                        {
-                            "user_id": uid,
-                            "display_name": self._display_name_for_row(uid, r["display_name"]),
-                            "score": int(r["score"]),
-                            "games_played": int(r["games_played"]),
-                            "wins": int(r["wins"]),
+                    ranked = {
+                        "rank": idx + 1,
+                        "user_id": uid,
+                        "display_name": self._display_name_for_row(uid, r["display_name"]),
+                        "score": int(r["score"]),
+                        "games_played": int(r["games_played"]),
+                        "wins": int(r["wins"]),
+                        "is_me": uid == viewer_user_id,
+                    }
+                    entries.append(ranked)
+                    if uid == viewer_user_id:
+                        viewer_entry = ranked
+                if viewer_entry is None and viewer_user_id:
+                    vr = conn.execute(
+                        """
+                        SELECT r.user_id, u.display_name, r.rating AS score, r.games_played, r.wins
+                        FROM mp_ratings r
+                        LEFT JOIN users u ON u.user_id = r.user_id
+                        WHERE r.user_id = ?
+                        """,
+                        (viewer_user_id,),
+                    ).fetchone()
+                    if vr is not None:
+                        v_score = int(vr["score"])
+                        v_wins = int(vr["wins"])
+                        v_rank = int(
+                            conn.execute(
+                                """
+                                SELECT COUNT(*) + 1 FROM mp_ratings
+                                WHERE rating > ?
+                                   OR (rating = ? AND wins > ?)
+                                   OR (rating = ? AND wins = ? AND user_id < ?)
+                                """,
+                                (v_score, v_score, v_wins, v_score, v_wins, viewer_user_id),
+                            ).fetchone()[0]
+                        )
+                        viewer_entry = {
+                            "rank": v_rank,
+                            "user_id": viewer_user_id,
+                            "display_name": self._display_name_for_row(viewer_user_id, vr["display_name"]),
+                            "score": v_score,
+                            "games_played": int(vr["games_played"]),
+                            "wins": v_wins,
+                            "is_me": True,
                         }
-                    )
             elif board_norm in ("puzzle_elo", "xp"):
                 order_col = "uls.puzzle_elo" if board_norm == "puzzle_elo" else "uls.xp"
+                raw_col = "puzzle_elo" if board_norm == "puzzle_elo" else "xp"
                 has_col = "uls.has_puzzle_elo" if board_norm == "puzzle_elo" else "uls.has_xp"
+                raw_has = "has_puzzle_elo" if board_norm == "puzzle_elo" else "has_xp"
+                count_sql = (
+                    "SELECT COUNT(*) FROM user_leaderboard_stats WHERE has_puzzle_elo = 1"
+                    if board_norm == "puzzle_elo"
+                    else "SELECT COUNT(*) FROM user_leaderboard_stats WHERE has_xp = 1"
+                )
+                total = int(conn.execute(count_sql).fetchone()[0])
                 rows = conn.execute(
                     f"""
                     SELECT uls.user_id, uls.display_name AS state_name, u.display_name AS user_name,
@@ -2802,22 +2866,64 @@ class Database(FriendPlayMixin):
                     LEFT JOIN users u ON u.user_id = uls.user_id
                     WHERE {has_col} = 1
                     ORDER BY {order_col} DESC, uls.user_id ASC
-                    """
+                    LIMIT ?
+                    """,
+                    (cap,),
                 ).fetchall()
-                for r in rows:
+                for idx, r in enumerate(rows):
                     uid = str(r["user_id"])
                     raw_name = r["state_name"] or r["user_name"]
                     p_solved = int(r["puzzles_solved"] or 0)
-                    all_rows.append(
-                        {
-                            "user_id": uid,
-                            "display_name": self._display_name_for_row(uid, str(raw_name) if raw_name else None),
-                            "score": int(r["score"] or 0),
+                    ranked = {
+                        "rank": idx + 1,
+                        "user_id": uid,
+                        "display_name": self._display_name_for_row(uid, str(raw_name) if raw_name else None),
+                        "score": int(r["score"] or 0),
+                        "games_played": p_solved,
+                        "wins": p_solved,
+                        "is_me": uid == viewer_user_id,
+                    }
+                    entries.append(ranked)
+                    if uid == viewer_user_id:
+                        viewer_entry = ranked
+                if viewer_entry is None and viewer_user_id:
+                    vr = conn.execute(
+                        f"""
+                        SELECT uls.user_id, uls.display_name AS state_name, u.display_name AS user_name,
+                               {order_col} AS score, uls.puzzles_solved
+                        FROM user_leaderboard_stats uls
+                        LEFT JOIN users u ON u.user_id = uls.user_id
+                        WHERE uls.user_id = ? AND {has_col} = 1
+                        """,
+                        (viewer_user_id,),
+                    ).fetchone()
+                    if vr is not None:
+                        v_score = int(vr["score"] or 0)
+                        v_rank = int(
+                            conn.execute(
+                                f"""
+                                SELECT COUNT(*) + 1 FROM user_leaderboard_stats
+                                WHERE {raw_has} = 1
+                                  AND ({raw_col} > ? OR ({raw_col} = ? AND user_id < ?))
+                                """,
+                                (v_score, v_score, viewer_user_id),
+                            ).fetchone()[0]
+                        )
+                        raw_name = vr["state_name"] or vr["user_name"]
+                        p_solved = int(vr["puzzles_solved"] or 0)
+                        viewer_entry = {
+                            "rank": v_rank,
+                            "user_id": viewer_user_id,
+                            "display_name": self._display_name_for_row(
+                                viewer_user_id, str(raw_name) if raw_name else None
+                            ),
+                            "score": v_score,
                             "games_played": p_solved,
                             "wins": p_solved,
+                            "is_me": True,
                         }
-                    )
             else:
+                all_rows: list[dict[str, object]] = []
                 cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 win_counts: dict[str, int] = {}
                 games_counts: dict[str, int] = {}
@@ -2870,18 +2976,17 @@ class Database(FriendPlayMixin):
                         }
                     )
                 all_rows.sort(key=lambda x: (-int(x["score"]), -int(x["games_played"]), str(x["user_id"])))
+                total = len(all_rows)
+                for idx, item in enumerate(all_rows):
+                    ranked = {"rank": idx + 1, **item, "is_me": item["user_id"] == viewer_user_id}
+                    if idx < cap:
+                        entries.append(ranked)
+                    if item["user_id"] == viewer_user_id:
+                        viewer_entry = ranked
 
-            entries: list[dict[str, object]] = []
-            viewer_entry: dict[str, object] | None = None
-            for idx, item in enumerate(all_rows):
-                ranked = {"rank": idx + 1, **item, "is_me": item["user_id"] == viewer_user_id}
-                if idx < cap:
-                    entries.append(ranked)
-                if item["user_id"] == viewer_user_id:
-                    viewer_entry = ranked
             return {
                 "board": board_norm,
-                "total": len(all_rows),
+                "total": total,
                 "entries": entries,
                 "my_entry": viewer_entry,
             }
@@ -3328,11 +3433,23 @@ class Database(FriendPlayMixin):
             finally:
                 conn.close()
 
-    def consume_password_reset_code(self, email: str, code: str, new_password_hash: str) -> dict[str, str | None]:
+    def consume_password_reset_code(
+        self,
+        email: str,
+        code: str,
+        new_password_hash: str | None = None,
+        *,
+        new_password: str | None = None,
+    ) -> dict[str, str | None]:
         now_ts = time.time()
         now_iso = self._now_utc_iso()
         clean_code = code.strip()
         legacy_hash = hashlib.sha256(f"{email}:{clean_code}".encode("utf-8")).hexdigest()
+        pw_hash = new_password_hash
+        if pw_hash is None:
+            if not new_password:
+                raise ApiError(422, "VALIDATION_ERROR", "New password is required.")
+            pw_hash = hash_password(new_password)
         with self._sync_lock:
             conn = self.connect()
             try:
@@ -3374,7 +3491,7 @@ class Database(FriendPlayMixin):
                 )
                 conn.execute(
                     "UPDATE users SET password_hash = ?, email_verified = 1, updated_at = ? WHERE user_id = ?",
-                    (new_password_hash, now_iso, uid),
+                    (pw_hash, now_iso, uid),
                 )
                 conn.execute(
                     "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
@@ -3404,11 +3521,17 @@ class Database(FriendPlayMixin):
         *,
         email: str,
         recovery_code: str,
-        new_password_hash: str,
+        new_password_hash: str | None = None,
+        new_password: str | None = None,
         next_recovery_code_hash: str,
     ) -> dict[str, str | None]:
         now_ts = int(time.time())
         now_iso = self._now_utc_iso()
+        pw_hash = new_password_hash
+        if pw_hash is None:
+            if not new_password:
+                raise ApiError(422, "VALIDATION_ERROR", "New password is required.")
+            pw_hash = hash_password(new_password)
         with self._sync_lock:
             conn = self.connect()
             try:
@@ -3459,7 +3582,7 @@ class Database(FriendPlayMixin):
                         updated_at = ?
                     WHERE user_id = ?
                     """,
-                    (new_password_hash, next_recovery_code_hash, now_iso, uid),
+                    (pw_hash, next_recovery_code_hash, now_iso, uid),
                 )
                 conn.execute(
                     "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",

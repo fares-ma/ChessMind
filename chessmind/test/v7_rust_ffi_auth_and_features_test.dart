@@ -93,6 +93,10 @@ void main() {
       addTearDown(container.dispose);
 
       final notifier = container.read(settingsProvider.notifier);
+      // Fresh calm default starts in match mode (no eval bar / live coach).
+      expect(container.read(settingsProvider).isCoachingMode, isFalse);
+
+      notifier.setPlayMode('coaching');
       expect(container.read(settingsProvider).isCoachingMode, isTrue);
 
       notifier.setPlayMode('match');
@@ -236,7 +240,8 @@ void main() {
         find.textContaining('أدخل اسم حسابك'),
         findsOneWidget,
       );
-      expect(find.text('لا أملك حساباً'), findsOneWidget);
+      expect(find.text('متابعة'), findsOneWidget);
+      expect(find.text('تخطي والبدء بدون ربط حساب'), findsOneWidget);
     });
   });
 }

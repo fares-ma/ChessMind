@@ -5,7 +5,6 @@ import 'package:chessmind/data/endgames_data.dart';
 import 'package:chessmind/data/openings_data.dart';
 import 'package:chessmind/features/endgames/endgame_mastery.dart';
 import 'package:chessmind/features/endgames/endgames_screen.dart';
-import 'package:chessmind/features/endgames/pro_endgame_picker_sheet.dart';
 import 'package:chessmind/features/openings/openings_controller.dart';
 import 'package:chessmind/features/openings/pro_opening_picker_sheet.dart';
 import 'package:chessmind/features/openings/training/flash_session.dart';
@@ -300,7 +299,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byKey(const ValueKey('pro_opening_search')), findsOneWidget);
 
-        // Search inside catalog & tap first Train button
+        // Search inside catalog & tap first visual opening card (1-tap training)
         await tester.enterText(
           find.byKey(const ValueKey('pro_opening_search')),
           'C6',
@@ -308,7 +307,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.text('تدرّب').first);
+        await tester.tap(
+          find.byWidgetPredicate(
+            (w) => w.key is ValueKey<String> &&
+                (w.key as ValueKey<String>).value.startsWith('picker_opening_'),
+          ).first,
+        );
         await tester.pumpAndSettle();
         expect(startedCalled, isTrue);
       },
@@ -383,7 +387,7 @@ void main() {
     });
 
     testWidgets(
-      'EndgamePlayScreen shows strategic tip immediately and ProEndgamePickerSheet renders without overflow',
+      'EndgamePlayScreen hides strategic tip by default and toggles on tap',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1.0;
@@ -415,38 +419,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
-        expect(find.textContaining(drill.tipText(false)), findsOneWidget);
-
-        // Now verify ProEndgamePickerSheet renders cleanly at 390x844
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              sharedPreferencesProvider.overrideWithValue(prefs),
-              soundServiceProvider.overrideWithValue(_NoopSound()),
-            ],
-            child: MaterialApp(
-              locale: const Locale('ar'),
-              supportedLocales: const [Locale('ar'), Locale('en')],
-              localizationsDelegates: const [
-                GlobalMaterialLocalizations.delegate,
-                GlobalWidgetsLocalizations.delegate,
-                GlobalCupertinoLocalizations.delegate,
-              ],
-              theme: AppTheme.light(),
-              home: Scaffold(
-                body: ProEndgamePickerSheet(allDrills: kEndgameDrills),
-              ),
-            ),
-          ),
-        );
+        expect(find.textContaining(drill.tipText(false)), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('endgame_tip_toggle')));
         await tester.pumpAndSettle();
-
-        expect(tester.takeException(), isNull);
-        expect(find.byKey(const ValueKey('pro_endgame_search')), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('pro_endgame_start_session_btn')),
-          findsOneWidget,
-        );
+        expect(find.textContaining(drill.tipText(false)), findsOneWidget);
       },
     );
   });

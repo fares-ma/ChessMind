@@ -27,7 +27,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Calendar
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class DailyReminderReceiver : BroadcastReceiver() {
@@ -44,7 +43,6 @@ class DailyReminderReceiver : BroadcastReceiver() {
         private const val REMINDER_REQ_CODE = 7100
         private const val BG_SYNC_REQ_CODE = 7106
         private const val BG_SYNC_WORK_NAME = "chessmind_coach_bg_sync"
-        private val bgExecutor = Executors.newSingleThreadExecutor()
 
         fun buildPendingIntent(context: Context, isArabic: Boolean): PendingIntent {
             val intent = Intent(context.applicationContext, DailyReminderReceiver::class.java).apply {
@@ -218,9 +216,10 @@ class DailyReminderReceiver : BroadcastReceiver() {
             if (!canPostNotifications(context)) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val isAr = java.util.Locale.getDefault().language.startsWith("ar")
                 val channel = NotificationChannel(
                     COACH_CHANNEL_ID,
-                    "تحليل المباريات والأخطاء",
+                    if (isAr) "تحليل المباريات والأخطاء" else "ChessMind Coach Analysis",
                     NotificationManager.IMPORTANCE_HIGH
                 )
                 nm.createNotificationChannel(channel)
@@ -264,7 +263,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     requestMethod = "GET"
                     connectTimeout = 10000
                     readTimeout = 12000
-                    setRequestProperty("User-Agent", "ChessMind/8.3")
+                    setRequestProperty("User-Agent", "ChessMind/9.2.1")
                     setRequestProperty("Accept", acceptHeader)
                 }
                 if (conn.responseCode in 200..299) {

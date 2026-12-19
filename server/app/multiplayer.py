@@ -27,6 +27,9 @@ WAITING_ROOM_TTL_SEC = 900.0
 QUEUE_TTL_SEC = 120.0
 MAX_OUTGOING_CHALLENGES = 3
 MAX_WAITING_ROOMS_PER_USER = 3
+WS_SEND_TIMEOUT_SEC = 2.0
+MAX_LOBBY_SOCKETS_PER_USER = 4
+MAX_GAME_SOCKETS_PER_USER = 4
 
 
 @dataclass
@@ -241,7 +244,7 @@ class MultiplayerHub:
         self._queue: dict[tuple[int, int, str], list[dict[str, object]]] = {}
         self._matched_by_user: dict[str, str] = {}
         self._sockets: dict[str, dict[WebSocket, str | None]] = {}
-        self._lobby_sockets: dict[str, set[WebSocket]] = {}
+        self._lobby_sockets: dict[str, dict[WebSocket, None]] = {}
         self._online_users: dict[str, OnlinePlayer] = {}
         self._challenges: dict[str, LiveChallenge] = {}
         self._disconnect_grace_until: dict[tuple[str, str], float] = {}
@@ -275,11 +278,27 @@ class MultiplayerHub:
             except Exception:
                 pass
 
+    @staticmethod
+    async def _safe_send_text(ws: WebSocket, payload: str) -> bool:
+        try:
+            await asyncio.wait_for(ws.send_text(payload), timeout=WS_SEND_TIMEOUT_SEC)
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    async def _safe_close_ws(ws: WebSocket, code: int = 1000) -> None:
+        try:
+            await asyncio.wait_for(ws.close(code=code), timeout=WS_SEND_TIMEOUT_SEC)
+        except Exception:
+            pass
+
     async def run_watchdog_tick(self, now_mono: float | None = None) -> None:
         now = time.monotonic() if now_mono is None else now_mono
         games_to_broadcast: list[LiveGame] = []
         finalized_jobs: list[tuple[LiveGame, dict[str, object]]] = []
         expired_challenges: list[LiveChallenge] = []
+        expired_room_sockets: list[tuple[str, WebSocket]] = []
         status_changed = False
 
         async with self._lock:
@@ -300,7 +319,10 @@ class MultiplayerHub:
                 if game.status == "waiting":
                     if (now - game.created_at_mono) >= WAITING_ROOM_TTL_SEC:
                         self._games.pop(gid, None)
-                        self._sockets.pop(gid, None)
+                        dropped = self._sockets.pop(gid, None)
+                        if dropped:
+                            for ws in dropped.keys():
+                                expired_room_sockets.append((gid, ws))
                         if game.room_code:
                             self._room_codes.pop(game.room_code, None)
                     continue
@@ -342,24 +364,32 @@ class MultiplayerHub:
                         status_changed = True
                         continue
 
+                    expired_graces: list[tuple[float, str]] = []
                     for uid_opt in (game.white_user_id, game.black_user_id):
                         if not uid_opt:
                             continue
                         deadline = self._disconnect_grace_until.get((gid, uid_opt))
                         if deadline is not None and now >= deadline:
+                            expired_graces.append((deadline, uid_opt))
+                    if expired_graces:
+                        expired_graces.sort(key=lambda item: item[0])
+                        for _, uid_opt in expired_graces:
                             self._disconnect_grace_until.pop((gid, uid_opt), None)
-                            loser_is_white = game.white_user_id == uid_opt
-                            game.white_ms, game.black_ms = w_ms, b_ms
-                            game.status = "finished"
+                        game.white_ms, game.black_ms = w_ms, b_ms
+                        game.status = "finished"
+                        game.termination = "abandoned"
+                        game.draw_offer_by = None
+                        if len(expired_graces) == 2 and abs(expired_graces[0][0] - expired_graces[1][0]) < 1e-6:
+                            game.result = "1/2-1/2"
+                        else:
+                            first_loser_uid = expired_graces[0][1]
+                            loser_is_white = game.white_user_id == first_loser_uid
                             game.result = "0-1" if loser_is_white else "1-0"
-                            game.termination = "abandoned"
-                            game.draw_offer_by = None
-                            job = self._prepare_finalize_locked(game)
-                            if job is not None:
-                                finalized_jobs.append((game, job))
-                            games_to_broadcast.append(game)
-                            status_changed = True
-                            break
+                        job = self._prepare_finalize_locked(game)
+                        if job is not None:
+                            finalized_jobs.append((game, job))
+                        games_to_broadcast.append(game)
+                        status_changed = True
                 elif game.status in ("finished", "aborted"):
                     if (
                         game.finished_at_mono is not None
@@ -383,6 +413,12 @@ class MultiplayerHub:
             await self._persist_finalized_game(g_fin, job)
         for g in games_to_broadcast:
             await self.broadcast_state(g)
+        for gid, ws in expired_room_sockets:
+            await self._safe_send_text(
+                ws,
+                json.dumps({"type": "room_expired", "game_id": gid}, ensure_ascii=False),
+            )
+            await self._safe_close_ws(ws, code=4000)
         for ch in expired_challenges:
             msg = {"type": "challenge_cancelled", "challenge_id": ch.challenge_id, "reason": "expired"}
             await self._send_to_user_lobby(ch.from_user_id, msg)
@@ -487,14 +523,22 @@ class MultiplayerHub:
     ) -> None:
         rat = int((await asyncio.to_thread(self._db.get_mp_rating, user_id))["rating"])
         name = self._safe_name(user_id, display_name)
+        evicted: list[WebSocket] = []
         async with self._lock:
-            self._lobby_sockets.setdefault(user_id, set()).add(ws)
+            user_socks = self._lobby_sockets.setdefault(user_id, {})
+            user_socks[ws] = None
+            while len(user_socks) > MAX_LOBBY_SOCKETS_PER_USER:
+                oldest_ws = next(iter(user_socks))
+                user_socks.pop(oldest_ws, None)
+                evicted.append(oldest_ws)
             self._online_users[user_id] = OnlinePlayer(
                 user_id=user_id,
                 display_name=name,
                 elo=rat,
                 status=self._compute_user_status_locked(user_id),
             )
+        for old_ws in evicted:
+            await self._safe_close_ws(old_ws, code=4008)
         await self.broadcast_online_list()
 
     async def unregister_lobby_socket(
@@ -509,7 +553,7 @@ class MultiplayerHub:
         async with self._lock:
             sockets = self._lobby_sockets.get(user_id)
             if sockets is not None:
-                sockets.discard(ws)
+                sockets.pop(ws, None)
                 if not sockets:
                     self._lobby_sockets.pop(user_id, None)
                     self._online_users.pop(user_id, None)
@@ -548,15 +592,13 @@ class MultiplayerHub:
 
     async def _send_to_user_lobby(self, user_id: str, payload: dict[str, object]) -> None:
         async with self._lock:
-            sockets = list(self._lobby_sockets.get(user_id, set()))
+            sockets = list(self._lobby_sockets.get(user_id, ()))
         if not sockets:
             return
         raw = json.dumps(payload, ensure_ascii=False)
         dead: list[WebSocket] = []
         for ws in sockets:
-            try:
-                await ws.send_text(raw)
-            except Exception:
+            if not await self._safe_send_text(ws, raw):
                 dead.append(ws)
         for ws in dead:
             await self.unregister_lobby_socket(user_id, ws)
@@ -579,9 +621,7 @@ class MultiplayerHub:
                 ensure_ascii=False,
             )
             for ws in socks:
-                try:
-                    await ws.send_text(raw)
-                except Exception:
+                if not await self._safe_send_text(ws, raw):
                     dead.append((uid, ws))
         any_removed = False
         for uid, ws in dead:
@@ -845,6 +885,13 @@ class MultiplayerHub:
                     "Finish or resign your current game first.",
                     details={"game_id": busy.game_id},
                 )
+            creator_id = game.white_user_id or game.black_user_id
+            if creator_id and self._active_game_for_user_locked(creator_id) is not None:
+                raise ApiError(
+                    409,
+                    "CREATOR_BUSY",
+                    "The room host is currently in another game.",
+                )
 
             if game.white_user_id is None:
                 game.white_user_id = user_id
@@ -1022,11 +1069,21 @@ class MultiplayerHub:
         return db_row
 
     async def register_socket(self, game_id: str, ws: WebSocket, user_id: str | None = None) -> bool:
+        evicted: list[WebSocket] = []
+        was_disconnected = False
         async with self._lock:
-            self._sockets.setdefault(game_id, {})[ws] = user_id
+            game_socks = self._sockets.setdefault(game_id, {})
+            game_socks[ws] = user_id
             if user_id:
-                return self._disconnect_grace_until.pop((game_id, user_id), None) is not None
-            return False
+                user_game_socks = [s for s, uid in game_socks.items() if uid == user_id]
+                while len(user_game_socks) > MAX_GAME_SOCKETS_PER_USER:
+                    oldest_ws = user_game_socks.pop(0)
+                    game_socks.pop(oldest_ws, None)
+                    evicted.append(oldest_ws)
+                was_disconnected = self._disconnect_grace_until.pop((game_id, user_id), None) is not None
+        for old_ws in evicted:
+            await self._safe_close_ws(old_ws, code=4008)
+        return was_disconnected
 
     def _unregister_socket_locked(self, game_id: str, ws: WebSocket) -> str | None:
         s = self._sockets.get(game_id)
@@ -1068,12 +1125,15 @@ class MultiplayerHub:
             },
             ensure_ascii=False,
         )
+        dead: list[WebSocket] = []
         for ws, uid in sockets:
             if uid != user_id:
-                try:
-                    await ws.send_text(raw)
-                except Exception:
-                    pass
+                if not await self._safe_send_text(ws, raw):
+                    dead.append(ws)
+        if dead:
+            async with self._lock:
+                for ws in dead:
+                    self._unregister_socket_locked(game_id, ws)
 
     async def broadcast_state(self, game: LiveGame) -> None:
         async with self._lock:
@@ -1088,9 +1148,7 @@ class MultiplayerHub:
                 payloads.append((ws, json.dumps({"type": "state", "game": snap}, ensure_ascii=False)))
         dead: list[WebSocket] = []
         for ws, payload in payloads:
-            try:
-                await ws.send_text(payload)
-            except Exception:
+            if not await self._safe_send_text(ws, payload):
                 dead.append(ws)
         if dead:
             async with self._lock:
@@ -1173,7 +1231,7 @@ class MultiplayerHub:
 
         broadcast_target: LiveGame | None = None
         finalize_job: dict[str, object] | None = None
-        rematch_pair: tuple[str, str, str, str, str, int, int, str] | None = None
+        rematch_pair: tuple[str, str, str, str, str, int, int, str, str] | None = None
         rematch_payloads: list[tuple[WebSocket, str]] = []
         rematch_lobby_msgs: list[tuple[str, dict[str, object]]] = []
         direct_error: dict[str, object] | None = None
@@ -1373,6 +1431,7 @@ class MultiplayerHub:
                 ):
                     return {"type": "error", "code": "PLAYER_BUSY", "message": "One of the players is already in another game."}
                 new_gid = f"mp_{uuid.uuid4().hex[:12]}"
+                prev_rematch_offer_by = game.rematch_offer_by
                 game.rematch_offer_by = None
                 rematch_pair = (
                     new_gid,
@@ -1383,6 +1442,7 @@ class MultiplayerHub:
                     game.time_control_ms,
                     game.increment_ms,
                     game.variant,
+                    prev_rematch_offer_by,
                 )
 
             else:
@@ -1392,7 +1452,7 @@ class MultiplayerHub:
             await self._persist_finalized_game(broadcast_target, finalize_job)
 
         if rematch_pair is not None:
-            new_gid, new_w_uid, new_b_uid, new_w_name, new_b_name, tc_ms, inc_ms, g_var = rematch_pair
+            new_gid, new_w_uid, new_b_uid, new_w_name, new_b_name, tc_ms, inc_ms, g_var, prev_offer_by = rematch_pair
             new_w_rat = int((await asyncio.to_thread(self._db.get_mp_rating, new_w_uid))["rating"])
             new_b_rat = int((await asyncio.to_thread(self._db.get_mp_rating, new_b_uid))["rating"])
             board, norm_var, sp_num, init_fen = _create_initial_board(g_var, None)
@@ -1407,6 +1467,8 @@ class MultiplayerHub:
                     self._compute_user_status_locked(new_w_uid) == "playing"
                     or self._compute_user_status_locked(new_b_uid) == "playing"
                 ):
+                    if game.rematch_offer_by is None:
+                        game.rematch_offer_by = prev_offer_by
                     direct_error = {
                         "type": "error",
                         "code": "PLAYER_BUSY",
@@ -1459,10 +1521,7 @@ class MultiplayerHub:
         if broadcast_target is not None:
             await self.broadcast_state(broadcast_target)
         for ws, raw in rematch_payloads:
-            try:
-                await ws.send_text(raw)
-            except Exception:
-                pass
+            await self._safe_send_text(ws, raw)
         for uid, msg in rematch_lobby_msgs:
             await self._send_to_user_lobby(uid, msg)
         if status_changed and self._lobby_sockets:

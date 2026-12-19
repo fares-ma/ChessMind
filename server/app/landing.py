@@ -64,6 +64,7 @@ def load_release_metadata(
     *,
     apk_full_path: str = "",
     apk_lite_path: str = "",
+    apk_arm32_path: str = "",
 ) -> dict[str, Any]:
     """Reads release metadata dynamically so GitHub Releases or disk APKs update the site."""
     meta: dict[str, Any] = {
@@ -75,27 +76,61 @@ def load_release_metadata(
         "notes_en": "ChessMind v9.2.1 Full Offline Edition: Minimalist Royal Slate & Emerald UI with Stockfish 19 Full Big NNUE, AR/EN offline voice packs, 3,864 openings & 268 endgames all bundled in the APK—zero server dependency.",
     }
     raw_editions: dict[str, Any] = {}
-    resolved_meta_path = meta_path
-    if not os.path.isfile(resolved_meta_path):
-        bundled_meta = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "release_meta.json"))
-        if os.path.isfile(bundled_meta):
-            resolved_meta_path = bundled_meta
-    if os.path.isfile(resolved_meta_path):
+    def _read_json(p: str) -> dict[str, Any] | None:
+        if not p or not os.path.isfile(p):
+            return None
         try:
-            with open(resolved_meta_path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
-            if isinstance(raw, dict):
-                for key in ("version", "updated_at", "filename", "notes_ar", "notes_en", "download_url"):
-                    val = raw.get(key)
-                    if isinstance(val, str) and val.strip():
-                        meta[key] = val.strip()
-                vc = raw.get("version_code")
-                if isinstance(vc, int) and vc > 0:
-                    meta["version_code"] = vc
-                if isinstance(raw.get("editions"), dict):
-                    raw_editions = raw["editions"]
+            with open(p, "r", encoding="utf-8") as fh:
+                parsed = json.load(fh)
+            return parsed if isinstance(parsed, dict) else None
         except Exception:
-            pass
+            return None
+
+    def _ver_key(d: dict[str, Any]) -> tuple[int, tuple[int, ...]]:
+        vc = d.get("version_code")
+        code = vc if isinstance(vc, int) and vc > 0 else 0
+        parts: list[int] = []
+        for tok in str(d.get("version") or "").split("."):
+            try:
+                parts.append(int(tok))
+            except ValueError:
+                parts.append(0)
+        return (code, tuple(parts))
+
+    bundled_meta = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "release_meta.json"))
+    disk_raw = _read_json(meta_path)
+    is_default_docker_meta = (meta_path or "").strip().replace("\\", "/") == "/data/release_meta.json"
+    bundled_raw = (
+        _read_json(bundled_meta)
+        if (disk_raw is None or is_default_docker_meta) and os.path.abspath(meta_path or "") != bundled_meta
+        else None
+    )
+    raw: dict[str, Any] | None = None
+    if disk_raw and bundled_raw:
+        b_ver = _ver_key(bundled_raw)
+        d_ver = _ver_key(disk_raw)
+        if b_ver > d_ver:
+            raw = bundled_raw
+        elif b_ver == d_ver and isinstance(bundled_raw.get("editions"), dict):
+            merged_editions = dict(bundled_raw["editions"])
+            if isinstance(disk_raw.get("editions"), dict):
+                merged_editions.update(disk_raw["editions"])
+            raw = {**disk_raw, "editions": merged_editions}
+        else:
+            raw = disk_raw
+    else:
+        raw = disk_raw or bundled_raw
+
+    if raw is not None:
+        for key in ("version", "updated_at", "filename", "notes_ar", "notes_en", "download_url"):
+            val = raw.get(key)
+            if isinstance(val, str) and val.strip():
+                meta[key] = val.strip()
+        vc = raw.get("version_code")
+        if isinstance(vc, int) and vc > 0:
+            meta["version_code"] = vc
+        if isinstance(raw.get("editions"), dict):
+            raw_editions = raw["editions"]
 
     resolved_full = apk_full_path.strip() or apk_path
     full_override = raw_editions.get("full") if isinstance(raw_editions.get("full"), dict) else {}
@@ -116,7 +151,7 @@ def load_release_metadata(
     if isinstance(arm32_raw, dict):
         ver = meta["version"]
         arm32_info = _probe_edition_file(
-            "",
+            apk_arm32_path.strip(),
             default_filename=f"ChessMind-v{ver}-arm32.apk",
             default_abi="armeabi-v7a",
             default_download_path=f"https://github.com/fares-ma/ChessMind/releases/download/v{ver}/ChessMind-v{ver}-arm32.apk",
@@ -139,7 +174,8 @@ def render_landing_html(
     openings_count: int,
     release: dict[str, Any],
 ) -> str:
-    version = html.escape(str(release.get("version", "9.0.0")))
+    raw_version = str(release.get("version", "9.2.1"))
+    version = html.escape(raw_version)
     size_mb = html.escape(str(release.get("size_mb", "")))
     updated_at = html.escape(str(release.get("updated_at", "")))
     notes_ar = html.escape(str(release.get("notes_ar", "")))
@@ -158,7 +194,11 @@ def render_landing_html(
     arm32_ed = editions.get("arm32") if isinstance(editions.get("arm32"), dict) else {}
     arm32_dl_raw = str(arm32_ed.get("download_path") or "").strip()
     arm32_size_mb = html.escape(str(arm32_ed.get("size_mb") or "").strip())
-    arm32_href = html.escape(arm32_dl_raw) if arm32_dl_raw.startswith("https://") else ""
+    arm32_href = (
+        html.escape(arm32_dl_raw)
+        if (arm32_dl_raw.startswith("https://") or arm32_dl_raw.startswith("/download/"))
+        else ""
+    )
     arm32_label_ar = (
         f"نسخة التابلت 32-bit (armeabi-v7a · {arm32_size_mb} MB)"
         if arm32_size_mb
@@ -169,7 +209,7 @@ def render_landing_html(
         if arm32_size_mb
         else "32-bit Tablet APK (armeabi-v7a)"
     )
-    release_tag_url = html.escape(f"https://github.com/fares-ma/ChessMind/releases/tag/v{version}")
+    release_tag_url = html.escape(f"https://github.com/fares-ma/ChessMind/releases/tag/v{raw_version}")
 
     dl_label_ar = (
         f"تحميل التطبيق · v{version} ({size_mb} MB)"
@@ -191,20 +231,25 @@ def render_landing_html(
         dl_href = "#download"
     dl_btn_style = "" if has_apk else ' style="opacity:0.65;" aria-disabled="true"'
 
-    json_ld = json.dumps(
-        {
-            "@context": "https://schema.org",
-            "@type": "SoftwareApplication",
-            "name": "ChessMind",
-            "operatingSystem": "Android",
-            "applicationCategory": "GameApplication",
-            "softwareVersion": str(release.get("version", "9.1.0")),
-            "url": "https://chess.digitbox.tech/",
-            "downloadUrl": raw_full_dl if raw_full_dl.startswith("https://") else "https://chess.digitbox.tech/download/chessmind-latest.apk",
-            "author": {"@type": "Person", "name": "Fares Mohamed"},
-            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
-        },
-        ensure_ascii=False,
+    json_ld = (
+        json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "SoftwareApplication",
+                "name": "ChessMind",
+                "operatingSystem": "Android",
+                "applicationCategory": "GameApplication",
+                "softwareVersion": raw_version,
+                "url": "https://chess.digitbox.tech/",
+                "downloadUrl": raw_full_dl if raw_full_dl.startswith("https://") else "https://chess.digitbox.tech/download/chessmind-latest.apk",
+                "author": {"@type": "Person", "name": "Fares Mohamed"},
+                "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+            },
+            ensure_ascii=False,
+        )
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
     )
 
     knight_svg = (
@@ -1009,7 +1054,7 @@ def render_landing_html(
           <span class="en">Designed &amp; engineered by Eng. Fares Mohamed</span>
         </span>
       </div>
-      <div>chess.digitbox.tech · v{version}</div>
+      <div><a href="/privacy" style="color:inherit;text-decoration:none;"><span class="ar">سياسة الخصوصية</span><span class="en">Privacy</span></a> · <a href="/delete-account" style="color:inherit;text-decoration:none;"><span class="ar">حذف الحساب</span><span class="en">Delete Account</span></a> · chess.digitbox.tech · v{version}</div>
     </div>
   </footer>
 

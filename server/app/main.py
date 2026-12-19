@@ -46,6 +46,7 @@ from .config import Settings
 from .db import Database, validate_board_fen
 from .engine_pool import StockfishPool
 from .landing import load_release_metadata, render_landing_html
+from .legal_pages import render_delete_account_html, render_privacy_html
 from .models import (
     AiCoachRequest,
     AiCoachResponse,
@@ -127,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     CLUB_MSG_LIMIT = 8
     CLUB_MSG_WINDOW_SEC = 30.0
     apple_jwks_cache: dict[str, Any] = {"fetched_at": 0.0, "last_attempt": 0.0, "keys": []}
+    apple_jwks_lock = asyncio.Lock()
     require_user = get_auth_dependency(auth)
     require_user_details = get_auth_details_dependency(auth)
     local_origin_re = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", re.IGNORECASE)
@@ -207,7 +209,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(cfg.cors_allow_origins),
-        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$" if cfg.allow_localhost_cors else None,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-ChessMind-Key", "X-Request-Id"],
@@ -260,6 +262,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(Exception)
     async def unhandled_error_handler(request: Request, exc: Exception):
         req_id = getattr(request.state, "request_id", f"req_{uuid.uuid4().hex[:12]}")
+        logger.exception("Unhandled error %s", req_id)
         return _error_response(500, "INTERNAL_ERROR", f"Internal server error: {type(exc).__name__}", req_id)
 
     @app.api_route("/v1/health", methods=["GET", "HEAD"])
@@ -431,14 +434,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_auth_recover(req: RecoverPasswordRequest, request: Request):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
-        new_pw_hash = await asyncio.to_thread(hash_password, req.new_password)
         next_recovery_code = generate_recovery_code()
         next_recovery_hash = hash_recovery_code(next_recovery_code)
         user = await asyncio.to_thread(
             db.verify_and_consume_recovery_code,
             email=email,
             recovery_code=req.recovery_code,
-            new_password_hash=new_pw_hash,
+            new_password=req.new_password,
             next_recovery_code_hash=next_recovery_hash,
         )
         uid = str(user["user_id"])
@@ -574,9 +576,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             exp_ts = 0.0
         if exp_ts <= time.time():
             raise ApiError(401, "INVALID_CREDENTIALS", "Expired Google ID token.")
-        if req.nonce:
-            tok_nonce = str(info.get("nonce") or "").strip()
-            if not tok_nonce or not hmac.compare_digest(tok_nonce, req.nonce.strip()):
+        tok_nonce = str(info.get("nonce") or "").strip()
+        if req.nonce or tok_nonce:
+            clean_req_nonce = (req.nonce or "").strip()
+            if not tok_nonce or not clean_req_nonce or not hmac.compare_digest(tok_nonce, clean_req_nonce):
                 raise ApiError(401, "INVALID_CREDENTIALS", "Google token nonce mismatch.")
         aud = str(info.get("aud") or "")
         allowed_auds = {a.strip() for a in cfg.google_oauth_client_id.split(",") if a.strip()}
@@ -644,33 +647,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         now_jwks = time.time()
         jwks = (
-            apple_jwks_cache["keys"]
+            list(apple_jwks_cache["keys"])
             if (now_jwks - float(apple_jwks_cache["fetched_at"])) < 3600.0 and apple_jwks_cache["keys"]
             else None
         )
 
-        async def _fetch_apple_jwks() -> list[dict[str, Any]]:
-            apple_jwks_cache["last_attempt"] = time.time()
-            try:
-                async with httpx.AsyncClient(timeout=8.0) as client:
-                    jwks_resp = await client.get("https://appleid.apple.com/auth/keys")
-                jwks_body = jwks_resp.json() if jwks_resp.status_code == 200 else {}
-                fetched = jwks_body.get("keys", []) if isinstance(jwks_body, dict) else []
-                if fetched:
-                    apple_jwks_cache["keys"] = fetched
-                    apple_jwks_cache["fetched_at"] = time.time()
-                return fetched
-            except ValueError as exc:
-                raise ApiError(502, "UPSTREAM_ERROR", "Apple JWKS returned invalid JSON.") from exc
-            except Exception as exc:
-                raise ApiError(502, "UPSTREAM_ERROR", "Apple JWKS lookup unavailable.") from exc
+        async def _fetch_apple_jwks(*, force: bool = False) -> list[dict[str, Any]]:
+            async with apple_jwks_lock:
+                now_inner = time.time()
+                if (
+                    not force
+                    and (now_inner - float(apple_jwks_cache["fetched_at"])) < 3600.0
+                    and apple_jwks_cache["keys"]
+                ):
+                    return list(apple_jwks_cache["keys"])
+                if force and (now_inner - float(apple_jwks_cache.get("last_attempt", 0.0))) < 60.0:
+                    return list(apple_jwks_cache["keys"])
+                apple_jwks_cache["last_attempt"] = now_inner
+                try:
+                    async with httpx.AsyncClient(timeout=8.0) as client:
+                        jwks_resp = await client.get("https://appleid.apple.com/auth/keys")
+                    if jwks_resp.status_code != 200:
+                        raise ApiError(502, "UPSTREAM_ERROR", "Apple JWKS lookup returned non-200 status.")
+                    jwks_body = jwks_resp.json()
+                    fetched = jwks_body.get("keys", []) if isinstance(jwks_body, dict) else []
+                    if fetched:
+                        apple_jwks_cache["keys"] = fetched
+                        apple_jwks_cache["fetched_at"] = time.time()
+                    return list(fetched)
+                except ApiError:
+                    raise
+                except ValueError as exc:
+                    raise ApiError(502, "UPSTREAM_ERROR", "Apple JWKS returned invalid JSON.") from exc
+                except Exception as exc:
+                    raise ApiError(502, "UPSTREAM_ERROR", "Apple JWKS lookup unavailable.") from exc
 
         if jwks is None:
-            jwks = await _fetch_apple_jwks()
+            jwks = await _fetch_apple_jwks(force=False)
 
         matched_key = next((k for k in jwks if k.get("kid") == kid), None)
         if not matched_key and (time.time() - float(apple_jwks_cache.get("last_attempt", 0.0))) >= 60.0:
-            jwks = await _fetch_apple_jwks()
+            jwks = await _fetch_apple_jwks(force=True)
             matched_key = next((k for k in jwks if k.get("kid") == kid), None)
         if not matched_key:
             raise ApiError(401, "INVALID_CREDENTIALS", "Apple signing key not found.")
@@ -706,11 +723,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise ApiError(401, "INVALID_CREDENTIALS", "Invalid Apple token issue time.")
             except (ValueError, TypeError) as exc:
                 raise ApiError(401, "INVALID_CREDENTIALS", "Malformed Apple JWT timing.") from exc
-        if req.nonce:
-            clean_nonce = req.nonce.strip()
-            claim_nonce = str(claims.get("nonce") or "").strip()
-            sha_nonce = hashlib.sha256(clean_nonce.encode("utf-8")).hexdigest()
-            if not claim_nonce or not (
+        claim_nonce = str(claims.get("nonce") or "").strip()
+        if req.nonce or claim_nonce:
+            clean_nonce = (req.nonce or "").strip()
+            sha_nonce = hashlib.sha256(clean_nonce.encode("utf-8")).hexdigest() if clean_nonce else ""
+            if not claim_nonce or not clean_nonce or not (
                 hmac.compare_digest(claim_nonce, clean_nonce) or hmac.compare_digest(claim_nonce, sha_nonce)
             ):
                 raise ApiError(401, "INVALID_CREDENTIALS", "Apple token nonce mismatch.")
@@ -796,7 +813,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             code, _ = created
             if smtp_ready:
                 background_tasks.add_task(_send_reset_email, email, code)
-            if cfg.expose_dev_reset_code:
+            is_local_dev = cfg.public_base_url.startswith(("http://127.0.0.1", "http://localhost")) or bool(
+                os.environ.get("PYTEST_CURRENT_TEST")
+            )
+            if cfg.expose_dev_reset_code and not smtp_ready and is_local_dev:
                 dev_code = code
         out: dict[str, Any] = {
             "status": "ok",
@@ -812,8 +832,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_password_reset(req: ResetPasswordRequest, request: Request):
         auth.check_ip_rate_limit(request)
         email = normalize_email(req.email)
-        new_pw_hash = await asyncio.to_thread(hash_password, req.new_password)
-        user = await asyncio.to_thread(db.consume_password_reset_code, email, req.code, new_pw_hash)
+        user = await asyncio.to_thread(
+            db.consume_password_reset_code,
+            email,
+            req.code,
+            new_password=req.new_password,
+        )
         uid = str(user["user_id"])
         token = await asyncio.to_thread(
             db.create_session,
@@ -924,6 +948,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             cfg.release_meta_path,
             apk_full_path=cfg.apk_full_download_path,
             apk_lite_path=cfg.apk_lite_download_path,
+            apk_arm32_path=cfg.apk_arm32_download_path,
         )
 
     def _apk_response(path: str, filename: str) -> FileResponse:
@@ -976,6 +1001,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    @app.api_route("/privacy", methods=["GET", "HEAD"], response_class=HTMLResponse)
+    async def get_privacy_page():
+        return HTMLResponse(
+            content=render_privacy_html(),
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.api_route("/delete-account", methods=["GET", "HEAD"], response_class=HTMLResponse)
+    async def get_delete_account_page():
+        return HTMLResponse(
+            content=render_delete_account_html(),
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.api_route("/v1/release", methods=["GET", "HEAD"])
     async def get_release_manifest():
         return _current_release()
@@ -1002,10 +1041,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
         full_ed = editions.get("full") if isinstance(editions.get("full"), dict) else {}
         lite_path = cfg.apk_lite_download_path.strip()
+        if lite_path and os.path.isfile(lite_path):
+            return _apk_response(lite_path, "ChessMind-Lite.apk")
         full_path = cfg.apk_full_download_path.strip() or cfg.apk_download_path
-        chosen_path = lite_path if (lite_path and os.path.isfile(lite_path)) else full_path
         dl_name = str(full_ed.get("filename") or release.get("filename") or "ChessMind-Full.apk")
-        return _apk_download_response(chosen_path, dl_name, _external_apk_url(release))
+        return _apk_download_response(full_path, dl_name, _external_apk_url(release))
+
+    @app.api_route("/download/chessmind-arm32.apk", methods=["GET", "HEAD"])
+    async def get_arm32_apk():
+        release = _current_release()
+        editions = release.get("editions") if isinstance(release.get("editions"), dict) else {}
+        arm32_ed = editions.get("arm32") if isinstance(editions.get("arm32"), dict) else {}
+        ext_candidate = arm32_ed.get("download_path")
+        ext_url = (
+            ext_candidate.strip()
+            if isinstance(ext_candidate, str) and ext_candidate.strip().startswith("https://")
+            else None
+        )
+        dl_name = str(arm32_ed.get("filename") or "ChessMind-arm32.apk")
+        return _apk_download_response(cfg.apk_arm32_download_path.strip(), dl_name, ext_url)
 
     @app.get("/v1/nnue/manifest")
     async def get_nnue_manifest():
@@ -1302,7 +1356,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         },
                     ) as resp:
                         if resp.status_code < 200 or resp.status_code >= 300:
-                            _refund_ai_quotas(user_id, ip_key)
+                            await asyncio.to_thread(_refund_ai_quotas, user_id, ip_key)
                             yield f"data: {json.dumps({'error': f'HTTP {resp.status_code}', 'done': True})}\n\n"
                             return
                         async for line in resp.aiter_lines():
@@ -1492,9 +1546,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/v1/mp/history")
     async def get_mp_history(limit: int = Query(default=20, ge=1, le=50), user_id: str = Depends(require_user)):
+        rating, games = await asyncio.gather(
+            asyncio.to_thread(db.get_mp_rating, user_id),
+            asyncio.to_thread(db.list_mp_history, user_id, limit=limit),
+        )
         return {
-            "rating": db.get_mp_rating(user_id),
-            "games": db.list_mp_history(user_id, limit=limit),
+            "rating": rating,
+            "games": games,
         }
 
     @app.get("/v1/mp/online")
@@ -1509,7 +1567,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         origin = (websocket.headers.get("origin") or "").strip().rstrip("/")
         if not origin:
             return True
-        if origin in cfg.cors_allow_origins or local_origin_re.match(origin):
+        if origin in cfg.cors_allow_origins or (cfg.allow_localhost_cors and local_origin_re.match(origin)):
             return True
         return False
 
@@ -1537,7 +1595,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth_hdr = websocket.headers.get("authorization")
         if key_hdr or auth_hdr:
             try:
-                return auth.authenticate_details(key_hdr, auth_hdr), True
+                return await asyncio.to_thread(auth.authenticate_details, key_hdr, auth_hdr), True
             except ApiError:
                 await _safe_ws_close(websocket, 4401)
                 return None, True
@@ -1561,7 +1619,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return None, True
         frame_tok = str(first_msg.get("token") or "").strip()
         try:
-            return auth.authenticate_details(frame_tok, None), True
+            return await asyncio.to_thread(auth.authenticate_details, frame_tok, None), True
         except ApiError:
             await _safe_ws_close(websocket, 4401)
             return None, True
@@ -1759,11 +1817,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 </body>
 </html>""",
             status_code=200,
+            headers={"Cache-Control": "no-store"},
         )
 
-    @app.post("/v1/games/share")
-    async def post_share_game(req: ShareGameRequest, request: Request, user_id: str = Depends(require_user)):
-        parsed = chess.pgn.read_game(io.StringIO(req.pgn))
+    def _validate_share_pgn(pgn_text: str) -> None:
+        parsed = chess.pgn.read_game(io.StringIO(pgn_text))
         if parsed is None or parsed.errors:
             raise ApiError(422, "VALIDATION_ERROR", "Invalid PGN payload.")
         b = parsed.board()
@@ -1771,6 +1829,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if mv not in b.legal_moves:
                 raise ApiError(422, "VALIDATION_ERROR", "PGN contains illegal moves.")
             b.push(mv)
+
+    @app.post("/v1/games/share")
+    async def post_share_game(req: ShareGameRequest, request: Request, user_id: str = Depends(require_user)):
+        await asyncio.to_thread(_validate_share_pgn, req.pgn)
         created = await asyncio.to_thread(
             db.create_shared_game,
             user_id=user_id,
@@ -1793,18 +1855,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/v1/games/share/{share_id}")
-    async def get_shared_game_json(share_id: str):
+    async def get_shared_game_json(share_id: str, request: Request):
+        auth.check_ip_rate_limit(request)
         row = await asyncio.to_thread(db.get_shared_game, share_id)
         if row is None:
             raise ApiError(404, "NOT_FOUND", "Shared game not found.")
         return row
 
     @app.get("/g/{share_id}", response_class=HTMLResponse)
-    async def get_shared_game_page(share_id: str):
+    async def get_shared_game_page(share_id: str, request: Request):
+        auth.check_ip_rate_limit(request)
         row = await asyncio.to_thread(db.get_shared_game, share_id)
         if row is None:
             return HTMLResponse("<h1>404 - Shared game not found</h1>", status_code=404)
-        return HTMLResponse(render_shared_game_html(row), status_code=200)
+        html_out = await asyncio.to_thread(render_shared_game_html, row)
+        return HTMLResponse(html_out, status_code=200)
 
     # --- Social Hub: Friends, Leaderboards & Clubs ---
 
@@ -1902,7 +1967,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 retry_after_ms=int(CLUB_MSG_WINDOW_SEC * 1000),
             )
         if len(club_msg_times) > 5000:
-            club_msg_times.clear()
+            cutoff_club = now_mono - CLUB_MSG_WINDOW_SEC
+            stale_uids = [uid for uid, ts_list in club_msg_times.items() if not ts_list or ts_list[-1] < cutoff_club]
+            for uid in stale_uids:
+                club_msg_times.pop(uid, None)
+            if len(club_msg_times) > 5000:
+                oldest = sorted(
+                    club_msg_times.items(),
+                    key=lambda item: item[1][-1] if item[1] else 0.0,
+                )
+                for uid, _ in oldest[: len(club_msg_times) - 5000]:
+                    club_msg_times.pop(uid, None)
         return await asyncio.to_thread(db.post_club_message, club_id, user_id, req.body)
 
     # --- Friends play: "beat my boss result" + puzzles sent to a friend ---

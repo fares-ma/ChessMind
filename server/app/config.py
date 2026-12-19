@@ -26,6 +26,7 @@ class Settings:
     apk_download_path: str = "/data/ChessMind-latest.apk"
     apk_full_download_path: str = ""
     apk_lite_download_path: str = "/data/ChessMind-lite-latest.apk"
+    apk_arm32_download_path: str = "/data/ChessMind-arm32-latest.apk"
     release_meta_path: str = "/data/release_meta.json"
     ai_daily_quota_per_user: int = 25
     nnue_download_path: str = "/data/nn-1a298aa575a0.nnue"
@@ -45,6 +46,7 @@ class Settings:
     ai_ip_daily_quota: int = 60
     session_ttl_days: int = 30
     cors_allow_origins: tuple[str, ...] = ("https://chess.digitbox.tech",)
+    allow_localhost_cors: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -71,6 +73,7 @@ class Settings:
             apk_download_path=os.environ.get("CHESSMIND_APK_PATH", "/data/ChessMind-latest.apk").strip(),
             apk_full_download_path=os.environ.get("CHESSMIND_APK_FULL_PATH", "").strip(),
             apk_lite_download_path=os.environ.get("CHESSMIND_APK_LITE_PATH", "/data/ChessMind-lite-latest.apk").strip(),
+            apk_arm32_download_path=os.environ.get("CHESSMIND_APK_ARM32_PATH", "/data/ChessMind-arm32-latest.apk").strip(),
             release_meta_path=os.environ.get("CHESSMIND_RELEASE_META", "/data/release_meta.json").strip(),
             ai_daily_quota_per_user=max(1, int(os.environ.get("CHESSMIND_AI_DAILY_QUOTA", "25"))),
             nnue_download_path=os.environ.get("CHESSMIND_NNUE_PATH", "/data/nn-1a298aa575a0.nnue").strip(),
@@ -92,4 +95,6 @@ class Settings:
             ai_ip_daily_quota=max(1, int(os.environ.get("CHESSMIND_AI_IP_DAILY_QUOTA", "60"))),
             session_ttl_days=max(1, int(os.environ.get("CHESSMIND_SESSION_TTL_DAYS", "30"))),
             cors_allow_origins=cors_origins,
+            allow_localhost_cors=os.environ.get("CHESSMIND_ALLOW_LOCALHOST_CORS", "").strip().lower()
+            in ("1", "true", "yes"),
         )

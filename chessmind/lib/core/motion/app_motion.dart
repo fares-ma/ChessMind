@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../audio/app_haptics.dart';
+import '../storage/app_storage.dart';
 import '../theme/app_theme.dart';
 
 /// Unified ChessMind motion tokens, context-aware GoRouter transitions, and
@@ -12,15 +14,26 @@ import '../theme/app_theme.dart';
 class AppMotion {
   const AppMotion._();
 
-  static const Duration fast = Duration(milliseconds: 160);
-  static const Duration normal = Duration(milliseconds: 240);
-  static const Duration morph = Duration(milliseconds: 280);
+  static const Duration fast = Duration(milliseconds: 140);
+  static const Duration normal = Duration(milliseconds: 180);
+  static const Duration morph = Duration(milliseconds: 200);
 
   static const Curve curve = Curves.easeOutCubic;
-  static const Curve spring = Curves.easeOutBack;
+  static const Curve spring = Curves.easeOutCubic;
 
-  static bool reduce(BuildContext context, {bool settingReduce = false}) =>
-      settingReduce || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+  static bool reduce(BuildContext context, {bool settingReduce = false}) {
+    if (settingReduce || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return true;
+    }
+    try {
+      if (ProviderScope.containerOf(context, listen: false)
+          .read(settingsProvider)
+          .reduceVisualEffects) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
 
   /// Horizontal RTL-aware slide for learning drills (Courses, Openings,
   /// Endgames, Flashcards) with opaque scaffold backing.
@@ -137,6 +150,7 @@ class TactilePress extends StatefulWidget {
 
 class _TactilePressState extends State<TactilePress> {
   bool _down = false;
+  bool _focused = false;
 
   void _setDown(bool value) {
     if (_down != value && mounted) setState(() => _down = value);
@@ -170,25 +184,53 @@ class _TactilePressState extends State<TactilePress> {
     return Semantics(
       button: true,
       enabled: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => _setDown(true),
-        onTapUp: (_) {
-          _setDown(false);
-          if (widget.enableHaptic) {
-            appHapticFromContext(context, AppHapticKind.light);
-          }
-          widget.onTap?.call();
+      child: FocusableActionDetector(
+        onShowFocusHighlight: (v) {
+          if (_focused != v && mounted) setState(() => _focused = v);
         },
-        onTapCancel: () => _setDown(false),
-        child: inner,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              if (widget.enableHaptic) {
+                appHapticFromContext(context, AppHapticKind.light);
+              }
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: _focused
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.primary,
+                    width: 2,
+                  ),
+                )
+              : const BoxDecoration(),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (_) => _setDown(true),
+            onTapUp: (_) {
+              _setDown(false);
+              if (widget.enableHaptic) {
+                appHapticFromContext(context, AppHapticKind.light);
+              }
+              widget.onTap?.call();
+            },
+            onTapCancel: () => _setDown(false),
+            child: inner,
+          ),
+        ),
       ),
     );
   }
 }
 
 /// Top segmented pill selector with a smoothly sliding active capsule and
-/// morphing text scale/weight. Minimum 44dp tap target height.
+/// morphing text scale/weight. Minimum 48dp tap target height.
 class AnimatedSlidingPillTabs extends StatefulWidget {
   const AnimatedSlidingPillTabs({
     super.key,
@@ -210,6 +252,7 @@ class AnimatedSlidingPillTabs extends StatefulWidget {
 
 class _AnimatedSlidingPillTabsState extends State<AnimatedSlidingPillTabs> {
   int? _pressedIndex;
+  int? _focusedIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -222,9 +265,10 @@ class _AnimatedSlidingPillTabsState extends State<AnimatedSlidingPillTabs> {
     final trackBg =
         isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final onPillFg = theme.colorScheme.onPrimary;
     final pillFill = AppColors.ensureContrast(
       theme.colorScheme.primary,
-      Colors.white,
+      onPillFg,
     );
     final mutedText =
         isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
@@ -233,13 +277,13 @@ class _AnimatedSlidingPillTabsState extends State<AnimatedSlidingPillTabs> {
     final safeIdx = widget.selectedIndex.clamp(0, count - 1);
 
     return Container(
-      height: 46,
+      height: 58,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: trackBg,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: borderColor.withValues(alpha: 0.75),
+          color: borderColor.withValues(alpha: 0.85),
           width: 0.75,
         ),
       ),
@@ -260,13 +304,6 @@ class _AnimatedSlidingPillTabsState extends State<AnimatedSlidingPillTabs> {
                   decoration: BoxDecoration(
                     color: pillFill,
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: pillFill.withValues(alpha: isDark ? 0.25 : 0.18),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                 ),
               ),
@@ -274,7 +311,8 @@ class _AnimatedSlidingPillTabsState extends State<AnimatedSlidingPillTabs> {
                 children: List.generate(count, (i) {
                   final selected = i == safeIdx;
                   final pressing = _pressedIndex == i;
-                  final fg = selected ? Colors.white : mutedText;
+                  final focused = _focusedIndex == i;
+                  final fg = selected ? onPillFg : mutedText;
                   final iconData =
                       widget.icons != null && i < widget.icons!.length
                           ? widget.icons![i]
@@ -284,59 +322,100 @@ class _AnimatedSlidingPillTabsState extends State<AnimatedSlidingPillTabs> {
                       button: true,
                       selected: selected,
                       inMutuallyExclusiveGroup: true,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapDown: (_) => setState(() => _pressedIndex = i),
-                        onTapCancel: () => setState(() => _pressedIndex = null),
-                        onTapUp: (_) {
-                          setState(() => _pressedIndex = null);
-                          appHapticFromContext(context, AppHapticKind.selection);
-                          widget.onChanged(i);
+                      child: FocusableActionDetector(
+                        onShowFocusHighlight: (v) {
+                          if (!mounted) return;
+                          if (v) {
+                            setState(() => _focusedIndex = i);
+                          } else if (_focusedIndex == i) {
+                            setState(() => _focusedIndex = null);
+                          }
                         },
-                        child: Center(
-                          child: AnimatedScale(
-                            scale: reduce
-                                ? 1.0
-                                : (pressing
-                                    ? 0.92
-                                    : (selected ? 1.04 : 0.96)),
-                            duration: reduce ? Duration.zero : AppMotion.fast,
-                            curve: pressing ? AppMotion.curve : AppMotion.spring,
-                            child: Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 6),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (iconData != null) ...[
-                                      Icon(
-                                        iconData,
-                                        size: selected ? 16 : 14,
-                                        color: fg,
-                                      ),
-                                      const SizedBox(width: 5),
-                                    ],
-                                    AnimatedDefaultTextStyle(
-                                      duration: reduce
-                                          ? Duration.zero
-                                          : AppMotion.fast,
-                                      style: (theme.textTheme.labelLarge ??
-                                              const TextStyle(fontSize: 13.5))
-                                          .copyWith(
-                                        fontSize: 13.5,
-                                        fontWeight: selected
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                        color: fg,
-                                      ),
-                                      child: Text(
-                                        widget.labels[i],
-                                        maxLines: 1,
+                        actions: {
+                          ActivateIntent: CallbackAction<ActivateIntent>(
+                            onInvoke: (_) {
+                              appHapticFromContext(
+                                context,
+                                AppHapticKind.selection,
+                              );
+                              widget.onChanged(i);
+                              return null;
+                            },
+                          ),
+                        },
+                        child: DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: focused
+                              ? BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: theme.colorScheme.primary,
+                                    width: 2,
+                                  ),
+                                )
+                              : const BoxDecoration(),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapDown: (_) => setState(() => _pressedIndex = i),
+                            onTapCancel: () =>
+                                setState(() => _pressedIndex = null),
+                            onTapUp: (_) {
+                              setState(() => _pressedIndex = null);
+                              appHapticFromContext(
+                                context,
+                                AppHapticKind.selection,
+                              );
+                              widget.onChanged(i);
+                            },
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              child: Center(
+                                child: AnimatedScale(
+                                  scale: reduce
+                                      ? 1.0
+                                      : (pressing
+                                          ? 0.94
+                                          : (selected ? 1.02 : 0.98)),
+                                  duration: reduce ? Duration.zero : AppMotion.fast,
+                                  curve: AppMotion.curve,
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(horizontal: 6),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (iconData != null) ...[
+                                            Icon(
+                                              iconData,
+                                              size: selected ? 16 : 14,
+                                              color: fg,
+                                            ),
+                                            const SizedBox(width: 5),
+                                          ],
+                                          AnimatedDefaultTextStyle(
+                                            duration: reduce
+                                                ? Duration.zero
+                                                : AppMotion.fast,
+                                            style: (theme.textTheme.labelLarge ??
+                                                    const TextStyle(fontSize: 13.5))
+                                                .copyWith(
+                                              fontSize: 13.5,
+                                              fontWeight: selected
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: fg,
+                                            ),
+                                            child: Text(
+                                              widget.labels[i],
+                                              maxLines: 1,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),

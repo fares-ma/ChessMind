@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/lotus_components.dart';
 import '../boss_catalog.dart';
-import 'boss_piece_art.dart';
 
 Future<void> showBossBriefingSheet(
   BuildContext context, {
@@ -47,33 +46,28 @@ class BossBriefingSheet extends StatelessWidget {
           children: [
             Row(
               children: [
-                if (stage.heroAssetPath != null)
-                  Container(
-                    width: 60,
-                    height: 60,
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        colors: [
-                          accent.withValues(alpha: 0.24),
-                          surfaceElevated,
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: accent.withValues(alpha: 0.55),
-                        width: 1.05,
-                      ),
-                    ),
-                    child: BossPieceArt(
-                      assetPath: stage.heroAssetPath!,
-                      size: 46,
-                      fallback: Icon(
-                        Icons.shield_outlined,
-                        color: accent,
-                      ),
+                Container(
+                  width: 60,
+                  height: 60,
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: surfaceElevated,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
+                      width: 1.0,
                     ),
                   ),
+                  child: Center(
+                    child: Icon(
+                      Icons.shield_rounded,
+                      color: accent,
+                      size: 32,
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(

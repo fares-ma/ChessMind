@@ -167,15 +167,14 @@ void main() {
       await tester.pumpWidget(_host(prefs, const TrainHomeScreen(), isAr: isAr));
       await tester.pump(const Duration(milliseconds: 400));
       _noErrors(tester);
-      for (final tip in isAr
-          ? const ['أدوات التدريب', 'الحساب والإعدادات']
-          : const ['Training tools', 'Account & Settings']) {
-        final btn = find.byTooltip(tip);
-        expect(btn, findsOneWidget);
-        final size = tester.getSize(btn);
-        expect(size.width, greaterThanOrEqualTo(44), reason: tip);
-        expect(size.height, greaterThanOrEqualTo(44), reason: tip);
-      }
+      expect(find.byIcon(Icons.grid_view_outlined), findsNothing);
+      final btn = find.byTooltip(
+        isAr ? 'الحساب والإعدادات' : 'Account & Settings',
+      );
+      expect(btn, findsOneWidget);
+      final size = tester.getSize(btn);
+      expect(size.width, greaterThanOrEqualTo(44));
+      expect(size.height, greaterThanOrEqualTo(44));
       // Pillar tabs are >= 44 dp tall too.
       final tabs = find.byType(AnimatedSlidingPillTabs);
       expect(tester.getSize(tabs).height, greaterThanOrEqualTo(44));
@@ -367,12 +366,8 @@ void main() {
     _noErrors(tester);
     final boardRect = tester.getRect(find.byType(Chessboard));
     expect(boardRect.size, const Size(240, 240));
-    final stackRect = tester.getRect(
-      find
-          .ancestor(of: find.byType(Chessboard), matching: find.byType(Stack))
-          .first,
-    );
-    expect(stackRect, boardRect);
+    final wrapperRect = tester.getRect(find.byType(ChessBoardWrapper));
+    expect(wrapperRect, boardRect);
     await tester.pumpAndSettle();
   });
 }

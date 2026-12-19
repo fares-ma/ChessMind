@@ -150,7 +150,7 @@ class _BossSummaryDialogState extends State<BossSummaryDialog> {
 
     final reasonText = switch (widget.outcomeReason) {
       'checkmate' => won
-          ? (isAr ? 'كش مات قانوني للملك الأسود' : 'Legal checkmate on Black King')
+          ? (isAr ? 'كش مات للملك الأسود' : 'Checkmate on Black King')
           : (isAr ? 'تعرض الملك الأبيض لكش مات' : 'White King checkmated'),
       'stalemate' => isAr ? 'تعادل بالخنق' : 'Drawn by stalemate',
       'repetition' => isAr ? 'تعادل بتكرار الوضع 3 مرات' : 'Threefold repetition',
@@ -377,37 +377,40 @@ class _BossSummaryDialogState extends State<BossSummaryDialog> {
                 ),
               ],
               const SizedBox(height: 16),
-              Row(
+              if (widget.onNextStage != null)
+                FilledButton.icon(
+                  onPressed: widget.onNextStage,
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                  label: Text(isAr ? 'المرحلة التالية' : 'Next Stage'),
+                )
+              else
+                FilledButton.icon(
+                  onPressed: widget.onRematch,
+                  icon: const Icon(Icons.replay_rounded, size: 18),
+                  label: Text(isAr ? 'إعادة' : 'Rematch'),
+                ),
+              const SizedBox(height: 6),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _sharing ? null : _shareSummary,
-                      icon: const Icon(Icons.ios_share_rounded, size: 18),
-                      label: Text(isAr ? 'مشاركة' : 'Share'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
+                  if (widget.onNextStage != null)
+                    TextButton(
                       onPressed: widget.onRematch,
-                      icon: const Icon(Icons.replay_rounded, size: 18),
-                      label: Text(isAr ? 'إعادة' : 'Rematch'),
+                      child: Text(isAr ? 'إعادة' : 'Rematch'),
                     ),
+                  TextButton(
+                    onPressed: widget.onBackToMap,
+                    child: Text(isAr ? 'العودة للخريطة' : 'Back to Map'),
+                  ),
+                  TextButton.icon(
+                    onPressed: _sharing ? null : _shareSummary,
+                    icon: const Icon(Icons.ios_share_rounded, size: 16),
+                    label: Text(isAr ? 'مشاركة' : 'Share'),
                   ),
                 ],
-              ),
-              if (widget.onNextStage != null) ...[
-                const SizedBox(height: 8),
-                FilledButton.tonalIcon(
-                  onPressed: widget.onNextStage,
-                  icon: const Icon(Icons.arrow_forward_rounded),
-                  label: Text(isAr ? 'المرحلة التالية' : 'Next Stage'),
-                ),
-              ],
-              const SizedBox(height: 4),
-              TextButton(
-                onPressed: widget.onBackToMap,
-                child: Text(isAr ? 'العودة لخريطة المراحل' : 'Back to Boss Map'),
               ),
             ],
           ),
@@ -503,13 +506,58 @@ class _ReviewSection extends StatelessWidget {
             'You did not use it this battle');
 
     String? worstNote;
-    if (worst != null && worst.bestAction != null) {
-      final better = describeBossAction(worst.before, worst.bestAction!, register);
-      worstNote = worst.bestScore >= BossBattleReview.mateScore
-          ? _t('كان عندك كِش مات: $better', 'كان عندك كش مات: $better',
-              'You had checkmate: $better')
-          : _t('المحرك كان يفضّل: $better', 'المحرك كان شايف أحسن: $better',
-              'The engine preferred: $better');
+    if (worst != null) {
+      final swingPawns = (worst.loss / 100.0).toStringAsFixed(1);
+      final movedPiece = worst.action.from >= 0
+          ? worst.before.board[worst.action.from]
+          : null;
+      final destPiece = worst.action.to >= 0
+          ? worst.before.board[worst.action.to]
+          : null;
+      final better = worst.bestAction != null
+          ? describeBossAction(worst.before, worst.bestAction!, register)
+          : null;
+
+      if (worst.bestScore >= BossBattleReview.mateScore && better != null) {
+        worstNote = _t(
+          'أضعت كِش مات محققة · المحرك كان يفضّل: $better',
+          'ضيّعت كش مات جاهزة · المحرك كان شايف أحسن: $better',
+          'Missed checkmate. The engine preferred: $better',
+        );
+      } else if (worst.playedScore <= -BossBattleReview.mateScore) {
+        worstNote = better != null
+            ? _t(
+                'تركت ملكك مكشوفاً لكِش مات · المحرك كان يفضّل: $better',
+                'سيبت ملكك مكشوف لكش مات · المحرك كان شايف أحسن: $better',
+                'Allowed a forced checkmate. The engine preferred: $better',
+              )
+            : _t(
+                'تركت ملكك مكشوفاً لكِش مات.',
+                'سيبت ملكك مكشوف لكش مات.',
+                'Allowed a forced checkmate.',
+              );
+      } else if (movedPiece != null &&
+          destPiece == null &&
+          worst.loss >= 300 &&
+          better != null) {
+        worstNote = _t(
+          'عرّضت قطعة للسقوط بخسارة نحو $swingPawns بيدق · المحرك كان يفضّل: $better',
+          'القطعة اتعرضت للأكل وخسرت حوالي $swingPawns بيدق · المحرك كان شايف أحسن: $better',
+          'Left material hanging (−$swingPawns pawns). The engine preferred: $better',
+        );
+      } else if (better != null) {
+        worstNote = _t(
+          'أضعفت موقفك بنحو $swingPawns بيدق · المحرك كان يفضّل: $better',
+          'خسرت أفضلية بحوالي $swingPawns بيدق · المحرك كان شايف أحسن: $better',
+          'Swung eval by −$swingPawns pawns. The engine preferred: $better',
+        );
+      } else {
+        worstNote = _t(
+          'خسارة بنحو $swingPawns بيدق حسب المحرك.',
+          'خسارة حوالي $swingPawns بيدق حسب المحرك.',
+          'Cost about $swingPawns pawns according to the engine.',
+        );
+      }
     }
 
     return Container(
@@ -547,7 +595,7 @@ class _ReviewSection extends StatelessWidget {
                 ? Icons.error_outline_rounded
                 : Icons.verified_outlined,
             color: worst != null ? AppColors.coral : AppColors.emerald,
-            title: _t('أكبر غلطة', 'أكبر غلطة', 'Biggest mistake'),
+            title: _t('الخطأ الأبرز', 'أكبر غلطة', 'Biggest mistake'),
             body: worst != null
                 ? describeBossAction(worst.before, worst.action, register)
                 : _t('لا توجد غلطة كبيرة حسب المحرك.',

@@ -328,9 +328,43 @@ class PositionDeck {
         .clamp(0, 10);
   }
 
+  /// Progressive depth tier for [line]:
+  /// - Tier 1 (limit 3 user moves): default for a newly added / untrained line.
+  /// - Tier 2 (limit 6 user moves): unlocks once all first-3 positions have level >= 2.
+  /// - Tier 3 (full line): unlocks once all first-6 positions have level >= 2.
+  int unlockedDepthTierForLine(OpeningLine line) {
+    final all = userPositionsOfLine(line);
+    if (all.length <= 3) return 3;
+    final firstThreeMastered = all
+        .take(3)
+        .every((p) => (cards[p.fen4]?.level ?? 0) >= 2);
+    if (!firstThreeMastered) return 1;
+    if (all.length <= 6) return 3;
+    final firstSixMastered = all
+        .take(6)
+        .every((p) => (cards[p.fen4]?.level ?? 0) >= 2);
+    return firstSixMastered ? 3 : 2;
+  }
+
+  /// User-to-move positions of [line] currently unlocked by progressive depth.
+  List<LinePosition> unlockedUserPositionsOfLine(OpeningLine line) {
+    final all = userPositionsOfLine(line);
+    return switch (unlockedDepthTierForLine(line)) {
+      1 => all.take(3).toList(growable: false),
+      2 => all.take(6).toList(growable: false),
+      _ => all,
+    };
+  }
+
   /// Ply indices of [line] whose position is due now.
   List<int> duePliesOfLine(OpeningLine line, DateTime now) => [
         for (final p in userPositionsOfLine(line))
+          if (cards[p.fen4]?.isDue(now) ?? false) p.ply,
+      ];
+
+  /// Ply indices of [line] that are both unlocked and due now.
+  List<int> unlockedDuePliesOfLine(OpeningLine line, DateTime now) => [
+        for (final p in unlockedUserPositionsOfLine(line))
           if (cards[p.fen4]?.isDue(now) ?? false) p.ply,
       ];
 

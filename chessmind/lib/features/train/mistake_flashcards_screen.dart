@@ -280,8 +280,8 @@ class _MistakeFlashcardsScreenState
                             final boardSize = isPhonePortrait
                                 ? math.min(c.maxWidth, c.maxHeight * 0.62)
                                 : math
-                                    .min(c.maxWidth - 24, c.maxHeight * 0.5)
-                                    .clamp(200.0, 420.0);
+                                    .min(c.maxWidth - 24, c.maxHeight * 0.58)
+                                    .clamp(220.0, 680.0);
                             final shapes = <Shape>{};
                             if ((_showHint || _revealed) &&
                                 !_completed &&
@@ -327,8 +327,15 @@ class _MistakeFlashcardsScreenState
                                 horizontal: isPhonePortrait ? 0 : 16,
                                 vertical: 8,
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: math.max(0.0, c.maxHeight - 16),
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: isPhonePortrait
+                                      ? MainAxisAlignment.start
+                                      : MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   Center(
                                     child: ChessBoardWrapper(
@@ -548,7 +555,8 @@ class _MistakeFlashcardsScreenState
                                   ),
                                 ],
                               ),
-                            );
+                            ),
+                          );
                           },
                         ),
                 ),

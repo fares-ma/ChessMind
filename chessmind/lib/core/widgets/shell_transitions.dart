@@ -130,6 +130,7 @@ class FloatingGlassNavBar extends StatefulWidget {
 
 class _FloatingGlassNavBarState extends State<FloatingGlassNavBar> {
   int? _pressedIndex;
+  int? _focusedIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +162,7 @@ class _FloatingGlassNavBarState extends State<FloatingGlassNavBar> {
               final item = widget.items[i];
               final selected = i == widget.selectedIndex;
               final pressing = _pressedIndex == i;
+              final focused = _focusedIndex == i;
               final fg = selected ? activeFg : inactiveFg;
               final itemDuration = reduce ? Duration.zero : AppMotion.fast;
 
@@ -169,16 +171,48 @@ class _FloatingGlassNavBarState extends State<FloatingGlassNavBar> {
                   button: true,
                   selected: selected,
                   label: item.label,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (_) => setState(() => _pressedIndex = i),
-                    onTapCancel: () => setState(() => _pressedIndex = null),
-                    onTapUp: (_) {
-                      setState(() => _pressedIndex = null);
-                      appHapticFromContext(context, AppHapticKind.selection);
-                      widget.onSelected(i);
+                  child: FocusableActionDetector(
+                    onShowFocusHighlight: (v) {
+                      if (!mounted) return;
+                      if (v) {
+                        setState(() => _focusedIndex = i);
+                      } else if (_focusedIndex == i) {
+                        setState(() => _focusedIndex = null);
+                      }
                     },
-                    child: Center(
+                    actions: {
+                      ActivateIntent: CallbackAction<ActivateIntent>(
+                        onInvoke: (_) {
+                          appHapticFromContext(
+                            context,
+                            AppHapticKind.selection,
+                          );
+                          widget.onSelected(i);
+                          return null;
+                        },
+                      ),
+                    },
+                    child: DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: focused
+                          ? BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: theme.colorScheme.primary,
+                                width: 2,
+                              ),
+                            )
+                          : const BoxDecoration(),
+                      child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (_) => setState(() => _pressedIndex = i),
+                      onTapCancel: () => setState(() => _pressedIndex = null),
+                      onTapUp: (_) {
+                        setState(() => _pressedIndex = null);
+                        appHapticFromContext(context, AppHapticKind.selection);
+                        widget.onSelected(i);
+                      },
+                      child: Center(
                       child: AnimatedScale(
                         scale: reduce ? 1.0 : (pressing ? 0.92 : 1.0),
                         duration: itemDuration,
@@ -220,6 +254,8 @@ class _FloatingGlassNavBarState extends State<FloatingGlassNavBar> {
                     ),
                   ),
                 ),
+                ),
+                ),
               );
             }),
           ),
@@ -260,9 +296,9 @@ class ShellTabIcon extends StatelessWidget {
       return glyph;
     }
     return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.82, end: 1.0),
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutBack,
+      tween: Tween(begin: 0.9, end: 1.0),
+      duration: AppMotion.fast,
+      curve: AppMotion.curve,
       builder: (context, s, child) => Transform.scale(scale: s, child: child),
       child: glyph,
     );

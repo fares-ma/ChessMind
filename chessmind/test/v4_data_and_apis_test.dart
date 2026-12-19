@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io' show gzip;
 import 'dart:typed_data';
 
-import 'package:chessmind/core/engine/cloud_eval_service.dart';
 import 'package:chessmind/data/opening_stats_loader.dart';
 import 'package:chessmind/features/openings/lichess_explorer_service.dart';
 import 'package:chessmind/features/puzzles/daily_puzzle_service.dart';
@@ -10,55 +9,6 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('CloudEvalService', () {
-    test('parses depth-60 3-PV Lichess cloud-eval JSON and formats scoreLabel', () {
-      const sampleJson = '''
-      {
-        "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
-        "knodes": 1849203,
-        "depth": 60,
-        "pvs": [
-          { "moves": "c7c5 g1f3 d7d6 d2d4", "cp": 20 },
-          { "moves": "e7e5 g1f3 b8c6 f1b5", "cp": -150 },
-          { "moves": "e7e6 d2d4 d7d5", "mate": 3 },
-          { "moves": "c7c6 d2d4 d7d5", "mate": -2 }
-        ]
-      }
-      ''';
-
-      final result = CloudEvalService.parseCloudEvalJson(sampleJson);
-      expect(result, isNotNull);
-      expect(result!.depth, 60);
-      expect(result.knodes, 1849203);
-      expect(result.lines.length, 4);
-
-      expect(result.lines[0].rank, 1);
-      expect(result.lines[0].movesUci, ['c7c5', 'g1f3', 'd7d6', 'd2d4']);
-      expect(result.lines[0].centipawns, 20);
-      expect(result.lines[0].scoreLabel(), '+0.2');
-
-      expect(result.lines[1].rank, 2);
-      expect(result.lines[1].centipawns, -150);
-      expect(result.lines[1].scoreLabel(), '-1.5');
-
-      expect(result.lines[2].rank, 3);
-      expect(result.lines[2].mateIn, 3);
-      expect(result.lines[2].scoreLabel(), 'M3');
-
-      expect(result.lines[3].rank, 4);
-      expect(result.lines[3].mateIn, -2);
-      expect(result.lines[3].scoreLabel(), '-M2');
-    });
-
-    test('returns null on invalid JSON or empty pvs', () {
-      expect(CloudEvalService.parseCloudEvalJson('not json'), isNull);
-      expect(
-        CloudEvalService.parseCloudEvalJson('{"fen":"8/8/8/8/8/8/8/8 w - - 0 1","pvs":[]}'),
-        isNull,
-      );
-    });
-  });
-
   group('LichessExplorerService', () {
     test('parses Lichess explorer JSON, sorts by totalGames, and computes W/D/L %', () {
       const sampleJson = '''

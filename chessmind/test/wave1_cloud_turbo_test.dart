@@ -199,6 +199,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.text('Cloud Turbo Boost'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Cloud Turbo Boost'), findsOneWidget);
       expect(find.text('Cloud Sync Account'), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 
 import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/audio/chess_sound_service.dart';
 import '../../core/coach/coach_phrases.dart';
 import '../../core/coach/graded_hints.dart';
+import '../../core/coach/inline_what_if_controller.dart';
 import '../../core/coach/move_facts.dart';
 import '../../core/coach/refutation.dart';
 import '../../core/engine/chess_engine_service.dart';
@@ -20,308 +21,7 @@ import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../../data/endgames_data.dart';
 import '../courses/lesson_playout_logic.dart';
-import '../train/playout_and_position_lab_screen.dart';
 import 'endgame_mastery.dart';
-import 'pro_endgame_picker_sheet.dart';
-
-class EndgamesScreen extends ConsumerWidget {
-  const EndgamesScreen({super.key, this.embedded = false});
-
-  final bool embedded;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
-    final s = AppStrings.of(settings.isArabic);
-    final isAr = settings.isArabic;
-    final stats = ref.watch(userStatsProvider);
-    final drillsList =
-        ref.watch(endgamesDatabaseProvider).value ?? kEndgameDrills;
-
-    final body = LayoutBuilder(
-        builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 680;
-          final horizontalPad = math.max(16.0, (constraints.maxWidth - 980) / 2);
-          final contentWidth = math.min(constraints.maxWidth - 32, 980.0);
-          final cardWidth = isWide ? (contentWidth - 10) / 2 : contentWidth;
-
-          return Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 980),
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPad > 16 ? 16 : horizontalPad,
-                  8,
-                  horizontalPad > 16 ? 16 : horizontalPad,
-                  24,
-                ),
-                children: [
-                  Text(
-                    s.endgamesSubtitle,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).hintColor,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('endgames_browse_picker_btn'),
-                      onPressed: () => showProEndgamePickerSheet(
-                        context,
-                        allDrills: drillsList,
-                      ),
-                      icon: const Icon(Icons.tune_rounded, size: 18),
-                      label: Text(
-                        isAr
-                            ? 'بحث واختيار من ${drillsList.length} نهاية'
-                            : 'Browse & Choose (${drillsList.length})',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  ...kEndgameCategories.map((cat) {
-                    final drills = drillsList
-                        .where((d) => d.category == cat)
-                        .toList();
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(
-                            '${s.endgameCategoryLabel(cat)}  '
-                            '(${drills.where((d) => stats.completedEndgameIds.contains(d.id)).length}/${drills.length})',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            for (final drill
-                                in drills.where((d) => !d.isLotusPlayout))
-                              SizedBox(
-                                width: cardWidth,
-                                child: _EndgameDrillCard(
-                                  drill: drill,
-                                  done: stats.completedEndgameIds
-                                      .contains(drill.id),
-                                  isAr: isAr,
-                                  s: s,
-                                  onTap: () => _openDrill(
-                                    context,
-                                    drill,
-                                    drillsList,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        ..._buildLotusGroups(
-                          context,
-                          drills: drills,
-                          allDrills: drillsList,
-                          completed: stats.completedEndgameIds,
-                          isAr: isAr,
-                          s: s,
-                          cardWidth: cardWidth,
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                    );
-                  }),
-                ],
-              ),
-            ),
-          );
-        },
-      );
-    if (embedded) return body;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          s.endgamesTitle,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        actions: [
-          IconButton(
-            tooltip: isAr ? 'اختر نهاية' : 'Choose Endgame',
-            onPressed: () => showProEndgamePickerSheet(
-              context,
-              allDrills: drillsList,
-            ),
-            icon: const Icon(Icons.tune_rounded),
-          ),
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 18),
-            child: Center(
-              child: Text(
-                '${stats.completedEndgameIds.length}/${drillsList.length}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).hintColor,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: body,
-    );
-  }
-  static void _openDrill(
-    BuildContext context,
-    EndgameDrill drill,
-    List<EndgameDrill> all,
-  ) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => EndgamePlayScreen(drill: drill, allDrills: all),
-      ),
-    );
-  }
-
-  /// Lotus endgame-course playouts of one category, grouped by their lesson
-  /// (each group collapsible, with its own progress).
-  List<Widget> _buildLotusGroups(
-    BuildContext context, {
-    required List<EndgameDrill> drills,
-    required List<EndgameDrill> allDrills,
-    required Set<String> completed,
-    required bool isAr,
-    required AppStrings s,
-    required double cardWidth,
-  }) {
-    final groups = <String, List<EndgameDrill>>{};
-    for (final d in drills.where((d) => d.isLotusPlayout)) {
-      groups.putIfAbsent(d.groupId ?? d.id, () => <EndgameDrill>[]).add(d);
-    }
-    if (groups.isEmpty) return const [];
-    return [
-      Padding(
-        padding: const EdgeInsets.only(top: 12, bottom: 6),
-        child: Text(
-          isAr
-              ? 'تمارين دورة النهايات (${groups.length} ${groups.length >= 3 && groups.length <= 10 ? 'دروس' : 'درسًا'})'
-              : 'Endgame course playouts (${groups.length} lessons)',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: Theme.of(context).hintColor,
-              ),
-        ),
-      ),
-      Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          for (final entry in groups.entries)
-            SizedBox(
-              width: cardWidth,
-              child: Card(
-                margin: EdgeInsets.zero,
-                clipBehavior: Clip.antiAlias,
-                child: ExpansionTile(
-                  key: PageStorageKey<String>('eg_group_${entry.key}'),
-                  shape: const Border(),
-                  collapsedShape: const Border(),
-                  leading: Text(
-                    '${entry.value.where((d) => completed.contains(d.id)).length}/${entry.value.length}',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: Theme.of(context).hintColor,
-                    ),
-                  ),
-                  title: Text(
-                    entry.value.first.group(isAr),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    entry.value.first.section(isAr),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  children: [
-                    for (final drill in entry.value)
-                      _EndgameDrillCard(
-                        drill: drill,
-                        done: completed.contains(drill.id),
-                        isAr: isAr,
-                        s: s,
-                        flat: true,
-                        onTap: () => _openDrill(context, drill, allDrills),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    ];
-  }
-}
-
-/// One endgame drill row (goal badge, difficulty stars, done state).
-class _EndgameDrillCard extends StatelessWidget {
-  const _EndgameDrillCard({
-    required this.drill,
-    required this.done,
-    required this.isAr,
-    required this.s,
-    required this.onTap,
-    this.flat = false,
-  });
-
-  final EndgameDrill drill;
-  final bool done;
-  final bool isAr;
-  final AppStrings s;
-  final VoidCallback onTap;
-  final bool flat;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.brightness == Brightness.dark
-        ? AppColors.darkTextMuted
-        : AppColors.lightTextMuted;
-    final tile = ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      leading: Icon(
-        done ? Icons.check_circle_rounded : Icons.circle_outlined,
-        color: done ? theme.colorScheme.primary : muted,
-      ),
-      title: Text(
-        drill.title(isAr),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontWeight: FontWeight.w700),
-      ),
-      // One quiet line: goal · difficulty (no coloured badges).
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Text(
-          '${endgameGoalBadge(drill, isAr, s)}  ·  ${'★' * drill.difficulty}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12.5, color: muted),
-        ),
-      ),
-      trailing: const LotusChevron(),
-      onTap: onTap,
-    );
-    if (flat) return tile;
-    return Card(margin: EdgeInsets.zero, child: tile);
-  }
-}
 
 /// Short goal badge: classic win/draw, or the Lotus playout goal.
 String endgameGoalBadge(EndgameDrill drill, bool isAr, AppStrings s) {
@@ -383,8 +83,15 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
 
   /// Fact-based sentence for the refutation shown by "Show why".
   CoachLine? _showWhyLine;
+
+  /// Instant automatic diagnosis shown inside [LotusFixedCueSlot] on stalemate
+  /// or winning/drawing blunder without requiring a tap on ⓘ or "Why?".
+  String? _autoMistakeDiagnosis;
+
+  /// Auto-drawn board arrow pointing to the recommended move or refutation.
+  Shape? _mistakeAutoArrow;
   bool _thinking = false;
-  bool _showTip = true;
+  bool _showTip = false;
   String? _resultBanner;
   bool _succeeded = false;
   bool _needsCleanReplay = false;
@@ -398,6 +105,44 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
 
   /// Goal of a Lotus endgame-course playout (null for the classic drills).
   PlayoutGoal? _playout;
+  WhatIfState? _whatIf;
+  int _whatIfToken = 0;
+
+  void _resetWhatIf() {
+    _whatIfToken++;
+    _whatIf = null;
+  }
+
+  Future<void> _onWhatIfMove(Move move) async {
+    final basePos =
+        _whatIf?.active == true ? _whatIf!.currentPosition : _position;
+    if (!basePos.isLegal(move)) return;
+    final anchorFen =
+        _whatIf?.active == true ? _whatIf!.anchorFen : _position.fen;
+    final prevBranch =
+        _whatIf?.active == true ? _whatIf!.branchMoves : const <Move>[];
+    final token = ++_whatIfToken;
+    final after = basePos.playUnchecked(move);
+    setState(() {
+      _whatIf = WhatIfState(
+        active: true,
+        anchorFen: anchorFen,
+        currentPosition: after,
+        branchMoves: [...prevBranch, move],
+        lastMove: move,
+        thinking: true,
+      );
+    });
+    final res = await InlineWhatIfService.evaluateUserBranch(
+      currentPos: basePos,
+      anchorFen: anchorFen,
+      previousBranch: prevBranch,
+      userMove: move,
+      engine: ref.read(chessEngineProvider),
+    );
+    if (!mounted || token != _whatIfToken) return;
+    setState(() => _whatIf = res);
+  }
 
   /// Repetition keys (placement, turn, castling, ep) of every position reached
   /// in this attempt — dartchess' isGameOver does not track history.
@@ -449,9 +194,12 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     _needsCleanReplay = false;
     _mistakeMove = null;
     _showWhyLine = null;
+    _autoMistakeDiagnosis = null;
+    _mistakeAutoArrow = null;
     _thinking = false;
     _resultBanner = null;
     _succeeded = false;
+    _resetWhatIf();
     _syzygyStatus = null;
     _syzygyFenKey = '';
     _cachedEvalFen = null;
@@ -488,12 +236,12 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     final fen = pos.fen;
     if (_cachedEvalFen == fen && _cachedEval != null) return;
     final engine = ref.read(chessEngineProvider);
-    if (!engine.isNativeStockfish) return;
+    final isNative = engine.isNativeStockfish;
     try {
       final ev = await engine.evaluateWithPriority(
         fen,
-        depth: 13,
-        moveTimeMs: 260,
+        depth: isNative ? 13 : 4,
+        moveTimeMs: isNative ? 260 : 180,
         priority: EnginePriority.background,
       );
       if (!mounted || token != _sessionToken) return;
@@ -635,6 +383,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       _hintMate = null;
       _mistakeMove = null;
       _showWhyLine = null;
+      _autoMistakeDiagnosis = null;
+      _mistakeAutoArrow = null;
       _posBeforeMistake = null;
       _recommendedBeforeMistake = null;
       _inShowWhy = false;
@@ -667,6 +417,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       _hintStage = 0;
       _hintMate = null;
       _mistakeWarning = false;
+      _autoMistakeDiagnosis = null;
+      _mistakeAutoArrow = null;
       _playerMovesCount = nextMoves;
     });
 
@@ -676,6 +428,52 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       soundEnabled: settings.soundEnabled,
       hapticsEnabled: settings.hapticsEnabled,
     );
+
+    final isAccidentalStalemate = nextPos.isStalemate &&
+        ((_playout == null && _drill.goal == EndgameGoal.win) ||
+            (_playout != null &&
+                _playout!
+                        .judge(
+                          nextPos,
+                          afterLearnerMove: true,
+                          learnerMoves: nextMoves,
+                          ruleDraw: false,
+                          learnerPromoted:
+                              norm is NormalMove && norm.promotion != null,
+                        )
+                        .status ==
+                    PlayoutStatus.failure));
+    if (isAccidentalStalemate) {
+      final isAr = settings.isArabic;
+      final bestUci = (_syzygyFenKey == prevPos.fen
+              ? _syzygyStatus?.bestMoveUci
+              : null) ??
+          (_cachedEvalFen == prevPos.fen ? _cachedEval?.bestMoveUci : null);
+      final recMove = bestUci != null ? Move.parse(bestUci) : null;
+      Shape? autoArrow;
+      if (recMove is NormalMove &&
+          prevPos.isLegal(prevPos.normalizeMove(recMove))) {
+        final normRec = prevPos.normalizeMove(recMove) as NormalMove;
+        autoArrow = Arrow(
+          color: AppColors.emerald,
+          orig: normRec.from,
+          dest: normRec.to,
+        );
+      }
+      setState(() {
+        _thinking = false;
+        _attemptMistakes++;
+        _posBeforeMistake = prevPos;
+        _mistakeMove = norm;
+        _recommendedBeforeMistake = recMove;
+        _autoMistakeDiagnosis = isAr
+            ? 'تعادل بالخنق (Stalemate) — الخصم بلا حركات قانونية. ${_drill.tipText(true)}'
+            : 'Stalemate — opponent has no legal moves. ${_drill.tipText(false)}';
+        _mistakeAutoArrow = autoArrow;
+        _mistakeWarning = true;
+      });
+      return;
+    }
 
     if (_checkCompletion(
       nextPos,
@@ -753,14 +551,41 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           );
           if (bRank != null && aRank != null) {
             if (aRank < bRank) {
+              final isAr = settings.isArabic;
+              final recMove = syzBefore.bestMoveUci != null
+                  ? Move.parse(syzBefore.bestMoveUci!)
+                  : null;
+              Shape? autoArrow;
+              if (recMove is NormalMove &&
+                  prevPos.isLegal(prevPos.normalizeMove(recMove))) {
+                final normRec = prevPos.normalizeMove(recMove) as NormalMove;
+                autoArrow = Arrow(
+                  color: AppColors.emerald,
+                  orig: normRec.from,
+                  dest: normRec.to,
+                );
+              } else if (syzAfter.bestMoveUci != null) {
+                final rep = Move.parse(syzAfter.bestMoveUci!);
+                if (rep is NormalMove &&
+                    nextPos.isLegal(nextPos.normalizeMove(rep))) {
+                  final normRep = nextPos.normalizeMove(rep) as NormalMove;
+                  autoArrow = Arrow(
+                    color: AppColors.coral,
+                    orig: normRep.from,
+                    dest: normRep.to,
+                  );
+                }
+              }
               setState(() {
                 _thinking = false;
                 _attemptMistakes++;
                 _posBeforeMistake = prevPos;
                 _mistakeMove = norm;
-                _recommendedBeforeMistake = syzBefore.bestMoveUci != null
-                    ? Move.parse(syzBefore.bestMoveUci!)
-                    : null;
+                _recommendedBeforeMistake = recMove;
+                _autoMistakeDiagnosis = isAr
+                    ? 'أضعت الأفضلية — ${_drill.tipText(true)}'
+                    : 'Advantage dropped — ${_drill.tipText(false)}';
+                _mistakeAutoArrow = autoArrow;
                 _mistakeWarning = true;
               });
               return;
@@ -771,19 +596,23 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
         }
       }
       final engine = ref.read(chessEngineProvider);
-      if (!syzygyValidatedClean && engine.isNativeStockfish) {
+      if (!syzygyValidatedClean) {
+        final isNative = engine.isNativeStockfish;
+        final evalDepth = isNative ? 13 : 4;
+        final beforeMs = isNative ? 300 : 220;
+        final afterMs = isNative ? 320 : 220;
         final evBefore = (_cachedEvalFen == prevPos.fen && _cachedEval != null)
             ? _cachedEval!
             : await engine.evaluateWithPriority(
                 prevPos.fen,
-                depth: 13,
-                moveTimeMs: 300,
+                depth: evalDepth,
+                moveTimeMs: beforeMs,
                 priority: EnginePriority.high,
               );
         final evAfter = await engine.evaluateWithPriority(
           nextPos.fen,
-          depth: 13,
-          moveTimeMs: 320,
+          depth: evalDepth,
+          moveTimeMs: afterMs,
           priority: EnginePriority.high,
         );
         if (!mounted || token != _sessionToken) return;
@@ -797,14 +626,41 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
         if (loss >= 200 &&
             winDrop >= 0.16 &&
             !isSameMove(prevPos, evBefore.bestMoveUci, norm.uci)) {
+          final isAr = settings.isArabic;
+          final recMove = evBefore.bestMoveUci != null
+              ? Move.parse(evBefore.bestMoveUci!)
+              : null;
+          Shape? autoArrow;
+          if (recMove is NormalMove &&
+              prevPos.isLegal(prevPos.normalizeMove(recMove))) {
+            final normRec = prevPos.normalizeMove(recMove) as NormalMove;
+            autoArrow = Arrow(
+              color: AppColors.emerald,
+              orig: normRec.from,
+              dest: normRec.to,
+            );
+          } else if (precomputedReplyUci != null) {
+            final rep = Move.parse(precomputedReplyUci);
+            if (rep is NormalMove &&
+                nextPos.isLegal(nextPos.normalizeMove(rep))) {
+              final normRep = nextPos.normalizeMove(rep) as NormalMove;
+              autoArrow = Arrow(
+                color: AppColors.coral,
+                orig: normRep.from,
+                dest: normRep.to,
+              );
+            }
+          }
           setState(() {
             _thinking = false;
             _attemptMistakes++;
             _posBeforeMistake = prevPos;
             _mistakeMove = norm;
-            _recommendedBeforeMistake = evBefore.bestMoveUci != null
-                ? Move.parse(evBefore.bestMoveUci!)
-                : null;
+            _recommendedBeforeMistake = recMove;
+            _autoMistakeDiagnosis = isAr
+                ? 'أضعت الأفضلية — ${_drill.tipText(true)}'
+                : 'Advantage dropped — ${_drill.tipText(false)}';
+            _mistakeAutoArrow = autoArrow;
             _mistakeWarning = true;
           });
           return;
@@ -980,6 +836,9 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     if (isClean) {
       _needsCleanReplay = false;
       _queue?.recordDrillOutcome(_drill, clean: true);
+      ref
+          .read(userStatsProvider.notifier)
+          .clearPriorityEndgameDrill(_drill.id);
       return;
     }
     if (!success) {
@@ -1042,21 +901,55 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       final fen = _position.fen;
       setState(() => _thinking = true);
       try {
-        final engine = ref.read(chessEngineProvider);
-        final eval = await engine
-            .evaluate(fen, depth: 10, moveTimeMs: 400)
-            .timeout(const Duration(seconds: 12));
-        if (!mounted || token != _sessionToken || _position.fen != fen) return;
-        final m = eval.bestMoveUci == null ? null : Move.parse(eval.bestMoveUci!);
-        if (m is NormalMove && _position.isLegal(_position.normalizeMove(m))) {
-          final mi = eval.mateIn;
-          int? mate;
-          if (mi != null && mi != 0) {
-            final forMover = _position.turn == Side.white ? mi : -mi;
-            if (forMover > 0) mate = forMover;
+        // Prefer exact Syzygy tablebase move for <= 7 pieces before Stockfish.
+        if (_position.board.pieces.length <= 7) {
+          final syz = (_syzygyFenKey == fen &&
+                  _syzygyStatus?.bestMoveUci != null)
+              ? _syzygyStatus
+              : await ref
+                  .read(syzygyTablebaseProvider)
+                  .probe(fen)
+                  .timeout(
+                    const Duration(milliseconds: 900),
+                    onTimeout: () => null,
+                  );
+          if (!mounted || token != _sessionToken || _position.fen != fen) {
+            return;
           }
-          _hintMove = m;
-          _hintMate = mate;
+          if (syz != null) {
+            _syzygyStatus = syz;
+            _syzygyFenKey = fen;
+            final sm =
+                syz.bestMoveUci == null ? null : Move.parse(syz.bestMoveUci!);
+            if (sm is NormalMove &&
+                _position.isLegal(_position.normalizeMove(sm))) {
+              _hintMove = sm;
+              final dtm = syz.dtm;
+              _hintMate = (dtm != null && dtm > 0) ? ((dtm + 1) ~/ 2) : null;
+            }
+          }
+        }
+        if (_hintMove == null) {
+          final engine = ref.read(chessEngineProvider);
+          final eval = await engine
+              .evaluate(fen, depth: 10, moveTimeMs: 400)
+              .timeout(const Duration(seconds: 12));
+          if (!mounted || token != _sessionToken || _position.fen != fen) {
+            return;
+          }
+          final m =
+              eval.bestMoveUci == null ? null : Move.parse(eval.bestMoveUci!);
+          if (m is NormalMove &&
+              _position.isLegal(_position.normalizeMove(m))) {
+            final mi = eval.mateIn;
+            int? mate;
+            if (mi != null && mi != 0) {
+              final forMover = _position.turn == Side.white ? mi : -mi;
+              if (forMover > 0) mate = forMover;
+            }
+            _hintMove = m;
+            _hintMate = mate;
+          }
         }
       } catch (_) {
         // No engine: no hint below.
@@ -1109,18 +1002,36 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    ref.watch(
+      settingsProvider.select(
+        (st) => (
+          locale: st.locale,
+          coachEgyptian: st.coachEgyptian,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+        ),
+      ),
+    );
+    final settings = ref.read(settingsProvider);
     final s = AppStrings.of(settings.isArabic);
     final isAr = settings.isArabic;
 
     final shapes = <Shape>{};
     final hm = _hintMove;
+    // Match graded_hints.dart contract:
+    // Stage 1: idea text only (no board shape)
+    // Stage 2: amber circle on the piece ("Move the circled ...")
+    // Stage 3: emerald arrow showing the move ("The move is ...")
     if (hm is NormalMove && _hintStage >= 2 && !_inShowWhy && !_mistakeWarning) {
       shapes.add(
         _hintStage >= 3
             ? Arrow(color: AppColors.emerald, orig: hm.from, dest: hm.to)
             : Circle(color: AppColors.amber, orig: hm.from),
       );
+    }
+    if (_mistakeWarning && !_inShowWhy && _mistakeAutoArrow != null) {
+      shapes.add(_mistakeAutoArrow!);
     }
     if (_inShowWhy && _showWhyCursor > 0) {
       // Arrow on the last refutation move played on the board.
@@ -1138,38 +1049,16 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
         ),
         actions: [
-          // Secondary actions live in one quiet "⋯" menu.
-          PopupMenuButton<String>(
-            key: const ValueKey('endgame_more_menu'),
-            tooltip: isAr ? 'المزيد' : 'More',
-            icon: const Icon(Icons.more_horiz_rounded),
-            onSelected: (v) {
-              if (v == 'tip') {
-                setState(() => _showTip = !_showTip);
-              } else if (v == 'playout') {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => PlayoutScreen(initialFen: _position.fen),
-                  ),
-                );
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'tip',
-                child: Text(
-                  _showTip
-                      ? (isAr ? 'إخفاء النصيحة' : 'Hide tip')
-                      : s.coachingTip,
-                ),
-              ),
-              PopupMenuItem(
-                value: 'playout',
-                child: Text(
-                  isAr ? 'العب الموقف حتى النهاية' : 'Play the position out',
-                ),
-              ),
-            ],
+          IconButton(
+            key: const ValueKey('endgame_tip_toggle'),
+            tooltip: _showTip
+                ? (isAr ? 'إخفاء مبدأ النهاية' : 'Hide principle')
+                : s.coachingTip,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: Icon(
+              _showTip ? Icons.info_rounded : Icons.info_outline_rounded,
+            ),
+            onPressed: () => setState(() => _showTip = !_showTip),
           ),
         ],
       ),
@@ -1228,7 +1117,8 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
                 : (_inShowWhy
                     ? (_showWhyLine ?? CoachPhrases.showWhyTitle).of(settings)
                     : (_mistakeWarning
-                        ? kEndgameMistakeLine.of(settings)
+                        ? (_autoMistakeDiagnosis ??
+                            kEndgameMistakeLine.of(settings))
                         : (hintOrTip ?? _goalLine(isAr))));
 
             // Lotus lesson layout: board right under the app bar, one cue
@@ -1241,35 +1131,64 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
                 child: LayoutBuilder(
                   builder: (context, bc) {
                     const reserved = 176.0;
+                    final viewport = MediaQuery.sizeOf(context);
+                    final isPortrait = viewport.height >= viewport.width;
+                    final maxCap = isPortrait
+                        ? bc.maxWidth
+                        : (bc.maxWidth >= 600 ? 740.0 : 560.0);
                     final rawSize =
                         math.min(bc.maxWidth, bc.maxHeight - reserved);
                     final boardSize = rawSize <= 140
                         ? math.max(100.0, rawSize)
-                        : rawSize.clamp(140.0, 560.0).toDouble();
+                        : rawSize.clamp(140.0, maxCap).toDouble();
                     return Column(
                       children: [
                         _buildBoard(
                           settings: settings,
                           shapes: shapes,
                           boardSize: boardSize,
-                          edgeToEdge: true,
+                          edgeToEdge: boardSize >= bc.maxWidth - 2,
                         ),
-                        if (_resultBanner != null)
-                          LotusFeedbackBanner(
-                            isSuccess: _succeeded,
-                            text: _resultBanner!,
-                          )
-                        else
-                          Flexible(
-                            child: SingleChildScrollView(
-                              child: LotusExplanationBar(
-                                key: _inShowWhy
-                                    ? const ValueKey('endgame_show_why_line')
-                                    : null,
-                                text: barText!,
-                              ),
-                            ),
-                          ),
+                        LotusFixedCueSlot(
+                          child: _resultBanner != null
+                              ? (_whatIf?.active == true
+                                  ? Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          _whatIf!.verdict(isAr) ??
+                                              (isAr
+                                                  ? 'جاري تحليل النقلة...'
+                                                  : 'Evaluating branch...'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        WhatIfReturnPill(
+                                          isArabic: isAr,
+                                          compact: true,
+                                          onPressed: () =>
+                                              setState(_resetWhatIf),
+                                        ),
+                                      ],
+                                    )
+                                  : LotusFeedbackBanner(
+                                      key: ValueKey('endgame_fb_${_succeeded}_${_resultBanner.hashCode}'),
+                                      isSuccess: _succeeded,
+                                      text: _resultBanner!,
+                                    ))
+                              : LotusExplanationBar(
+                                  key: _inShowWhy
+                                      ? const ValueKey('endgame_show_why_line')
+                                      : ValueKey('endgame_cue_${barText.hashCode}'),
+                                  text: barText!,
+                                ),
+                        ),
                         const Spacer(),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -1313,7 +1232,7 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
         (_inShowWhy
             ? (_showWhyLine ?? CoachPhrases.showWhyTitle).of(settings)
             : _mistakeWarning
-                ? kEndgameMistakeLine.of(settings)
+                ? (_autoMistakeDiagnosis ?? kEndgameMistakeLine.of(settings))
                 : null);
     return LotusElevatedCard(
       padding: const EdgeInsets.all(16),
@@ -1350,7 +1269,19 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     required double boardSize,
     bool edgeToEdge = false,
   }) {
-    final pos = _displayedPosition;
+    final canWhatIf = _resultBanner != null && !_thinking && !_inShowWhy;
+    final activeWhatIf = canWhatIf && _whatIf?.active == true ? _whatIf : null;
+    final pos = activeWhatIf?.currentPosition ?? _displayedPosition;
+    final mergedShapes = activeWhatIf != null
+        ? <Shape>{
+            if (activeWhatIf.engineReplyMove is NormalMove)
+              Arrow(
+                color: AppColors.emerald.withValues(alpha: 0.78),
+                orig: (activeWhatIf.engineReplyMove! as NormalMove).from,
+                dest: (activeWhatIf.engineReplyMove! as NormalMove).to,
+              ),
+          }
+        : shapes;
     return ChessBoardWrapper(
       size: boardSize,
       edgeToEdge: edgeToEdge,
@@ -1358,18 +1289,26 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
       boardTheme: settings.boardTheme,
       pieceSet: settings.pieceSet,
       showCoordinates: settings.showCoordinates,
-      shapes: shapes,
-      onMove: (move, {viaDragAndDrop}) => _onUserMove(move),
+      shapes: mergedShapes,
+      onMove: (move, {viaDragAndDrop}) {
+        if (canWhatIf) {
+          _onWhatIfMove(move);
+        } else {
+          _onUserMove(move);
+        }
+      },
       gameData: GameData(
         fen: pos.fen,
-        playerSide: (_thinking || _resultBanner != null || _inShowWhy || _mistakeWarning)
-            ? PlayerSide.none
-            : (_drill.playerSide == Side.white
-                  ? PlayerSide.white
-                  : PlayerSide.black),
+        playerSide: canWhatIf
+            ? PlayerSide.both
+            : ((_thinking || _inShowWhy || _mistakeWarning)
+                ? PlayerSide.none
+                : (_drill.playerSide == Side.white
+                    ? PlayerSide.white
+                    : PlayerSide.black)),
         sideToMove: pos.turn,
         validMoves: makeLegalMoves(pos),
-        lastMove: _inShowWhy ? null : _lastMove,
+        lastMove: activeWhatIf?.lastMove ?? (_inShowWhy ? null : _lastMove),
         kingSquareInCheck: pos.isCheck
             ? pos.board.kingOf(pos.turn)
             : null,
@@ -1453,9 +1392,13 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
     return Row(
       children: [
         Expanded(
-          child: OutlinedButton.icon(
+          child: FilledButton.tonalIcon(
             key: const ValueKey('endgame_hint_button'),
-            onPressed: _hintStage >= kMaxHintStage || _resultBanner != null
+            onPressed: _hintStage >= kMaxHintStage ||
+                    _resultBanner != null ||
+                    _thinking ||
+                    _inShowWhy ||
+                    _mistakeWarning
                 ? null
                 : _requestHint,
             icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
@@ -1468,24 +1411,25 @@ class _EndgamePlayScreenState extends ConsumerState<EndgamePlayScreen> {
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: FilledButton.icon(
-            onPressed: () {
-              if (_succeeded) {
-                _advanceToNextDrill();
-              } else {
-                _loadDrill(_drill);
-              }
-            },
-            icon: Icon(
-              _succeeded ? Icons.arrow_forward_rounded : Icons.refresh_rounded,
-              size: 18,
-            ),
-            label: Text(
-              _succeeded ? s.nextDrill : (s.isArabic ? 'إعادة' : 'Retry'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          child: _succeeded
+              ? FilledButton.icon(
+                  onPressed: _advanceToNextDrill,
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                  label: Text(
+                    s.nextDrill,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                )
+              : OutlinedButton.icon(
+                  onPressed: () => _loadDrill(_drill),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(
+                    s.isArabic ? 'إعادة' : 'Retry',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
         ),
       ],
     );
@@ -1530,7 +1474,7 @@ CoachLine playoutVerdictLine(PlayoutReason reason) => switch (reason) {
           en: 'It ended in a draw — the win was there. Try again.',
         ),
       PlayoutReason.lostMaterial => const CoachLine(
-          fusha: 'خسرت مادة مهمة. حاول مجددًا.',
+          fusha: 'خسرت قطعاً مهمة. حاول مجددًا.',
           egy: 'خسرت قطع مهمة. جرّب تاني.',
           en: 'You lost key material. Try again.',
         ),

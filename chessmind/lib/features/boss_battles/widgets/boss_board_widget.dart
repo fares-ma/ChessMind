@@ -4,6 +4,7 @@ import 'package:chessground/chessground.dart' as cg;
 import 'package:dartchess/dartchess.dart' as dc;
 import 'package:flutter/material.dart';
 
+import '../../../core/motion/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
 import '../boss_catalog.dart';
 import '../boss_controller.dart';
@@ -34,6 +35,7 @@ class BossBoardWidget extends StatefulWidget {
     this.colorBlindMode = false,
     this.showStalemateWarning = true,
     this.reduceVisualEffects = false,
+    this.fastMoves = false,
     this.recentEvents = const [],
     this.fxRevision = 0,
     this.hint,
@@ -57,6 +59,7 @@ class BossBoardWidget extends StatefulWidget {
   final bool colorBlindMode;
   final bool showStalemateWarning;
   final bool reduceVisualEffects;
+  final bool fastMoves;
   final List<BossVisualEvent> recentEvents;
   final int fxRevision;
 
@@ -88,13 +91,21 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
     );
     _moveController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 210),
+      duration: Duration(milliseconds: widget.fastMoves ? 45 : 140),
     );
   }
 
   @override
   void didUpdateWidget(covariant BossBoardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.fastMoves != widget.fastMoves) {
+      _moveController.duration =
+          Duration(milliseconds: widget.fastMoves ? 45 : 140);
+    }
+    final reduce = AppMotion.reduce(
+      context,
+      settingReduce: widget.reduceVisualEffects,
+    );
     if (widget.state != oldWidget.state && _draggingFrom != null) {
       _draggingFrom = null;
     }
@@ -103,7 +114,7 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
         (widget.lastMoveFrom != oldWidget.lastMoveFrom ||
             widget.lastMoveTo != oldWidget.lastMoveTo ||
             widget.state != oldWidget.state);
-    if (moveChanged && !widget.reduceVisualEffects) {
+    if (moveChanged && !reduce) {
       final destSlot = widget.state.board[widget.lastMoveTo!];
       if (destSlot != null && destSlot.kind != BossPieceKind.wallSegment) {
         _animFromSq = widget.lastMoveFrom;
@@ -113,13 +124,13 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
       } else {
         _animSlot = null;
       }
-    } else if (widget.reduceVisualEffects) {
+    } else if (reduce) {
       _animSlot = null;
       _moveController.value = 1;
     }
     if (widget.fxRevision != oldWidget.fxRevision &&
         widget.recentEvents.isNotEmpty &&
-        !widget.reduceVisualEffects) {
+        !reduce) {
       _fxController.forward(from: 0);
     }
   }
@@ -252,204 +263,206 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
         ? widget.state.findKing(BossSide.black)
         : null;
 
-    return AnimatedBuilder(
-      animation: _fxController,
-      builder: (context, child) {
-        var shakeX = 0.0;
-        var shakeY = 0.0;
-        if (!widget.reduceVisualEffects &&
-            _fxController.isAnimating &&
-            _hasDramaticEvent()) {
-          final decay = 1.0 - _fxController.value;
-          final angle = _fxController.value * math.pi * 8;
-          shakeX = math.sin(angle) * 4.5 * decay;
-          shakeY = math.cos(angle * 1.3) * 3.5 * decay;
-        }
-        return Transform.translate(
-          offset: Offset(shakeX, shakeY),
-          child: child,
-        );
-      },
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            width: widget.size,
-            height: widget.size,
-            child: Stack(
-              children: [
-                Column(
-                  children: [
-                    for (var visualRow = 0; visualRow < 8; visualRow++)
-                      Row(
-                        textDirection: TextDirection.ltr,
-                        children: [
-                          for (var file = 0; file < 8; file++)
-                            _buildSquare(
-                              rank: 7 - visualRow,
-                              file: file,
-                              sqSize: sqSize,
-                              scheme: scheme,
-                              primary: primary,
-                              stageAccent: stageAccent,
-                              activeFrom: activeFrom,
-                              effectiveMode: effectiveMode,
-                              inBlastFootprint: blastFootprint
-                                  .contains((7 - visualRow) * 8 + file),
-                              isBlastCenter: ((7 - visualRow) * 8 + file) ==
-                                  widget.blastPreviewCenter,
-                              destAction: destMap[(7 - visualRow) * 8 + file],
-                              isCheckSquare: ((7 - visualRow) * 8 + file) ==
-                                      whiteCheckSq ||
-                                  ((7 - visualRow) * 8 + file) == blackCheckSq,
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-                if (widget.state.stage == BossStageId.theWall &&
-                    widget.state.wallHp > 0 &&
-                    widget.state.wallRank >= 0)
-                  _UnifiedWallBarrier(
-                    boardSize: widget.size,
-                    sqSize: sqSize,
-                    wallRank: widget.state.wallRank,
-                    wallHp: widget.state.wallHp,
-                    upgraded: widget.state.wallT5Applied,
-                    primary: stageAccent,
-                    reduceVisualEffects: widget.reduceVisualEffects,
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _fxController,
+        builder: (context, child) {
+          var shakeX = 0.0;
+          var shakeY = 0.0;
+          if (!widget.reduceVisualEffects &&
+              _fxController.isAnimating &&
+              _hasDramaticEvent()) {
+            final decay = 1.0 - _fxController.value;
+            final angle = _fxController.value * math.pi * 8;
+            shakeX = math.sin(angle) * 4.5 * decay;
+            shakeY = math.cos(angle * 1.3) * 3.5 * decay;
+          }
+          return Transform.translate(
+            offset: Offset(shakeX, shakeY),
+            child: child,
+          );
+        },
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(
+              width: widget.size,
+              height: widget.size,
+              child: Stack(
+                children: [
+                  Column(
+                    children: [
+                      for (var visualRow = 0; visualRow < 8; visualRow++)
+                        Row(
+                          textDirection: TextDirection.ltr,
+                          children: [
+                            for (var file = 0; file < 8; file++)
+                              _buildSquare(
+                                rank: 7 - visualRow,
+                                file: file,
+                                sqSize: sqSize,
+                                scheme: scheme,
+                                primary: primary,
+                                stageAccent: stageAccent,
+                                activeFrom: activeFrom,
+                                effectiveMode: effectiveMode,
+                                inBlastFootprint: blastFootprint
+                                    .contains((7 - visualRow) * 8 + file),
+                                isBlastCenter: ((7 - visualRow) * 8 + file) ==
+                                    widget.blastPreviewCenter,
+                                destAction: destMap[(7 - visualRow) * 8 + file],
+                                isCheckSquare: ((7 - visualRow) * 8 + file) ==
+                                        whiteCheckSq ||
+                                    ((7 - visualRow) * 8 + file) == blackCheckSq,
+                              ),
+                          ],
+                        ),
+                    ],
                   ),
-                if (widget.hint != null)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: TweenAnimationBuilder<double>(
-                        key: ValueKey<BossAction>(widget.hint!),
-                        tween: Tween(begin: 0, end: 1),
-                        duration: widget.reduceVisualEffects
-                            ? Duration.zero
-                            : const Duration(milliseconds: 420),
-                        curve: Curves.easeOutCubic,
-                        builder: (context, t, _) => CustomPaint(
-                          painter: _HintArrowPainter(
-                            from: widget.hint!.from,
-                            to: widget.hint!.to,
-                            sqSize: sqSize,
-                            t: t,
-                            color: primary,
+                  if (widget.state.stage == BossStageId.theWall &&
+                      widget.state.wallHp > 0 &&
+                      widget.state.wallRank >= 0)
+                    _UnifiedWallBarrier(
+                      boardSize: widget.size,
+                      sqSize: sqSize,
+                      wallRank: widget.state.wallRank,
+                      wallHp: widget.state.wallHp,
+                      upgraded: widget.state.wallT5Applied,
+                      primary: stageAccent,
+                      reduceVisualEffects: widget.reduceVisualEffects,
+                    ),
+                  if (widget.hint != null)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: TweenAnimationBuilder<double>(
+                          key: ValueKey<BossAction>(widget.hint!),
+                          tween: Tween(begin: 0, end: 1),
+                          duration: widget.reduceVisualEffects
+                              ? Duration.zero
+                              : const Duration(milliseconds: 420),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, t, _) => CustomPaint(
+                            painter: _HintArrowPainter(
+                              from: widget.hint!.from,
+                              to: widget.hint!.to,
+                              sqSize: sqSize,
+                              t: t,
+                              color: primary,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                if (!widget.reduceVisualEffects &&
-                    _animSlot != null &&
-                    _animFromSq != null &&
-                    _animToSq != null)
-                  IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: _moveController,
-                      builder: (context, _) {
-                        if (!_moveController.isAnimating ||
-                            _moveController.value >= 1.0) {
-                          return const SizedBox.shrink();
-                        }
-                        final t = Curves.easeOutCubic
-                            .transform(_moveController.value);
-                        final fromF = _animFromSq! % 8;
-                        final fromR = 7 - (_animFromSq! ~/ 8);
-                        final toF = _animToSq! % 8;
-                        final toR = 7 - (_animToSq! ~/ 8);
-                        final dist = math.max(
-                          (toF - fromF).abs(),
-                          (toR - fromR).abs(),
-                        );
-                        final curX = (fromF + (toF - fromF) * t) * sqSize;
-                        final curY = (fromR + (toR - fromR) * t) * sqSize;
-                        final settleScale = dist >= 2 && t > 0.72
-                            ? 1.0 + math.sin((t - 0.72) / 0.28 * math.pi) * 0.08
-                            : 1.0;
+                  if (!widget.reduceVisualEffects &&
+                      _animSlot != null &&
+                      _animFromSq != null &&
+                      _animToSq != null)
+                    IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _moveController,
+                        builder: (context, _) {
+                          if (!_moveController.isAnimating ||
+                              _moveController.value >= 1.0) {
+                            return const SizedBox.shrink();
+                          }
+                          final t = Curves.easeOutCubic
+                              .transform(_moveController.value);
+                          final fromF = _animFromSq! % 8;
+                          final fromR = 7 - (_animFromSq! ~/ 8);
+                          final toF = _animToSq! % 8;
+                          final toR = 7 - (_animToSq! ~/ 8);
+                          final dist = math.max(
+                            (toF - fromF).abs(),
+                            (toR - fromR).abs(),
+                          );
+                          final curX = (fromF + (toF - fromF) * t) * sqSize;
+                          final curY = (fromR + (toR - fromR) * t) * sqSize;
+                          final settleScale = dist >= 2 && t > 0.72
+                              ? 1.0 + math.sin((t - 0.72) / 0.28 * math.pi) * 0.08
+                              : 1.0;
 
-                        Widget pieceAt(double x, double y, double opacity, double sc) =>
-                            Positioned(
-                              left: x,
-                              top: y,
-                              width: sqSize,
-                              height: sqSize,
-                              child: Opacity(
-                                opacity: opacity,
-                                child: Transform.scale(
-                                  scale: sc,
-                                  child: Center(
-                                    child: _PieceGraphic(
-                                      slot: _animSlot!,
-                                      pieceSet: widget.pieceSet,
-                                      size: sqSize * 0.88,
+                          Widget pieceAt(double x, double y, double opacity, double sc) =>
+                              Positioned(
+                                left: x,
+                                top: y,
+                                width: sqSize,
+                                height: sqSize,
+                                child: Opacity(
+                                  opacity: opacity,
+                                  child: Transform.scale(
+                                    scale: sc,
+                                    child: Center(
+                                      child: _PieceGraphic(
+                                        slot: _animSlot!,
+                                        pieceSet: widget.pieceSet,
+                                        size: sqSize * 0.88,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            );
+                              );
 
-                        return Stack(
-                          children: [
-                            if (dist >= 3) ...[
-                              pieceAt(
-                                (fromF + (toF - fromF) * math.max(0.0, t - 0.20)) *
-                                    sqSize,
-                                (fromR + (toR - fromR) * math.max(0.0, t - 0.20)) *
-                                    sqSize,
-                                0.14 * (1 - t),
-                                0.94,
-                              ),
-                              pieceAt(
-                                (fromF + (toF - fromF) * math.max(0.0, t - 0.10)) *
-                                    sqSize,
-                                (fromR + (toR - fromR) * math.max(0.0, t - 0.10)) *
-                                    sqSize,
-                                0.24 * (1 - t),
-                                0.97,
-                              ),
+                          return Stack(
+                            children: [
+                              if (dist >= 3) ...[
+                                pieceAt(
+                                  (fromF + (toF - fromF) * math.max(0.0, t - 0.20)) *
+                                      sqSize,
+                                  (fromR + (toR - fromR) * math.max(0.0, t - 0.20)) *
+                                      sqSize,
+                                  0.14 * (1 - t),
+                                  0.94,
+                                ),
+                                pieceAt(
+                                  (fromF + (toF - fromF) * math.max(0.0, t - 0.10)) *
+                                      sqSize,
+                                  (fromR + (toR - fromR) * math.max(0.0, t - 0.10)) *
+                                      sqSize,
+                                  0.24 * (1 - t),
+                                  0.97,
+                                ),
+                              ],
+                              pieceAt(curX, curY, 1.0, settleScale),
                             ],
-                            pieceAt(curX, curY, 1.0, settleScale),
-                          ],
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                if (!widget.reduceVisualEffects && widget.recentEvents.isNotEmpty)
-                  IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: _fxController,
-                      builder: (context, _) {
-                        if (!_fxController.isAnimating &&
-                            _fxController.value == 0) {
-                          return const SizedBox.shrink();
-                        }
-                        final t = _fxController.value;
-                        if (t >= 1.0) return const SizedBox.shrink();
-                        return Stack(
-                          children: [
-                            Positioned.fill(
-                              child: CustomPaint(
-                                painter: _BossVfxPainter(
-                                  events: widget.recentEvents,
-                                  sqSize: sqSize,
-                                  t: t,
-                                  primary: stageAccent,
+                  if (!widget.reduceVisualEffects && widget.recentEvents.isNotEmpty)
+                    IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _fxController,
+                        builder: (context, _) {
+                          if (!_fxController.isAnimating &&
+                              _fxController.value == 0) {
+                            return const SizedBox.shrink();
+                          }
+                          final t = _fxController.value;
+                          if (t >= 1.0) return const SizedBox.shrink();
+                          return Stack(
+                            children: [
+                              Positioned.fill(
+                                child: CustomPaint(
+                                  painter: _BossVfxPainter(
+                                    events: widget.recentEvents,
+                                    sqSize: sqSize,
+                                    t: t,
+                                    primary: stageAccent,
+                                  ),
                                 ),
                               ),
-                            ),
-                            for (final ev in widget.recentEvents)
-                              ...ev.squares.map(
-                                (sq) => _buildEventFx(ev, sq, sqSize, t, stageAccent),
-                              ),
-                          ],
-                        );
-                      },
+                              for (final ev in widget.recentEvents)
+                                ...ev.squares.map(
+                                  (sq) => _buildEventFx(ev, sq, sqSize, t, stageAccent),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -650,15 +663,10 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                     height: sqSize * 0.84,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          stageAccent.withValues(alpha: 0.24),
-                          stageAccent.withValues(alpha: 0.04),
-                        ],
-                      ),
+                      color: Colors.transparent,
                       border: Border.all(
-                        color: stageAccent.withValues(alpha: 0.65),
-                        width: 1.35,
+                        color: stageAccent.withValues(alpha: 0.55),
+                        width: 1.5,
                       ),
                     ),
                   ),
@@ -671,8 +679,8 @@ class _BossBoardWidgetState extends State<BossBoardWidget>
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(sqSize * 0.20),
                       border: Border.all(
-                        color: stageAccent.withValues(alpha: 0.80),
-                        width: 1.5,
+                        color: stageAccent.withValues(alpha: 0.60),
+                        width: 1.25,
                       ),
                     ),
                   ),

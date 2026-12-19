@@ -9,18 +9,16 @@ import '../../core/audio/chess_sound_service.dart';
 import '../../core/audio/voice_coach_service.dart';
 import '../../core/coach/coach_phrases.dart';
 import '../../core/coach/graded_hints.dart';
+import '../../core/coach/inline_what_if_controller.dart';
 import '../../core/coach/refutation.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
-import '../../core/services/external_ai_coach_service.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
 import '../../data/lotus_courses_loader.dart';
 import '../account/guided_coach_plan.dart';
-import '../train/ai_coach_sheet.dart';
-import '../train/playout_and_position_lab_screen.dart';
 import 'lesson_exercise_logic.dart';
 import 'lesson_playout_logic.dart';
 import 'lesson_snippet_rules.dart';
@@ -101,6 +99,46 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   PlayoutGoal? _playout;
   int _playoutMoves = 0;
   bool _engineThinking = false;
+  WhatIfState? _whatIf;
+  int _whatIfToken = 0;
+
+  void _resetWhatIf() {
+    _whatIfToken++;
+    _whatIf = null;
+  }
+
+  Future<void> _onWhatIfMove(Move move) async {
+    final stdPos = _boardState.standardPosition;
+    if (stdPos == null) return;
+    final basePos =
+        _whatIf?.active == true ? _whatIf!.currentPosition : stdPos;
+    if (!basePos.isLegal(move)) return;
+    final anchorFen =
+        _whatIf?.active == true ? _whatIf!.anchorFen : stdPos.fen;
+    final prevBranch =
+        _whatIf?.active == true ? _whatIf!.branchMoves : const <Move>[];
+    final token = ++_whatIfToken;
+    final after = basePos.playUnchecked(move);
+    setState(() {
+      _whatIf = WhatIfState(
+        active: true,
+        anchorFen: anchorFen,
+        currentPosition: after,
+        branchMoves: [...prevBranch, move],
+        lastMove: move,
+        thinking: true,
+      );
+    });
+    final res = await InlineWhatIfService.evaluateUserBranch(
+      currentPos: basePos,
+      anchorFen: anchorFen,
+      previousBranch: prevBranch,
+      userMove: move,
+      engine: ref.read(chessEngineProvider),
+    );
+    if (!mounted || token != _whatIfToken) return;
+    setState(() => _whatIf = res);
+  }
   PlayoutVerdict? _playoutFailure;
   PlayoutReason? _playoutSuccess;
   bool _hintLoading = false;
@@ -111,6 +149,7 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
   int? _engineHintMate;
 
   bool _isSpeaking = false;
+  bool _lessonMuted = false;
   int _speakToken = 0;
   bool _firstNarration = true;
   int _sessionToken = 0;
@@ -135,6 +174,9 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
           )
           .ignore();
     });
+    final initSettings = ref.read(settingsProvider);
+    _lessonMuted =
+        !(initSettings.voiceCoachEnabled && initSettings.voiceAutoRead);
     _wasCompletedBefore = ref
         .read(userStatsProvider)
         .completedLessonIds
@@ -168,7 +210,10 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
 
   void _speakCurrentStep({bool force = false}) {
     final settings = ref.read(settingsProvider);
-    if (!force && (!settings.voiceCoachEnabled || !settings.voiceAutoRead)) {
+    if (!force &&
+        (_lessonMuted ||
+            !settings.voiceCoachEnabled ||
+            !settings.voiceAutoRead)) {
       return;
     }
     // Read exactly what the explanation bar shows (incl. the fallback /
@@ -304,6 +349,7 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     _waitingForOpponent = false;
     _lastMove = null;
     _wrongAttempt = false;
+    _resetWhatIf();
     _wrongLine = null;
     _wrongBefore = null;
     _wrongLastMoveBefore = null;
@@ -722,18 +768,6 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     return _boardState.validMoves;
   }
 
-  String? _coachBestMoveSan() {
-    final hint = _hintMove();
-    final pos = _ex.position;
-    if (hint == null) return null;
-    if (pos == null) return hint.uci;
-    try {
-      return pos.makeSan(hint).$2;
-    } catch (_) {
-      return hint.uci;
-    }
-  }
-
   Future<void> _onUserMove(Move rawMove) async {
     if (_stepCompleted ||
         _waitingForOpponent ||
@@ -1123,7 +1157,18 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    ref.watch(
+      settingsProvider.select(
+        (st) => (
+          locale: st.locale,
+          coachEgyptian: st.coachEgyptian,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+        ),
+      ),
+    );
+    final settings = ref.read(settingsProvider);
     final isAr = settings.isArabic;
     final s = AppStrings.of(isAr);
     if (_loadingSnippets) {
@@ -1165,28 +1210,55 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     final total = _snippets.length;
     final progress = (_stepIndex + (_stepCompleted ? 1 : 0)) / math.max(1, total);
 
-    final playerSide = (_stepCompleted ||
-            _waitingForOpponent ||
-            _playoutFailure != null ||
-            _wrongBefore != null ||
-            (sn.type == LotusSnippetType.lesson && sn.quiz != null) ||
-            !_interactive)
-        ? PlayerSide.none
-        : (_boardState.sideToMove == Side.white
-            ? PlayerSide.white
-            : PlayerSide.black);
+    final canWhatIf = _boardState.standardPosition != null &&
+        !_waitingForOpponent &&
+        !_engineThinking &&
+        _wrongBefore == null &&
+        _playoutFailure == null &&
+        (_stepCompleted || (!_interactive && sn.quiz == null));
+    final activeWhatIf = canWhatIf && _whatIf?.active == true ? _whatIf : null;
+    final shownPos = activeWhatIf?.currentPosition ?? _boardState.standardPosition;
+
+    final playerSide = canWhatIf
+        ? PlayerSide.both
+        : ((_stepCompleted ||
+                _waitingForOpponent ||
+                _playoutFailure != null ||
+                _wrongBefore != null ||
+                (sn.type == LotusSnippetType.lesson && sn.quiz != null) ||
+                !_interactive)
+            ? PlayerSide.none
+            : (_boardState.sideToMove == Side.white
+                ? PlayerSide.white
+                : PlayerSide.black));
 
     final gameData = GameData(
       playerSide: playerSide,
-      sideToMove: _boardState.sideToMove,
-      validMoves:
-          playerSide == PlayerSide.none ? const {} : _boardValidMoves(),
-      fen: _boardState.fen,
-      kingSquareInCheck: (_boardState.standardPosition?.isCheck ?? false)
-          ? _boardState.standardPosition!.board.kingOf(_boardState.sideToMove)
+      sideToMove: activeWhatIf?.currentPosition.turn ?? _boardState.sideToMove,
+      validMoves: activeWhatIf != null
+          ? makeLegalMoves(activeWhatIf.currentPosition)
+          : (playerSide == PlayerSide.none
+              ? const {}
+              : (canWhatIf && shownPos != null
+                  ? makeLegalMoves(shownPos)
+                  : _boardValidMoves())),
+      fen: activeWhatIf?.currentPosition.fen ?? _boardState.fen,
+      kingSquareInCheck: (shownPos?.isCheck ?? false)
+          ? shownPos!.board.kingOf(shownPos.turn)
           : null,
-      lastMove: _lastMove,
+      lastMove: activeWhatIf?.lastMove ?? _lastMove,
     );
+
+    final shapes = activeWhatIf != null
+        ? <Shape>{
+            if (activeWhatIf.engineReplyMove is NormalMove)
+              Arrow(
+                color: AppColors.emerald.withValues(alpha: 0.78),
+                orig: (activeWhatIf.engineReplyMove! as NormalMove).from,
+                dest: (activeWhatIf.engineReplyMove! as NormalMove).to,
+              ),
+          }
+        : _buildShapes();
 
     Widget buildBoard(double size, {bool edgeToEdge = false}) =>
         ChessBoardWrapper(
@@ -1200,8 +1272,14 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
           // Lesson steps are position jumps, not game moves: animating them
           // left the step's pieces unpainted (empty board on web).
           animateMoves: true,
-          shapes: _buildShapes(),
-          onMove: (m, {viaDragAndDrop}) => _onUserMove(m),
+          shapes: shapes,
+          onMove: (m, {viaDragAndDrop}) {
+            if (canWhatIf) {
+              _onWhatIfMove(m);
+            } else {
+              _onUserMove(m);
+            }
+          },
         );
 
     // A graded hint replaces the explanation line (no extra banner).
@@ -1217,14 +1295,27 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
             ? (isAr ? 'دور الأبيض' : 'White to move')
             : (isAr ? 'دور الأسود' : 'Black to move'))
         : null;
-    final typeLabel = sideHint == null
-        ? _snippetTypeLabel(sn.type, isAr)
-        : '${_snippetTypeLabel(sn.type, isAr)} • $sideHint';
     final playout = _playout;
     final failure = _playoutFailure;
 
     // Shared success / mistake banner (both layouts).
     Widget? buildFeedback() {
+      if (activeWhatIf != null) {
+        final verdict = activeWhatIf.verdict(isAr) ??
+            (isAr ? 'جاري تحليل النقلة...' : 'Evaluating branch...');
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _LessonFeedbackBanner(isSuccess: true, text: verdict),
+            const SizedBox(height: 6),
+            WhatIfReturnPill(
+              isArabic: isAr,
+              compact: true,
+              onPressed: () => setState(_resetWhatIf),
+            ),
+          ],
+        );
+      }
       if (_wrongAttempt && !_stepCompleted) {
         final text = failure != null
             ? _playoutReasonLine(failure.reason).of(settings)
@@ -1321,9 +1412,29 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: border, width: 1.4),
                       ),
-                      child: Text(
-                        opt,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      child: Row(
+                        children: [
+                          if (isSelected || (_stepCompleted && isRight)) ...[
+                            Icon(
+                              isRight
+                                  ? Icons.check_circle_rounded
+                                  : Icons.cancel_rounded,
+                              size: 18,
+                              color: isRight
+                                  ? AppColors.emerald
+                                  : AppColors.coral,
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: Text(
+                              opt,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1336,70 +1447,78 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
     }
 
     Widget buildActionRow({EdgeInsetsGeometry padding = EdgeInsets.zero}) {
+      final showNext = !_interactive || _stepCompleted;
+      final hasRetryFailure = failure != null;
+      final hasRetryWrong = !hasRetryFailure && _wrongBefore != null && !_stepCompleted;
+      final hasHint = !hasRetryFailure && !hasRetryWrong && _hintsAvailable && !_stepCompleted;
+      if (!showNext && !hasRetryFailure && !hasRetryWrong && !hasHint) {
+        return const SizedBox.shrink();
+      }
       return Padding(
         padding: padding,
         child: Row(
-              children: [
-                if (failure != null) ...[
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _retryPlayout,
-                      icon: const Icon(Icons.replay_rounded),
-                      label: Text(CoachPhrases.tryAgain.of(settings)),
-                    ),
+          children: [
+            if (hasRetryFailure) ...[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _retryPlayout,
+                  icon: const Icon(Icons.replay_rounded),
+                  label: Text(CoachPhrases.tryAgain.of(settings)),
+                ),
+              ),
+              if (showNext) const SizedBox(width: 8),
+            ] else if (hasRetryWrong) ...[
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('lesson_wrong_retry'),
+                  onPressed: _retryAfterWrong,
+                  icon: const Icon(Icons.undo_rounded),
+                  label: Text(CoachPhrases.tryAgain.of(settings)),
+                ),
+              ),
+              if (showNext) const SizedBox(width: 8),
+            ] else if (hasHint) ...[
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const ValueKey('lesson_hint_button'),
+                  onPressed: (_hintLoading ||
+                          _engineThinking ||
+                          _hintStage >= kMaxHintStage)
+                      ? null
+                      : _onHintPressed,
+                  icon: const Icon(Icons.lightbulb_outline_rounded),
+                  label: Text(s.hint),
+                ),
+              ),
+              if (showNext) const SizedBox(width: 8),
+            ],
+            if (showNext)
+              Expanded(
+                flex: 2,
+                child: FilledButton.icon(
+                  onPressed: !_stepCompleted
+                      ? null
+                      : () {
+                          if (_stepIndex < total - 1) {
+                            setState(() => _initStep(_stepIndex + 1));
+                          } else {
+                            _finishAndAdvance(context, isAr);
+                          }
+                        },
+                  icon: Icon(
+                    _stepIndex < total - 1
+                        ? Icons.arrow_forward_rounded
+                        : Icons.done_all_rounded,
                   ),
-                  const SizedBox(width: 8),
-                ] else if (_wrongBefore != null && !_stepCompleted) ...[
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      key: const ValueKey('lesson_wrong_retry'),
-                      onPressed: _retryAfterWrong,
-                      icon: const Icon(Icons.undo_rounded),
-                      label: Text(CoachPhrases.tryAgain.of(settings)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ] else if (_hintsAvailable && !_stepCompleted) ...[
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('lesson_hint_button'),
-                      onPressed: (_hintLoading ||
-                              _engineThinking ||
-                              _hintStage >= kMaxHintStage)
-                          ? null
-                          : _onHintPressed,
-                      icon: const Icon(Icons.lightbulb_outline_rounded),
-                      label: Text(s.hint),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                    onPressed: !_stepCompleted
-                        ? null
-                        : () {
-                            if (_stepIndex < total - 1) {
-                              setState(() => _initStep(_stepIndex + 1));
-                            } else {
-                              _finishAndAdvance(context, isAr);
-                            }
-                          },
-                    icon: Icon(
-                      _stepIndex < total - 1
-                          ? Icons.arrow_forward_rounded
-                          : Icons.done_all_rounded,
-                    ),
-                    label: Text(
-                      _stepIndex < total - 1
-                          ? (isAr ? 'التالي' : 'Next')
-                          : (isAr ? 'إنهاء الدرس' : 'Finish Lesson'),
-                    ),
+                  label: Text(
+                    _stepIndex < total - 1
+                        ? (isAr ? 'التالي' : 'Next')
+                        : (isAr ? 'إنهاء الدرس' : 'Finish Lesson'),
                   ),
                 ),
-              ],
-            ),
+              ),
+          ],
+        ),
       );
     }
 
@@ -1433,37 +1552,42 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        _stepCompleted
-                            ? Icons.check_circle_rounded
-                            : (_wrongAttempt
-                                ? Icons.error_outline_rounded
-                                : Icons.psychology_rounded),
-                        color: _stepCompleted
-                            ? AppColors.emerald
-                            : (_wrongAttempt ? AppColors.coral : AppColors.sky),
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        typeLabel,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                      if (sn.type == LotusSnippetType.moveFourTimes) ...[
-                        const Spacer(),
-                        Chip(
-                          label: Text('$_fourTimesCount/4'),
-                          visualDensity: VisualDensity.compact,
-                        ),
+                  if (sideHint != null ||
+                      sn.type == LotusSnippetType.moveFourTimes) ...[
+                    Row(
+                      children: [
+                        if (sideHint != null) ...[
+                          Icon(
+                            _stepCompleted
+                                ? Icons.check_circle_rounded
+                                : (_wrongAttempt
+                                    ? Icons.error_outline_rounded
+                                    : Icons.psychology_rounded),
+                            color: _stepCompleted
+                                ? AppColors.emerald
+                                : (_wrongAttempt ? AppColors.coral : AppColors.sky),
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            sideHint,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                        if (sn.type == LotusSnippetType.moveFourTimes) ...[
+                          const Spacer(),
+                          Chip(
+                            label: Text('$_fourTimesCount/4'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  const SizedBox(height: 8),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Text(
                     displayText,
                     style: const TextStyle(fontSize: 14.5, height: 1.45),
@@ -1497,79 +1621,33 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
         ),
         actions: [
           IconButton(
+            key: const ValueKey('lesson_narration_toggle'),
             tooltip: isAr ? 'قراءة الدرس صوتياً' : 'Lesson narration',
             onPressed: () {
-              // Controls lesson narration (auto-read of every step), which
-              // persists across steps and lessons — not the global coach
-              // voice switch.
-              final notifier = ref.read(settingsProvider.notifier);
-              final narrationOn =
-                  settings.voiceCoachEnabled && settings.voiceAutoRead;
-              if (narrationOn) {
-                notifier.setVoiceAutoRead(false);
+              // Toggle narration locally for this lesson only; never mutate
+              // global voiceCoachEnabled / voiceAutoRead preferences.
+              if (!_lessonMuted) {
                 _speakToken++;
                 _voiceCoach.stop();
-                setState(() => _isSpeaking = false);
+                setState(() {
+                  _lessonMuted = true;
+                  _isSpeaking = false;
+                });
               } else {
-                if (!settings.voiceCoachEnabled) {
-                  notifier.setVoiceCoachEnabled(true);
-                }
-                notifier.setVoiceAutoRead(true);
+                setState(() => _lessonMuted = false);
                 _speakCurrentStep(force: true);
               }
             },
             icon: Icon(
-              _isSpeaking
-                  ? Icons.stop_circle_outlined
-                  : ((settings.voiceCoachEnabled && settings.voiceAutoRead)
-                        ? Icons.volume_up_rounded
-                        : Icons.volume_off_outlined),
-              color: _isSpeaking ? AppColors.coral : null,
+              !_lessonMuted
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_outlined,
+              color: _isSpeaking
+                  ? AppColors.emeraldText(
+                      Theme.of(context).brightness == Brightness.dark,
+                    )
+                  : null,
             ),
-          ),
-          PopupMenuButton<String>(
-            tooltip: isAr ? 'المزيد' : 'More',
-            icon: const Icon(Icons.more_horiz_rounded),
-            onSelected: (choice) {
-              switch (choice) {
-                case 'explain':
-                  if (_boardState.standardPosition == null) return;
-                  AiCoachSheet.show(
-                    context,
-                    positionContext: AiCoachPositionContext(
-                      fen: _boardState.fen,
-                      bestMoveSan:
-                          (_stepCompleted || _hintStage >= 3)
-                              ? _coachBestMoveSan()
-                              : null,
-                      isArabic: isAr,
-                    ),
-                  );
-                case 'playout':
-                  if (_boardState.standardPosition != null) {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            PlayoutScreen(initialFen: _boardState.fen),
-                      ),
-                    );
-                  }
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'explain',
-                enabled: _boardState.standardPosition != null,
-                child: Text(isAr ? 'اشرح لي الموقف' : 'Explain this position'),
-              ),
-              PopupMenuItem(
-                value: 'playout',
-                enabled: _boardState.standardPosition != null,
-                child: Text(
-                  isAr ? 'العب الموقف ضد المحرك' : 'Play it out vs the engine',
-                ),
-              ),
-            ],
           ),
           const SizedBox(width: 4),
         ],
@@ -1587,8 +1665,11 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SizedBox(
-                    width: boardSize + 24,
-                    child: Center(child: buildBoard(boardSize)),
+                    width: boardSize + 36,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Center(child: buildBoard(boardSize)),
+                    ),
                   ),
                   Expanded(
                     child: SingleChildScrollView(
@@ -1600,9 +1681,18 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
               );
             }
 
+            final viewport = MediaQuery.sizeOf(context);
+            final isPortrait = viewport.height >= viewport.width;
+            final maxCap = isPortrait
+                ? constraints.maxWidth
+                : (constraints.maxWidth >= 600 ? 740.0 : 520.0);
             final boardSize = math
-                .min(constraints.maxWidth, constraints.maxHeight * 0.56)
-                .clamp(200.0, 520.0);
+                .min(
+                  constraints.maxWidth,
+                  (constraints.maxHeight - 210).clamp(200.0, maxCap),
+                )
+                .clamp(200.0, maxCap)
+                .toDouble();
             return Column(
               children: [
                 LinearProgressIndicator(
@@ -1613,49 +1703,83 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
                       : Theme.of(context).colorScheme.primary,
                 ),
                 Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  typeLabel,
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
-                                      ?.copyWith(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
+                  child: LayoutBuilder(
+                    builder: (context, innerConstraints) =>
+                        SingleChildScrollView(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: innerConstraints.maxHeight - 8,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (sideHint != null ||
+                                sn.type == LotusSnippetType.moveFourTimes)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    if (sideHint != null)
+                                      Flexible(
+                                        child: Text(
+                                          sideHint,
+                                          textAlign: TextAlign.center,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
                                       ),
+                                    if (sn.type ==
+                                        LotusSnippetType.moveFourTimes) ...[
+                                      if (sideHint != null)
+                                        const SizedBox(width: 8),
+                                      Chip(
+                                        label: Text('$_fourTimesCount/4'),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                    ],
+                                  ],
                                 ),
+                              )
+                            else
+                              const SizedBox(height: 8),
+                            Center(
+                              child: buildBoard(
+                                boardSize,
+                                edgeToEdge:
+                                    boardSize >= constraints.maxWidth - 2,
                               ),
-                              if (sn.type == LotusSnippetType.moveFourTimes) ...[
-                                const SizedBox(width: 8),
-                                Chip(
-                                  label: Text('$_fourTimesCount/4'),
-                                  visualDensity: VisualDensity.compact,
+                            ),
+                            LotusFixedCueSlot(
+                              baseHeight: 62.0,
+                              maxHeight: 112.0,
+                              child: Column(
+                                key: ValueKey(
+                                  'lesson_cue_${_stepIndex}_${_stepCompleted}_${_wrongAttempt}_${displayText.hashCode}',
                                 ),
-                              ],
-                            ],
-                          ),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ?buildFeedback(),
+                                  LotusExplanationBar(text: displayText),
+                                ],
+                              ),
+                            ),
+                            ?buildPlayoutStatus(),
+                            buildQuizOptions(
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                            ),
+                          ],
                         ),
-                        Center(
-                          child: buildBoard(boardSize, edgeToEdge: true),
-                        ),
-                        ?buildFeedback(),
-                        LotusExplanationBar(text: displayText),
-                        ?buildPlayoutStatus(),
-                        buildQuizOptions(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -1782,24 +1906,6 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
               ),
               const SizedBox(height: 8),
             ],
-            if (_boardState.standardPosition != null) ...[
-              OutlinedButton.icon(
-                onPressed: () {
-                  final fen = _boardState.fen;
-                  Navigator.of(ctx).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => PlayoutScreen(initialFen: fen),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.sports_esports_outlined, size: 18),
-                label: Text(
-                  isAr ? 'استكمال الموقف ضد المحرك' : 'Play out position',
-                ),
-              ),
-              const SizedBox(height: 6),
-            ],
             TextButton(
               onPressed: () {
                 Navigator.of(ctx).pop();
@@ -1811,25 +1917,6 @@ class _LotusLessonPlayerPageState extends ConsumerState<LotusLessonPlayerPage> {
         ),
       ),
     );
-  }
-
-  String _snippetTypeLabel(LotusSnippetType type, bool isAr) {
-    switch (type) {
-      case LotusSnippetType.lesson:
-        return isAr ? 'شرح تفاعلي' : 'Lesson';
-      case LotusSnippetType.keyPosition:
-        return isAr ? 'موقف مفتاحي' : 'Key Position';
-      case LotusSnippetType.playableExercise:
-        return isAr ? 'تمرين عملي' : 'Playable Exercise';
-      case LotusSnippetType.puzzle:
-        return isAr ? 'لغز تطبيقي' : 'Puzzle';
-      case LotusSnippetType.moveToPlay:
-        return isAr ? 'نفّذ النقلة' : 'Move to Play';
-      case LotusSnippetType.moveToSquare:
-        return isAr ? 'انتقل إلى المربع' : 'Move to Square';
-      case LotusSnippetType.moveFourTimes:
-        return isAr ? 'حرّك القطعة 4 مرات' : 'Move 4 Times';
-    }
   }
 }
 

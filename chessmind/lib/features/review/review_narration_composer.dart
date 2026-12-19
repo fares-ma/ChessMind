@@ -80,6 +80,8 @@ class ReviewNarrationComposer {
       switch (cls) {
         case MoveClassification.brilliant:
           addFirst([() => b().phrase('Brilliant Move.').build()]);
+        case MoveClassification.great:
+          addFirst([() => b().phrase('Best Move.').build()]);
         case MoveClassification.best:
           addFirst([() => b().phrase('Best Move.').build()]);
         case MoveClassification.book:
@@ -295,6 +297,7 @@ class ReviewNarrationComposer {
     final cls = withheld ? MoveClassification.good : move.classification;
     final verdict = switch (cls) {
       MoveClassification.brilliant => 'v:brilliant',
+      MoveClassification.great => 'v:best',
       MoveClassification.best => 'v:best',
       MoveClassification.book => move.isUserRepertoireMove ? 'v:theory' : 'v:book',
       MoveClassification.good => 'v:good',

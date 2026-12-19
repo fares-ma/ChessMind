@@ -23,16 +23,21 @@ e2e_tests/config/e2e.live.json
 key.properties
 local.properties
 
-# Large compiled installers & native build outputs
+# Large compiled installers, git bundles & native build outputs
 *.apk
 *.apk.idsig
 *.idsig
 *.aab
 *.ipa
+*.bundle
 *.dll
 *.exe
 *.pdb
 *.dSYM/
+
+# Local design-tool state
+.impeccable/
+play_store_assets/
 
 # Flutter & Dart
 **/.dart_tool/

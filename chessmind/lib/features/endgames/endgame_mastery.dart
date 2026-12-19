@@ -139,7 +139,13 @@ class EndgameSessionQueue {
   bool recordDrillOutcome(EndgameDrill drill, {required bool clean}) {
     if (clean) {
       _completedCleanIds.add(drill.id);
+      for (var i = _queue.length - 1; i > _cursor; i--) {
+        if (_queue[i].id == drill.id) _queue.removeAt(i);
+      }
       return false;
+    }
+    for (var i = _cursor + 1; i < _queue.length; i++) {
+      if (_queue[i].id == drill.id) return false;
     }
     final count = _requeueCounts[drill.id] ?? 0;
     if (count >= maxRequeuesPerDrill) return false;
@@ -254,8 +260,8 @@ List<EndgameRecommendation> recommendEndgamesForUser({
           out.add(
             EndgameRecommendation(
               drill: d,
-              reasonAr: 'مقترح لمستواك الحالي لبناء إتقان متوازن في النهايات.',
-              reasonEn: 'Matched to your level for balanced endgame mastery.',
+              reasonAr: d.goalText(true),
+              reasonEn: d.goalText(false),
             ),
           );
           addedThisRound = true;

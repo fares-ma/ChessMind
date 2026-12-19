@@ -7,38 +7,87 @@ class SavedGame {
     required this.white,
     required this.black,
     required this.result,
-    required this.pgn,
+    String pgn = '',
     required this.playedAtIso,
     required this.mode,
     required this.moveCount,
     this.updatedAtIso,
-  });
+    this.pgnResolver,
+    // ignore: prefer_initializing_formals
+  }) : _pgn = pgn;
+
+  static final Expando<String> _resolvedPgnCache = Expando<String>('savedGamePgn');
 
   final String id;
   final String title;
   final String white;
   final String black;
   final String result;
-  final String pgn;
+  final String _pgn;
+  final String Function()? pgnResolver;
   final String playedAtIso;
   final String mode;
   final int moveCount;
   final String? updatedAtIso;
 
-  Map<String, dynamic> toJson() => {
+  /// Lazily loads and caches the PGN body on first access when backed by v2
+  /// metadata-only storage.
+  String get pgn {
+    if (_pgn.isNotEmpty) return _pgn;
+    if (pgnResolver == null) return '';
+    final cached = _resolvedPgnCache[this];
+    if (cached != null) return cached;
+    final loaded = pgnResolver!();
+    _resolvedPgnCache[this] = loaded;
+    return loaded;
+  }
+
+  /// True when the PGN body is already in memory (inline or resolved once).
+  bool get isPgnLoaded =>
+      _pgn.isNotEmpty || pgnResolver == null || _resolvedPgnCache[this] != null;
+
+  /// Compact metadata JSON WITHOUT the PGN body (stored in `_kGamesMetaIndex`).
+  Map<String, dynamic> toMetaJson() => {
         'id': id,
         'title': title,
         'white': white,
         'black': black,
         'result': result,
-        'pgn': pgn,
         'playedAtIso': playedAtIso,
         'mode': mode,
         'moveCount': moveCount,
         if (updatedAtIso != null) 'updatedAtIso': updatedAtIso,
       };
 
-  factory SavedGame.fromJson(Map<String, dynamic> json) => SavedGame(
+  Map<String, dynamic> toJson() => {
+        ...toMetaJson(),
+        'pgn': pgn,
+      };
+
+  /// Fast-path factory for compact v2 metadata index entries (no fallback key
+  /// probing or PGN decoding).
+  factory SavedGame.fromMetaJson(
+    Map<String, dynamic> json, {
+    String Function()? pgnResolver,
+  }) =>
+      SavedGame(
+        id: json['id'] as String? ?? '',
+        title: json['title'] as String? ?? 'Chess Game',
+        white: json['white'] as String? ?? 'White',
+        black: json['black'] as String? ?? 'Black',
+        result: json['result'] as String? ?? '*',
+        playedAtIso: json['playedAtIso'] as String? ?? '',
+        mode: json['mode'] as String? ?? 'ai',
+        moveCount: (json['moveCount'] as int?) ?? 0,
+        updatedAtIso: json['updatedAtIso'] as String?,
+        pgnResolver: pgnResolver,
+      );
+
+  factory SavedGame.fromJson(
+    Map<String, dynamic> json, {
+    String Function()? pgnResolver,
+  }) =>
+      SavedGame(
         id: json['id'] as String? ?? '',
         title: json['title'] as String? ?? 'Chess Game',
         white: json['white'] as String? ?? 'White',
@@ -52,6 +101,7 @@ class SavedGame {
             (json['moveCount'] as int?) ?? (json['move_count'] as int? ?? 0),
         updatedAtIso:
             json['updatedAtIso'] as String? ?? json['updated_at'] as String?,
+        pgnResolver: pgnResolver,
       );
 }
 
@@ -66,9 +116,9 @@ class AppSettings {
     this.soundEnabled = true,
     this.hapticsEnabled = true,
     this.showCoordinates = true,
-    this.showEvalBarInPlay = true,
-    this.voiceCoachEnabled = true,
-    this.voiceAutoRead = true,
+    this.showEvalBarInPlay = false,
+    this.voiceCoachEnabled = false,
+    this.voiceAutoRead = false,
     this.coachEgyptian = false,
     this.lichessUsername = '',
     this.chessComUsername = '',
@@ -90,7 +140,7 @@ class AppSettings {
     this.accountType = 'guest',
     this.accountEmail = '',
     this.displayName = '',
-    this.playMode = 'coaching',
+    this.playMode = 'match',
     this.reduceVisualEffects = false,
     this.puzzleRetryAfterMistake = true,
     this.showPossibleMoves = true,
@@ -99,6 +149,7 @@ class AppSettings {
     this.colorBlindMode = false,
     this.autoCoachEnabled = true,
     this.cloudAiCoachEnabled = true,
+    this.smartBrakeEnabled = true,
   });
 
   final Locale locale;
@@ -145,6 +196,7 @@ class AppSettings {
   final bool colorBlindMode;
   final bool autoCoachEnabled;
   final bool cloudAiCoachEnabled;
+  final bool smartBrakeEnabled;
 
   bool get isArabic => locale.languageCode == 'ar';
   bool get isRegisteredAccount =>
@@ -195,6 +247,7 @@ class AppSettings {
     bool? colorBlindMode,
     bool? autoCoachEnabled,
     bool? cloudAiCoachEnabled,
+    bool? smartBrakeEnabled,
   }) =>
       AppSettings(
         locale: locale ?? this.locale,
@@ -243,6 +296,7 @@ class AppSettings {
         colorBlindMode: colorBlindMode ?? this.colorBlindMode,
         autoCoachEnabled: autoCoachEnabled ?? this.autoCoachEnabled,
         cloudAiCoachEnabled: cloudAiCoachEnabled ?? this.cloudAiCoachEnabled,
+        smartBrakeEnabled: smartBrakeEnabled ?? this.smartBrakeEnabled,
       );
 }
 
@@ -317,14 +371,65 @@ class BossRewardResult {
   final int totalStars;
 }
 
+class PuzzleSrsEntry {
+  const PuzzleSrsEntry({
+    required this.puzzleId,
+    this.intervalDays = 1,
+    required this.dueAtIso,
+    this.lapses = 0,
+  });
+
+  final String puzzleId;
+  final int intervalDays;
+  final String dueAtIso;
+  final int lapses;
+
+  DateTime? get dueAt => DateTime.tryParse(dueAtIso)?.toUtc();
+
+  bool isDue([DateTime? now]) {
+    final target = (now ?? DateTime.now()).toUtc();
+    final due = dueAt;
+    if (due == null) return true;
+    return !due.isAfter(target);
+  }
+
+  PuzzleSrsEntry copyWith({
+    int? intervalDays,
+    String? dueAtIso,
+    int? lapses,
+  }) =>
+      PuzzleSrsEntry(
+        puzzleId: puzzleId,
+        intervalDays: intervalDays ?? this.intervalDays,
+        dueAtIso: dueAtIso ?? this.dueAtIso,
+        lapses: lapses ?? this.lapses,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'puzzleId': puzzleId,
+        'intervalDays': intervalDays,
+        'dueAtIso': dueAtIso,
+        'lapses': lapses,
+      };
+
+  factory PuzzleSrsEntry.fromJson(Map<String, dynamic> json) => PuzzleSrsEntry(
+        puzzleId: json['puzzleId'] as String? ?? '',
+        intervalDays: (json['intervalDays'] as num?)?.toInt() ?? 1,
+        dueAtIso: json['dueAtIso'] as String? ?? '',
+        lapses: (json['lapses'] as num?)?.toInt() ?? 0,
+      );
+}
+
 class UserStats {
   const UserStats({
     this.puzzleElo = 200,
     this.puzzleStreak = 0,
     this.bestStreak = 0,
     this.puzzlesSolvedIds = const {},
+    this.puzzleSrs = const {},
     this.completedEndgameIds = const {},
     this.endgameMastery = const {},
+    this.priorityEndgameDrillIds = const [],
     this.savedGames = const [],
     this.xp = 0,
     this.dailyActivity = const {},
@@ -349,14 +454,18 @@ class UserStats {
     this.bossDailyReplayXpCount = 0,
     this.pendingSyncDirty = false,
     this.lastSyncIso,
+    this.dailyPuzzlesDateKey,
+    this.dailyPuzzlesSolvedCount = 0,
   });
 
   final int puzzleElo;
   final int puzzleStreak;
   final int bestStreak;
   final Set<String> puzzlesSolvedIds;
+  final Map<String, PuzzleSrsEntry> puzzleSrs;
   final Set<String> completedEndgameIds;
   final Map<String, EndgameMasteryRecord> endgameMastery;
+  final List<String> priorityEndgameDrillIds;
   final List<SavedGame> savedGames;
   final int xp;
   final Map<String, int> dailyActivity;
@@ -381,6 +490,13 @@ class UserStats {
   final int bossDailyReplayXpCount;
   final bool pendingSyncDirty;
   final String? lastSyncIso;
+  final String? dailyPuzzlesDateKey;
+  final int dailyPuzzlesSolvedCount;
+
+  int puzzlesSolvedOn(DateTime dt) =>
+      dailyPuzzlesDateKey == dateKey(dt) ? dailyPuzzlesSolvedCount : 0;
+
+  int get puzzlesSolvedToday => puzzlesSolvedOn(DateTime.now());
 
   int get totalBossStars {
     var total = 0;
@@ -504,8 +620,10 @@ class UserStats {
     int? puzzleStreak,
     int? bestStreak,
     Set<String>? puzzlesSolvedIds,
+    Map<String, PuzzleSrsEntry>? puzzleSrs,
     Set<String>? completedEndgameIds,
     Map<String, EndgameMasteryRecord>? endgameMastery,
+    List<String>? priorityEndgameDrillIds,
     List<SavedGame>? savedGames,
     int? xp,
     Map<String, int>? dailyActivity,
@@ -523,6 +641,7 @@ class UserStats {
     bool? placementCompleted,
     int? placementScore,
     int? placementEstimatedElo,
+    bool clearPlacementEstimatedElo = false,
     int? bestVisionScore,
     int? passedRankTests,
     Map<String, BossStageProgress>? bossProgress,
@@ -530,14 +649,19 @@ class UserStats {
     int? bossDailyReplayXpCount,
     bool? pendingSyncDirty,
     String? lastSyncIso,
+    String? dailyPuzzlesDateKey,
+    int? dailyPuzzlesSolvedCount,
   }) =>
       UserStats(
         puzzleElo: puzzleElo ?? this.puzzleElo,
         puzzleStreak: puzzleStreak ?? this.puzzleStreak,
         bestStreak: bestStreak ?? this.bestStreak,
         puzzlesSolvedIds: puzzlesSolvedIds ?? this.puzzlesSolvedIds,
+        puzzleSrs: puzzleSrs ?? this.puzzleSrs,
         completedEndgameIds: completedEndgameIds ?? this.completedEndgameIds,
         endgameMastery: endgameMastery ?? this.endgameMastery,
+        priorityEndgameDrillIds:
+            priorityEndgameDrillIds ?? this.priorityEndgameDrillIds,
         savedGames: savedGames ?? this.savedGames,
         xp: xp ?? this.xp,
         dailyActivity: dailyActivity ?? this.dailyActivity,
@@ -557,8 +681,9 @@ class UserStats {
         mistakeCards: mistakeCards ?? this.mistakeCards,
         placementCompleted: placementCompleted ?? this.placementCompleted,
         placementScore: placementScore ?? this.placementScore,
-        placementEstimatedElo:
-            placementEstimatedElo ?? this.placementEstimatedElo,
+        placementEstimatedElo: clearPlacementEstimatedElo
+            ? null
+            : (placementEstimatedElo ?? this.placementEstimatedElo),
         bestVisionScore: bestVisionScore ?? this.bestVisionScore,
         passedRankTests: passedRankTests ?? this.passedRankTests,
         bossProgress: bossProgress ?? this.bossProgress,
@@ -567,6 +692,9 @@ class UserStats {
             bossDailyReplayXpCount ?? this.bossDailyReplayXpCount,
         pendingSyncDirty: pendingSyncDirty ?? this.pendingSyncDirty,
         lastSyncIso: lastSyncIso ?? this.lastSyncIso,
+        dailyPuzzlesDateKey: dailyPuzzlesDateKey ?? this.dailyPuzzlesDateKey,
+        dailyPuzzlesSolvedCount:
+            dailyPuzzlesSolvedCount ?? this.dailyPuzzlesSolvedCount,
       );
 }
 

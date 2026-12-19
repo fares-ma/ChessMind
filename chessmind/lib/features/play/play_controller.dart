@@ -7,15 +7,23 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/calibration/continuous_calibration_service.dart';
 import '../../core/coach/coach_phrases.dart';
 import '../../core/coach/coach_text.dart';
+import '../../core/coach/impulse_detector_service.dart';
 import '../../core/engine/chess960.dart';
 import '../../core/engine/chess_engine_service.dart';
 import '../../core/native/chessmind_rust_bridge.dart';
+import '../../core/platform/platform_compat.dart';
 import '../../core/storage/app_storage.dart';
 import '../../data/binary_opening_book.dart';
 import '../../data/opening_stats_loader.dart';
+import '../account/closed_loop_trainer_service.dart';
+import '../openings/openings_controller.dart';
+import '../review/game_review_service.dart';
+import '../review/review_cache_store.dart';
 import 'human_bot_selector.dart';
+import 'shadow_self_bot_service.dart';
 
 /// Isolated clock state so 1-second timer ticks ONLY rebuild the clock pill
 /// and NEVER rebuild the chessboard or move list on low-spec tablets.
@@ -198,6 +206,7 @@ class PlayState {
     this.gameSaved = false,
     this.gameId = '',
     this.coachFeedback,
+    this.instantReport,
   });
 
   final Position position;
@@ -224,6 +233,7 @@ class PlayState {
   final bool gameSaved;
   final String gameId;
   final LiveCoachFeedback? coachFeedback;
+  final GameReviewReport? instantReport;
 
   bool get isChess960 => variant == GameVariant.chess960;
 
@@ -322,6 +332,8 @@ class PlayState {
     String? gameId,
     LiveCoachFeedback? coachFeedback,
     bool clearCoach = false,
+    GameReviewReport? instantReport,
+    bool clearInstantReport = false,
   }) => PlayState(
     position: position ?? this.position,
     history: history ?? this.history,
@@ -348,6 +360,8 @@ class PlayState {
     gameSaved: gameSaved ?? this.gameSaved,
     gameId: gameId ?? this.gameId,
     coachFeedback: clearCoach ? null : (coachFeedback ?? this.coachFeedback),
+    instantReport:
+        clearInstantReport ? null : (instantReport ?? this.instantReport),
   );
 }
 
@@ -355,6 +369,9 @@ class PlayController extends Notifier<PlayState> {
   Timer? _clockTimer;
   final Stopwatch _turnStopwatch = Stopwatch();
   final List<({int whiteMs, int blackMs})> _clockSnapshots = [];
+  final List<PlyEvalSnapshot> _plySnapshots = [];
+  final Map<int, Duration> _plyThinkTimes = <int, Duration>{};
+  ShadowProfile? _cachedShadowProfile;
   int _lastTurnElapsedMs = 0;
   int _sessionToken = 0;
   bool _disposed = false;
@@ -374,10 +391,21 @@ class PlayController extends Notifier<PlayState> {
     return best;
   }
 
+  /// Picks a friendly, level-appropriate bot for initial play.
+  /// Uncalibrated learners start against a calm beginner-friendly bot (~850),
+  /// and calibrated learners never auto-start against the 2850 max engine.
+  static BotLevel defaultBotForStats(UserStats stats) {
+    if (stats.placementEstimatedElo == null && stats.puzzlesSolvedIds.isEmpty) {
+      return kBotLevels[1]; // Sara (Casual), Elo 850
+    }
+    return closestBotForElo(stats.effectiveElo.clamp(600, 2200));
+  }
+
   @override
   PlayState build() {
     _disposed = false;
     _clockSnapshots.clear();
+    _plySnapshots.clear();
     ref.onDispose(() {
       _disposed = true;
       _sessionToken++;
@@ -387,7 +415,7 @@ class PlayController extends Notifier<PlayState> {
     final stats = ref.read(userStatsProvider);
     return _createFreshState(
       playerSide: Side.white,
-      botLevel: closestBotForElo(stats.effectiveElo),
+      botLevel: defaultBotForStats(stats),
       isLocalTwoPlayer: false,
       timeControl: TimeControlOption.unlimited,
     );
@@ -440,6 +468,9 @@ class PlayController extends Notifier<PlayState> {
     _sessionToken++;
     _queuedPremove = null;
     _clockSnapshots.clear();
+    _plySnapshots.clear();
+    _plyThinkTimes.clear();
+    _cachedShadowProfile = null;
     _clockTimer?.cancel();
     _turnStopwatch
       ..reset()
@@ -492,7 +523,7 @@ class PlayController extends Notifier<PlayState> {
 
   void _startClockIfNeeded() {
     _clockTimer?.cancel();
-    if (state.timeControl == TimeControlOption.unlimited || state.isGameOver) {
+    if (state.isGameOver) {
       _turnStopwatch.stop();
       return;
     }
@@ -500,6 +531,9 @@ class PlayController extends Notifier<PlayState> {
       ..reset()
       ..start();
     _lastTurnElapsedMs = 0;
+    if (state.timeControl == TimeControlOption.unlimited) {
+      return;
+    }
     _clockTimer =
         Timer.periodic(const Duration(milliseconds: 250), (_) => _tickClock());
   }
@@ -676,7 +710,19 @@ class PlayController extends Notifier<PlayState> {
       _refreshLiveEvaluation();
     }
 
-    // 2. Run lightweight Coach move evaluation AFTER the bot settles — even if
+    // 2. Silently capture a low-priority eval snapshot for instant 0ms review.
+    if (!state.isLocalTwoPlayer && playedRecord != null && !isFlutterTestEnv) {
+      unawaited(
+        _recordSilentSnapshot(
+          ply: playedRecord.ply,
+          fenBefore: fenBefore,
+          fenAfter: playedRecord.fenAfter,
+          token: token,
+        ),
+      );
+    }
+
+    // 3. Run lightweight Coach move evaluation AFTER the bot settles — even if
     //    the bot's reply ended the game (so game-losing blunders still get coached).
     if (runCoachAfter && !userEndedGame) {
       unawaited(
@@ -902,6 +948,17 @@ class PlayController extends Notifier<PlayState> {
 
       // Play crisp human-like neural Voice Coach clip for move events & tactics
       final settings = ref.read(settingsProvider);
+      final recordedThink = _plyThinkTimes[ply];
+      if (recordedThink != null) {
+        final isErr = classification == 'blunder' ||
+            classification == 'mistake' ||
+            classification == 'inaccuracy';
+        ref.read(impulseSessionProvider.notifier).recordMove(
+              thinkTime: recordedThink,
+              wasMistake: isErr,
+              smartBrakeEnabled: settings.smartBrakeEnabled,
+            );
+      }
       if (settings.voiceCoachEnabled &&
           ChessSoundService.bundledVoiceClips.contains(effectiveClip)) {
         unawaited(
@@ -936,6 +993,11 @@ class PlayController extends Notifier<PlayState> {
             prevPos.board.pieceAt(normalized.to) != null);
 
     final (nextPos, san) = prevPos.makeSan(normalized);
+
+    if (prevPos.turn == state.playerSide) {
+      _plyThinkTimes[state.history.length + 1] =
+          Duration(milliseconds: _turnStopwatch.elapsedMilliseconds);
+    }
 
     _turnStopwatch
       ..reset()
@@ -1098,43 +1160,66 @@ class PlayController extends Notifier<PlayState> {
 
   Future<void> _requestEngineMove() async {
     final token = _sessionToken;
-    const targetCadenceMs = 320;
-    final sw = Stopwatch()..start();
     state = state.copyWith(isEngineThinking: true);
 
     try {
       Move? chosenMove;
-      final bookPlyLimit = state.botLevel.elo <= 700
-          ? 2
-          : (state.botLevel.elo < 1000
-              ? 4
-              : (state.botLevel.elo < 1350 ? 8 : 14));
-      if (!state.isChess960 && state.history.length < bookPlyLimit) {
-        chosenMove = await _pickHumanBookMove(
-          state.position,
-          state.history,
-          state.botLevel,
+      if (state.botLevel.id == kShadowSelfBot.id && !state.isChess960) {
+        final stats = ref.read(userStatsProvider);
+        final settings = ref.read(settingsProvider);
+        final repertoire = ref.read(openingsControllerProvider).repertoireLines;
+        final profile = _cachedShadowProfile ??= ShadowSelfBotService.buildProfile(
+          savedGames: stats.savedGames,
+          repertoire: repertoire,
+          fallbackElo: stats.effectiveElo,
+          lichessUser: settings.lichessUsername,
+          chessComUser: settings.chessComUsername,
         );
-      }
-
-      if (chosenMove == null) {
         try {
-          chosenMove = await _pickEngineMove().timeout(
+          final uci = await ShadowSelfBotService.chooseShadowMove(
+            pos: state.position,
+            profile: profile,
+            engine: ref.read(chessEngineProvider),
+          ).timeout(
             Duration(milliseconds: state.botLevel.moveTimeMs * 3 + 12000),
           );
+          if (uci != null) {
+            final parsed = Move.parse(uci);
+            if (parsed != null && state.position.isLegal(parsed)) {
+              chosenMove = parsed;
+            }
+          }
         } catch (_) {
-          // Engine crashed / hung / returned garbage: never freeze the game.
           chosenMove = null;
         }
         if (token != _sessionToken) return;
         chosenMove ??= emergencyBotMove(state.position);
-      }
+      } else {
+        final bookPlyLimit = state.botLevel.elo <= 700
+            ? 2
+            : (state.botLevel.elo < 1000
+                ? 4
+                : (state.botLevel.elo < 1350 ? 8 : 14));
+        if (!state.isChess960 && state.history.length < bookPlyLimit) {
+          chosenMove = await _pickHumanBookMove(
+            state.position,
+            state.history,
+            state.botLevel,
+          );
+        }
 
-      // Enforce a steady, Lotus-balanced 320ms minimum response cadence so moves
-      // never teleport abruptly in openings or feel erratic.
-      final remainingMs = targetCadenceMs - sw.elapsedMilliseconds;
-      if (remainingMs > 0) {
-        await Future<void>.delayed(Duration(milliseconds: remainingMs));
+        if (chosenMove == null) {
+          try {
+            chosenMove = await _pickEngineMove().timeout(
+              Duration(milliseconds: state.botLevel.moveTimeMs * 3 + 12000),
+            );
+          } catch (_) {
+            // Engine crashed / hung / returned garbage: never freeze the game.
+            chosenMove = null;
+          }
+          if (token != _sessionToken) return;
+          chosenMove ??= emergencyBotMove(state.position);
+        }
       }
 
       if (token != _sessionToken || state.isGameOver) {
@@ -1529,6 +1614,74 @@ class PlayController extends Notifier<PlayState> {
     _onGameCompleted();
   }
 
+  @visibleForTesting
+  void recordPlySnapshot(PlyEvalSnapshot snap) {
+    _plySnapshots.removeWhere((s) => s.ply == snap.ply);
+    _plySnapshots.add(snap);
+  }
+
+  Future<void> _recordSilentSnapshot({
+    required int ply,
+    required String fenBefore,
+    required String fenAfter,
+    required int token,
+  }) async {
+    try {
+      final engine = ref.read(chessEngineProvider);
+      final depth = engine.isNativeStockfish ? 8 : 4;
+      final ms = engine.isNativeStockfish ? 110 : 40;
+      final lines = await engine.evaluateMultiPvWithPriority(
+        fenBefore,
+        depth: depth,
+        multiPv: 2,
+        moveTimeMs: ms,
+        isChess960: state.isChess960,
+        priority: EnginePriority.background,
+      );
+      if (_disposed || token != _sessionToken) return;
+      final evalBefore = lines.isNotEmpty
+          ? EngineEvaluation(
+              centipawns: lines.first.centipawns,
+              mateIn: lines.first.mateIn,
+              bestMoveUci: lines.first.pv.isNotEmpty ? lines.first.pv.first : null,
+              pv: lines.first.pv,
+              depth: lines.first.depth,
+            )
+          : await engine.evaluateWithPriority(
+              fenBefore,
+              depth: depth,
+              moveTimeMs: ms,
+              isChess960: state.isChess960,
+              priority: EnginePriority.background,
+            );
+      final evalAfter = await engine.evaluateWithPriority(
+        fenAfter,
+        depth: depth,
+        moveTimeMs: ms,
+        isChess960: state.isChess960,
+        priority: EnginePriority.background,
+      );
+      if (_disposed || token != _sessionToken) return;
+      int? gapCp;
+      String? secondUci;
+      if (lines.length >= 2) {
+        final s1 = lines[0].effectiveCentipawns();
+        final s2 = lines[1].effectiveCentipawns();
+        gapCp = (s1 - s2).abs();
+        secondUci = lines[1].pv.isNotEmpty ? lines[1].pv.first : null;
+      }
+      recordPlySnapshot(
+        PlyEvalSnapshot(
+          ply: ply,
+          evalBefore: evalBefore,
+          evalAfter: evalAfter,
+          secondGapCp: gapCp,
+          secondUci: secondUci,
+        ),
+      );
+    } catch (_) {}
+  }
+
   void _onGameCompleted() {
     if (state.gameSaved || state.history.isEmpty) return;
     final isAr = ref.read(settingsProvider).isArabic;
@@ -1539,6 +1692,7 @@ class PlayController extends Notifier<PlayState> {
         ? (isAr ? 'مباراة محلية (لاعبان)' : 'Local 2-Player Game')
         : (isAr ? 'ضد $opponent' : 'vs $opponent');
 
+    final pgn = state.pgnString();
     final saved = SavedGame(
       id: state.gameId,
       title: title,
@@ -1549,13 +1703,55 @@ class PlayController extends Notifier<PlayState> {
           ? (isAr ? 'أنت' : 'You')
           : opponent,
       result: state._pgnResult(),
-      pgn: state.pgnString(),
+      pgn: pgn,
       playedAtIso: DateTime.now().toUtc().toIso8601String(),
       mode: state.isLocalTwoPlayer ? 'local' : 'ai',
       moveCount: state.history.length,
     );
-    ref.read(userStatsProvider.notifier).saveGame(saved);
+    // Early resignations (< 6 full moves / 12 plies) are saved for review
+    // without granting +15 XP or popping a "Daily streak started!" toast.
+    final meaningfulGame =
+        state.resignedSide == null || state.history.length >= 12;
+    ref
+        .read(userStatsProvider.notifier)
+        .saveGame(saved, countActivity: meaningfulGame);
     state = state.copyWith(gameSaved: true);
+
+    if (!state.isLocalTwoPlayer && meaningfulGame) {
+      final resultStr = state._pgnResult();
+      final double score = resultStr == '1/2-1/2'
+          ? 0.5
+          : ((resultStr == '1-0' && state.playerSide == Side.white) ||
+                  (resultStr == '0-1' && state.playerSide == Side.black)
+              ? 1.0
+              : 0.0);
+      ref.read(continuousCalibrationServiceProvider).onGameCompleted(
+            opponentElo: state.botLevel.elo,
+            score: score,
+          );
+    }
+
+    final token = _sessionToken;
+    final snaps = List<PlyEvalSnapshot>.of(_plySnapshots);
+    final totalPlies = state.history.length;
+    final playerSide = state.playerSide;
+    final oppElo = state.botLevel.elo;
+    GameReviewService.buildReportFromSnapshots(
+      pgn: pgn,
+      snapshots: snaps,
+      userSide: playerSide,
+      opponentRating: state.isLocalTwoPlayer ? null : oppElo,
+    ).then((report) {
+      if (_disposed || token != _sessionToken || report == null) return;
+      if (snaps.length >= totalPlies) {
+        ref.read(reviewCacheStoreProvider).put(pgn, report);
+      }
+      ref.read(closedLoopTrainerServiceProvider).processReviewedGame(
+            report: report,
+            userSide: playerSide,
+          );
+      state = state.copyWith(instantReport: report);
+    }).ignore();
   }
 }
 

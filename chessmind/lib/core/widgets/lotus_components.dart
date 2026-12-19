@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../motion/app_motion.dart';
 import '../theme/app_theme.dart';
 
 /// Calm centered reading column for browse/training/account tabs on tablets
@@ -50,6 +51,7 @@ class LotusPressable extends StatefulWidget {
 
 class _LotusPressableState extends State<LotusPressable> {
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -57,21 +59,45 @@ class _LotusPressableState extends State<LotusPressable> {
     return Semantics(
       button: true,
       enabled: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) {
-          setState(() => _pressed = false);
-          widget.onTap?.call();
+      child: FocusableActionDetector(
+        onShowFocusHighlight: (v) {
+          if (_focused != v) setState(() => _focused = v);
         },
-        onTapCancel: () => setState(() => _pressed = false),
-        child: AnimatedScale(
-          scale: _pressed ? widget.pressedScale : 1.0,
-          duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
-              ? Duration.zero
-              : const Duration(milliseconds: 110),
-          curve: Curves.easeOutCubic,
-          child: widget.child,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) {
+            setState(() => _pressed = false);
+            widget.onTap?.call();
+          },
+          onTapCancel: () => setState(() => _pressed = false),
+          child: DecoratedBox(
+            decoration: _focused
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.primary,
+                      width: 2,
+                    ),
+                  )
+                : const BoxDecoration(),
+            child: AnimatedScale(
+              scale: _pressed ? widget.pressedScale : 1.0,
+              duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 110),
+              curve: Curves.easeOutCubic,
+              child: widget.child,
+            ),
+          ),
         ),
       ),
     );
@@ -123,9 +149,9 @@ class _LotusPressScaleState extends State<LotusPressScale> {
   }
 }
 
-/// Gentle floating callout bubble beside or above the active node on the Lotus Snake Path
+/// Static calm matte callout bubble beside or above the active node on the Lotus Snake Path
 /// (mirrors `widgets/course_path/start_bubble.dart`).
-class LotusFloatingBubble extends StatefulWidget {
+class LotusFloatingBubble extends StatelessWidget {
   const LotusFloatingBubble({
     super.key,
     required this.label,
@@ -140,79 +166,38 @@ class LotusFloatingBubble extends StatefulWidget {
   final bool pointerOnRight;
 
   @override
-  State<LotusFloatingBubble> createState() => _LotusFloatingBubbleState();
-}
-
-class _LotusFloatingBubbleState extends State<LotusFloatingBubble>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _delta;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    );
-    _delta = Tween<double>(begin: 0, end: -4).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOutSine),
-    );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Honour the OS "reduce motion" / "remove animations" accessibility
-    // setting instead of bobbing forever.
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _ctrl
-        ..stop()
-        ..value = 0;
-    } else if (!_ctrl.isAnimating) {
-      _ctrl.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final bg = isDark ? AppColors.darkSurfaceElevated : Colors.white;
-    var fg = widget.accentColor ?? theme.colorScheme.primary;
-    if (!isDark && fg.computeLuminance() > 0.75) {
-      fg = AppColors.lightText;
-    } else if (isDark && fg.computeLuminance() < 0.22) {
-      fg = AppColors.darkText;
-    }
+    final fg = AppColors.ensureForegroundContrast(
+      accentColor ?? theme.colorScheme.primary,
+      bg,
+    );
 
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(14),
-        border: isDark
-            ? Border.all(
-                color: fg.withValues(alpha: 0.35),
-                width: 1.0,
-              )
-            : null,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        border: Border.all(
+          color: isDark
+              ? AppColors.darkBorder
+              : AppColors.lightBorder,
+          width: 0.9,
+        ),
+        boxShadow: isDark
+            ? const []
+            : const [
+                BoxShadow(
+                  color: Color(0x0E000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
+                ),
+              ],
       ),
       child: Text(
-        widget.label,
+        label,
         style: TextStyle(
           color: fg,
           fontSize: 12.5,
@@ -222,46 +207,33 @@ class _LotusFloatingBubbleState extends State<LotusFloatingBubble>
       ),
     );
 
-    final Widget content;
-    if (widget.sidePointer) {
+    if (sidePointer) {
       final pointer = CustomPaint(
         size: const Size(7, 12),
         painter: _SideBubblePointerPainter(
           bg,
-          pointRight: widget.pointerOnRight,
+          pointRight: pointerOnRight,
         ),
       );
-      content = Directionality(
+      return Directionality(
         textDirection: TextDirection.ltr,
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          children: widget.pointerOnRight
+          children: pointerOnRight
               ? [pill, pointer]
               : [pointer, pill],
         ),
       );
-    } else {
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          pill,
-          CustomPaint(
-            size: const Size(12, 6),
-            painter: _BubblePointerPainter(bg),
-          ),
-        ],
-      );
     }
-
-    return AnimatedBuilder(
-      animation: _delta,
-      builder: (context, child) => Transform.translate(
-        offset: widget.sidePointer
-            ? Offset(widget.pointerOnRight ? _delta.value * 0.6 : -_delta.value * 0.6, 0)
-            : Offset(0, _delta.value),
-        child: child,
-      ),
-      child: content,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        pill,
+        CustomPaint(
+          size: const Size(12, 6),
+          painter: _BubblePointerPainter(bg),
+        ),
+      ],
     );
   }
 }
@@ -545,14 +517,16 @@ class LotusSegmentedTabs extends StatelessWidget {
               button: true,
               selected: selected,
               inMutuallyExclusiveGroup: true,
-              child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onChanged(i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
-                // >= 44 dp touch target incl. the 4 dp track padding.
-                constraints: const BoxConstraints(minHeight: 40),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => onChanged(i),
+                child: AnimatedContainer(
+                  duration: AppMotion.reduce(context)
+                      ? Duration.zero
+                      : AppMotion.fast,
+                  curve: Curves.easeOutCubic,
+                  // >= 48 dp touch target for Android accessibility.
+                  constraints: const BoxConstraints(minHeight: 48),
                 padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
                 decoration: BoxDecoration(
                   color: selected ? activeBg : Colors.transparent,
@@ -628,7 +602,7 @@ class LotusUnderlineTabs extends StatelessWidget {
               child: InkWell(
                 onTap: () => onChanged(i),
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
+                  constraints: const BoxConstraints(minHeight: 48),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     border: Border(
@@ -716,6 +690,7 @@ class LotusListRow extends StatelessWidget {
     this.trailing,
     this.iconColor,
     this.onTap,
+    this.mergeSemantics = true,
   });
 
   final IconData icon;
@@ -725,6 +700,7 @@ class LotusListRow extends StatelessWidget {
   final Widget? trailing;
   final Color? iconColor;
   final VoidCallback? onTap;
+  final bool mergeSemantics;
 
   @override
   Widget build(BuildContext context) {
@@ -807,8 +783,12 @@ class LotusListRow extends StatelessWidget {
     );
 
     if (onTap == null) {
-      // A trailing Switch/Checkbox is announced together with the title.
-      return trailing != null ? MergeSemantics(child: content) : content;
+      // A trailing Switch/Checkbox is announced together with the title, while
+      // multi-control widgets (SegmentedButton / DropdownButton) opt out so
+      // screen readers can focus each option separately.
+      return (trailing != null && mergeSemantics)
+          ? MergeSemantics(child: content)
+          : content;
     }
     return MergeSemantics(
       child: Material(
@@ -1128,3 +1108,44 @@ class LotusStateView extends StatelessWidget {
 }
 
 enum LotusStateKind { empty, loading, error }
+
+/// Fixed-height cue/feedback slot placed adjacent to a chessboard so swapping
+/// between short prompts, multi-line hints, and success/mistake banners NEVER
+/// shifts the board vertically (`0.0px` layout shift). Height depends ONLY on
+/// [MediaQuery.textScalerOf] clamped between [baseHeight] and [maxHeight].
+class LotusFixedCueSlot extends StatelessWidget {
+  const LotusFixedCueSlot({
+    super.key,
+    required this.child,
+    this.baseHeight = 62.0,
+    this.maxHeight = 96.0,
+  });
+
+  final Widget child;
+  final double baseHeight;
+  final double maxHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final height = (baseHeight * textScale).clamp(baseHeight, maxHeight);
+    final reduce = AppMotion.reduce(context);
+    return SizedBox(
+      width: double.infinity,
+      height: height,
+      child: ClipRect(
+        child: Center(
+          child: SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            child: AnimatedSwitcher(
+              duration: reduce ? Duration.zero : AppMotion.fast,
+              switchInCurve: AppMotion.curve,
+              switchOutCurve: AppMotion.curve,
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,8 +1,8 @@
 # ChessMind Unified Backend API Contract (`v1`)
 
-**Contract Status:** Active (`v9.0.0`)  
+**Contract Status:** Active (`v9.2.1`)  
 **OpenAPI Authority:** [`openapi.json`](./openapi.json) (`OpenAPI 3.1.0`, FastAPI `2.2.0`)  
-**Consumers:** `server/` (FastAPI + Stockfish + SQLite/FTS5), `chessmind/` (Flutter v9.0 — Android / iOS / Web), and `shared/etl/`.
+**Consumers:** `server/` (FastAPI + Stockfish + SQLite/FTS5), `chessmind/` (Flutter v9.2.1 — Android / iOS / Web), and `shared/etl/`.
 
 ---
 
@@ -13,16 +13,16 @@
 - **Production server:** `https://chess.digitbox.tech` (exposed via `cloudflared` tunnel `digitbox-erp`)
 - **Local Docker loopback:** `http://127.0.0.1:8090` (isolated bridge network `chessmind_default` on `ssh fares`, zero impact on `erpnext`, `vaultwarden`, `ohda`)
 
-### 1.2 Authentication & 3-User Isolation
-- **Header:** `X-ChessMind-Key: <opaque-token>`
-- **Scope:** Required on **all** `/v1/*` endpoints **except** `GET /v1/health` (which is unauthenticated).
+### 1.2 Authentication & Multi-Account Isolation
+- **Primary Auth (`v2.2.0`):** `Authorization: Bearer <session_token>` (`cm_usr_*` for registered accounts, `cm_gst_*` for guest devices) issued by `/v1/auth/register`, `/v1/auth/login`, `/v1/auth/guest`, `/v1/auth/oauth/google`, `/v1/auth/oauth/apple`, `/v1/auth/recover`, and `/v1/auth/password/reset`.
+- **Legacy / Service Auth:** `X-ChessMind-Key: <opaque-token>` (constant-time SHA-256 comparison mapped to isolated partitions `u1`, `u2`, `u3`).
+- **Unauthenticated Public Routes:** `GET /`, `GET /v1/health`, `GET /v1/release`, `GET /v1/nnue/manifest`, `/download/*`, `GET /auth/lichess`, `GET /v1/auth/providers`, `GET /v1/games/share/{share_id}`, `GET /g/{share_id}`, and auth/recovery `POST` entrypoints (all IP rate-limited).
 - **Failure responses:**
-  - Missing or empty `X-ChessMind-Key` -> **`401 Unauthorized`** with `error.code = "AUTH_MISSING"`.
-  - Unknown, malformed, or revoked `X-ChessMind-Key` -> **`403 Forbidden`** with `error.code = "AUTH_INVALID"`.
-- **User Isolation (`u1`, `u2`, `u3`):**
-  - The server resolves `X-ChessMind-Key` via constant-time SHA-256 hash comparison (`hmac.compare_digest` over SHA-256 digests) to one of 3 isolated user partitions: `u1`, `u2`, or `u3`.
-  - `/v1/sync` state is strictly partitioned per `user_id` (`u1`, `u2`, `u3`), with SQLite `BEGIN IMMEDIATE` write serialization per user so concurrent devices sharing one key never drop updates.
-  - Rate limits are enforced per key (`user_id`).
+  - Missing or empty credentials -> **`401 Unauthorized`** with `error.code = "AUTH_MISSING"`.
+  - Unknown, expired, or revoked credentials -> **`403 Forbidden`** (or `401` on login/OAuth) with `error.code = "AUTH_INVALID"` / `"INVALID_CREDENTIALS"`.
+- **User Isolation:**
+  - `/v1/sync` state is strictly partitioned per `user_id`, with SQLite `BEGIN IMMEDIATE` write serialization so concurrent devices never drop updates.
+  - Rate limits are enforced per authenticated `user_id` and per verified client IP (via `CHESSMIND_TRUSTED_PROXIES`).
 
 ### 1.3 Correlation & Wire JSON Conventions
 - **Correlation header:** Clients may send optional `X-Request-Id` (`1..128` chars). If omitted, the server generates a unique ID (e.g., `req_<uuid>`). Every response echoes `X-Request-Id` in HTTP headers, and all error payloads set `error.request_id` to that same value.
@@ -565,4 +565,23 @@ All non-2xx responses return `Content-Type: application/json` with this exact st
   - `EngineGameResponse` normalizes `mate_in == 0` checkmate evaluations cleanly, and `POST /v1/engine/game` exposes `initial_eval`, 6 phase accuracies, and `first_theory_deviation`.
   - Multiplayer enforces 45s move-1 abort timeout, 15m waiting-room expiry, symmetric Black increment (`pre_plies >= 2`), insufficient-material draw on flag, `len(moves_uci) >= 2` gating before recording rated Elo / weekly wins, max 3 outgoing challenges, `server_time_ms` clock sync, and `offer_rematch` / `accept_rematch` -> `rematch_started`.
 - **OpenAPI Schema Export:** Run `python server/scripts/export_openapi.py` to regenerate [`openapi.json`](./openapi.json) from FastAPI.
+
+---
+
+## 7. Full `v2.2.0` / `v9.2.1` Endpoint Directory & Security Controls
+
+### 7.1 Additional Route Groups (Beyond Section 3 Core 11)
+| Group | Endpoints | Notes |
+|---|---|---|
+| **Auth & Accounts** | `POST /v1/auth/guest`, `POST /v1/auth/register`, `POST /v1/auth/login`, `GET /v1/auth/me`, `PATCH /v1/auth/profile`, `POST /v1/auth/change-password`, `POST /v1/auth/password/change`, `POST /v1/auth/recover`, `POST /v1/auth/password/forgot`, `POST /v1/auth/password/reset`, `GET /v1/auth/providers`, `POST /v1/auth/oauth/google`, `POST /v1/auth/oauth/apple`, `POST /v1/auth/logout`, `DELETE /v1/account`, `GET /auth/lichess` | Nonce verification enforced on Google/Apple tokens whenever present; PBKDF2 hashing deferred until after recovery/reset code verification; `dev_code` gated to local/dev non-SMTP only; `/auth/lichess` sets `Cache-Control: no-store`. |
+| **AI Coach** | `POST /v1/ai/coach`, `POST /v1/ai/coach/stream` | Daily quotas per user/guest/IP with automatic refund on upstream errors; SSE streaming strips `<think>` blocks and caches normalized answers. |
+| **Multiplayer** | `POST /v1/mp/rooms`, `POST /v1/mp/rooms/{room_code}/join`, `POST /v1/mp/queue/join`, `GET /v1/mp/queue/status`, `POST /v1/mp/queue/leave`, `GET /v1/mp/games/{game_id}`, `POST /v1/mp/games/{game_id}/action`, `GET /v1/mp/active`, `GET /v1/mp/history`, `GET /v1/mp/online`, `WS /v1/mp/lobby/ws`, `WS /v1/mp/ws/{game_id}` | `join_room` checks both joiner (`ALREADY_IN_GAME`) and host (`CREATOR_BUSY`); per-user WS cap (4 lobby / 4 game); 2s bounded `send_text` timeout; fair disconnect-grace deadline comparison; waiting-room expiry notifies & closes sockets. |
+| **Social, Clubs & Friend Play** | `GET /v1/social/users/search`, `GET /v1/social/friends`, `POST /v1/social/friends/request`, `POST /v1/social/friends/{friendship_id}/respond`, `DELETE /v1/social/friends/{friend_user_id}`, `GET /v1/social/friends/{friend_user_id}/profile`, `GET /v1/social/leaderboard`, `GET /v1/social/clubs`, `POST /v1/social/clubs`, `GET /v1/social/clubs/{club_id}`, `POST /v1/social/clubs/{club_id}/join`, `POST /v1/social/clubs/{club_id}/leave`, `POST /v1/social/clubs/{club_id}/messages`, `GET /v1/social/boss-challenges`, `POST /v1/social/boss-challenges`, `POST /v1/social/boss-challenges/{challenge_id}/attempt`, `GET /v1/social/puzzle-shares`, `POST /v1/social/puzzle-shares`, `POST /v1/social/puzzle-shares/{share_id}/solve` | SQL-bounded leaderboard queries (`LIMIT` + targeted viewer rank); bounded stale-pruning on club chat rate limiter. |
+| **Shared Games** | `POST /v1/games/share`, `GET /v1/games/share/{share_id}`, `GET /g/{share_id}` | PGN parsing & HTML rendering run off-loop; `GET /g/{share_id}` enforces IP rate limiting. |
+| **Releases & NNUE** | `GET /`, `GET /v1/release`, `GET /download/chessmind-latest.apk`, `GET /download/chessmind-full.apk`, `GET /download/chessmind-lite.apk`, `GET /download/chessmind-arm32.apk`, `GET /v1/nnue/manifest`, `GET /download/nnue/nn-1a298aa575a0.nnue` | Release metadata automatically selects the newer `version_code` between `/data/release_meta.json` and bundled `/app/release_meta.json`. |
+
+### 7.2 Production CORS & Proxy Hardening (`P2`)
+- **CORS & WebSocket Origin:** Production defaults to `CHESSMIND_ALLOW_LOCALHOST_CORS=false` (only `CHESSMIND_CORS_ORIGINS`, default `https://chess.digitbox.tech`). Local development (`server/run_local.ps1`) sets `CHESSMIND_ALLOW_LOCALHOST_CORS=true`.
+- **Trusted Proxies:** `X-Forwarded-For` is parsed right-to-left stopping at the first untrusted hop; if all hops are trusted proxies, the server falls back to `peer_host` rather than trusting the leftmost header entry.
+
 

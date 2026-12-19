@@ -6,7 +6,9 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/chess_sound_service.dart';
+import '../../core/calibration/continuous_calibration_service.dart';
 import '../../core/coach/graded_hints.dart';
+import '../../core/coach/impulse_detector_service.dart';
 import '../../core/coach/move_facts.dart';
 import '../../core/coach/refutation.dart';
 import '../../core/engine/chess_engine_service.dart';
@@ -19,6 +21,16 @@ import '../../data/puzzles_data.dart';
 import '../../data/puzzles_database_loader.dart';
 import '../account/guided_coach_plan.dart';
 import 'puzzle_progress_store.dart';
+
+final puzzleAutoAdvanceProvider = Provider<bool>((ref) => !isFlutterTestEnv);
+
+final puzzleAutoAdvanceDelayProvider = Provider<Duration>(
+  (ref) => const Duration(milliseconds: 900),
+);
+
+final puzzleStuckAssistDelayProvider = Provider<Duration?>(
+  (ref) => isFlutterTestEnv ? null : const Duration(seconds: 45),
+);
 
 enum PuzzleStatus { playing, wrong, solved, failed }
 
@@ -77,6 +89,8 @@ class PuzzlesState {
     this.weaknessThemes = const [],
     this.attemptHintStage = 0,
     this.wrongMoves = 0,
+    this.attemptsOnCurrentPly = 0,
+    this.stuckAssistSquare,
     this.wrongState,
     this.xpEarned,
   });
@@ -126,6 +140,12 @@ class PuzzlesState {
   /// Wrong moves played in this attempt.
   final int wrongMoves;
 
+  /// Wrong moves played on the current ply (resets on ply advance / new puzzle).
+  final int attemptsOnCurrentPly;
+
+  /// Subtle matte amber origin square illuminated automatically when stuck.
+  final Square? stuckAssistSquare;
+
   /// Wrong-move explanation shown on the board (null otherwise).
   final PuzzleWrongState? wrongState;
 
@@ -165,6 +185,16 @@ class PuzzlesState {
     if (status == PuzzleStatus.wrong && refutation != null) {
       final m = refutation.reply.move;
       return {Arrow(color: AppColors.coral, orig: m.from, dest: m.to)};
+    }
+    if (status == PuzzleStatus.playing &&
+        hintStep == 0 &&
+        stuckAssistSquare != null) {
+      return {
+        Circle(
+          color: AppColors.amber.withValues(alpha: 0.72),
+          orig: stuckAssistSquare!,
+        ),
+      };
     }
     if (status != PuzzleStatus.playing || hintStep < 2) return const {};
     final pos = wrongState?.before ?? position;
@@ -232,6 +262,9 @@ class PuzzlesState {
     List<String>? weaknessThemes,
     int? attemptHintStage,
     int? wrongMoves,
+    int? attemptsOnCurrentPly,
+    Square? stuckAssistSquare,
+    bool clearStuckAssist = false,
     PuzzleWrongState? wrongState,
     bool clearWrongState = false,
     int? xpEarned,
@@ -264,6 +297,10 @@ class PuzzlesState {
     weaknessThemes: weaknessThemes ?? this.weaknessThemes,
     attemptHintStage: attemptHintStage ?? this.attemptHintStage,
     wrongMoves: wrongMoves ?? this.wrongMoves,
+    attemptsOnCurrentPly: attemptsOnCurrentPly ?? this.attemptsOnCurrentPly,
+    stuckAssistSquare: clearStuckAssist
+        ? null
+        : (stuckAssistSquare ?? this.stuckAssistSquare),
     wrongState: clearWrongState ? null : (wrongState ?? this.wrongState),
     xpEarned: xpEarned ?? this.xpEarned,
   );
@@ -274,8 +311,13 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   static const int rushMaxStrikes = 3;
 
   Timer? _rushTimer;
+  Timer? _autoAdvanceTimer;
+  Timer? _stuckTimer;
   final Stopwatch _rushClock = Stopwatch();
   bool _disposed = false;
+  int _normalPuzzlesSinceSrs = 0;
+  int _batchPuzzleCount = 0;
+  int _batchCleanCount = 0;
 
   /// Puzzles whose result already affected the rating — persisted, so neither
   /// fail → Retry → clean solve nor fail → restart app → solve can farm
@@ -301,6 +343,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
 
   /// Increments on every new attempt / wrong move (stale async guards).
   int _attemptToken = 0;
+  DateTime _lastMovePromptAt = DateTime.now();
   Future<void>? _pendingRefutation;
 
   /// Completes when the current wrong-move refutation is on the board.
@@ -330,6 +373,19 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     ref
         .read(puzzleThemeStatsProvider.notifier)
         .recordPuzzle(puzzle, solvedCleanly: solvedCleanly);
+    ref
+        .read(userStatsProvider.notifier)
+        .recordPuzzleSrsOutcome(puzzle.id, solvedCleanly: solvedCleanly);
+    _batchPuzzleCount++;
+    if (solvedCleanly) _batchCleanCount++;
+    if (_batchPuzzleCount >= 5) {
+      final accuracy = _batchCleanCount / _batchPuzzleCount;
+      _batchPuzzleCount = 0;
+      _batchCleanCount = 0;
+      ref
+          .read(continuousCalibrationServiceProvider)
+          .onPuzzleBatchCompleted(batchSize: 5, accuracy: accuracy);
+    }
     state = state.copyWith(ratingDelta: delta, xpEarned: xpDelta);
   }
 
@@ -359,6 +415,8 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     ref.onDispose(() {
       _disposed = true;
       _cancelRushTimer();
+      cancelAutoAdvance();
+      _cancelStuckTimer();
     });
 
     final asyncDb = ref.read(puzzlesDatabaseProvider);
@@ -391,6 +449,73 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   void _cancelRushTimer() {
     _rushTimer?.cancel();
     _rushTimer = null;
+  }
+
+  /// Cancels any pending auto-advance timer (safe to call from UI taps).
+  void cancelAutoAdvance() {
+    _autoAdvanceTimer?.cancel();
+    _autoAdvanceTimer = null;
+  }
+
+  void _cancelStuckTimer() {
+    _stuckTimer?.cancel();
+    _stuckTimer = null;
+  }
+
+  void _scheduleAutoAdvance() {
+    cancelAutoAdvance();
+    if (_disposed ||
+        state.isDailyPuzzle ||
+        state.isRushMode ||
+        !ref.read(puzzleAutoAdvanceProvider)) {
+      return;
+    }
+    final delay = ref.read(puzzleAutoAdvanceDelayProvider);
+    final solvedPuzzleId = state.currentPuzzle.id;
+    _autoAdvanceTimer = Timer(delay, () {
+      _autoAdvanceTimer = null;
+      if (_disposed ||
+          state.status != PuzzleStatus.solved ||
+          state.currentPuzzle.id != solvedPuzzleId ||
+          state.isDailyPuzzle ||
+          state.isRushMode) {
+        return;
+      }
+      nextPuzzle();
+    });
+  }
+
+  void _scheduleStuckTimer() {
+    _cancelStuckTimer();
+    if (_disposed || state.isRushMode || state.status != PuzzleStatus.playing) {
+      return;
+    }
+    final delay = ref.read(puzzleStuckAssistDelayProvider);
+    if (delay == null) return;
+    final token = _attemptToken;
+    final puzzleId = state.currentPuzzle.id;
+    final cursor = state.moveCursor;
+    _stuckTimer = Timer(delay, () {
+      _stuckTimer = null;
+      if (_disposed ||
+          token != _attemptToken ||
+          state.currentPuzzle.id != puzzleId ||
+          state.moveCursor != cursor ||
+          state.status != PuzzleStatus.playing ||
+          state.hintStep > 0 ||
+          state.isRushMode) {
+        return;
+      }
+      _activateStuckAssist();
+    });
+  }
+
+  void _activateStuckAssist() {
+    if (state.status != PuzzleStatus.playing || state.hintStep > 0) return;
+    final pos = state.wrongState?.before ?? state.position;
+    final expected = canonicalDisplayNormalMove(pos, state.expectedMove);
+    if (expected == null) return;
+    state = state.copyWith(stuckAssistSquare: expected.from);
   }
 
   /// Seamlessly swaps in the full 3,430+ puzzle database without interrupting
@@ -596,9 +721,12 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     List<String> weaknessThemes = const [],
   }) {
     _puzzleStartedAt = DateTime.now();
+    _lastMovePromptAt = DateTime.now();
     _helpedBonusPuzzleId = null;
     _attemptToken++;
     _pendingRefutation = null;
+    cancelAutoAdvance();
+    _cancelStuckTimer();
     final puzzle = list[index];
     Position pos;
     try {
@@ -619,7 +747,7 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       }
     }
 
-    return PuzzlesState(
+    final nextState = PuzzlesState(
       selectedTheme: selectedTheme,
       selectedBracketId: selectedBracketId,
       filteredPuzzles: list,
@@ -643,6 +771,17 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       dailyStats: null,
       weaknessThemes: weaknessThemes,
     );
+    if (!isRushMode) {
+      Future.microtask(() {
+        if (!_disposed &&
+            state.currentPuzzle.id == puzzle.id &&
+            state.status == PuzzleStatus.playing &&
+            !state.isRushMode) {
+          _scheduleStuckTimer();
+        }
+      });
+    }
+    return nextState;
   }
 
   /// Starts a Weakness Radar session: [puzzles] mixed from [themes] (the
@@ -903,6 +1042,45 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   }
 
   void nextPuzzle() {
+    cancelAutoAdvance();
+    _cancelStuckTimer();
+    if (!state.isRushMode && !state.isDailyPuzzle && !state.isWeaknessSession) {
+      if (_normalPuzzlesSinceSrs >= 3) {
+        final dueIds = ref.read(userStatsProvider.notifier).duePuzzleSrsIds();
+        final currentId = state.currentPuzzle.id;
+        String? targetId;
+        for (final id in dueIds) {
+          if (id != currentId) {
+            targetId = id;
+            break;
+          }
+        }
+        if (targetId != null) {
+          final allIdx =
+              _activeDb.allPuzzles.indexWhere((p) => p.id == targetId);
+          if (allIdx >= 0) {
+            _normalPuzzlesSinceSrs = 0;
+            final srsPuzzle = _activeDb.allPuzzles[allIdx];
+            final listIdx =
+                state.filteredPuzzles.indexWhere((p) => p.id == srsPuzzle.id);
+            final list = listIdx >= 0
+                ? state.filteredPuzzles
+                : <ChessPuzzle>[srsPuzzle, ...state.filteredPuzzles];
+            final idx = listIdx >= 0 ? listIdx : 0;
+            state = _initPuzzle(
+              selectedTheme: state.selectedTheme,
+              selectedBracketId: state.selectedBracketId,
+              list: list,
+              index: idx,
+              nearMyElo: state.nearMyElo,
+              weaknessThemes: state.weaknessThemes,
+            );
+            return;
+          }
+        }
+      }
+      _normalPuzzlesSinceSrs++;
+    }
     final nextIdx = (state.puzzleIndex + 1) % state.filteredPuzzles.length;
     state = _initPuzzle(
       selectedTheme: state.selectedTheme,
@@ -921,6 +1099,8 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   }
 
   void previousPuzzle() {
+    cancelAutoAdvance();
+    _cancelStuckTimer();
     final prevIdx =
         (state.puzzleIndex - 1 + state.filteredPuzzles.length) %
         state.filteredPuzzles.length;
@@ -973,10 +1153,13 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     if (!state.madeMistakeInAttempt) {
       _recordPuzzleResultOnce(solvedCleanly: false);
     }
+    cancelAutoAdvance();
+    _cancelStuckTimer();
     state = state.copyWith(
       hintStep: nextHint,
       attemptHintStage: math.max(state.attemptHintStage, nextHint),
       madeMistakeInAttempt: true,
+      clearStuckAssist: true,
     );
   }
 
@@ -988,12 +1171,21 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     if (state.status != PuzzleStatus.wrong || ws == null) return;
     _attemptToken++;
     _pendingRefutation = null;
+    Square? stuckSq = state.stuckAssistSquare;
+    if (state.attemptsOnCurrentPly >= 2 && state.hintStep == 0) {
+      final expected = canonicalDisplayNormalMove(ws.before, state.expectedMove);
+      if (expected != null) stuckSq = expected.from;
+    }
     state = state.copyWith(
       position: ws.before,
       lastMove: ws.lastMoveBefore,
       status: PuzzleStatus.playing,
+      stuckAssistSquare: stuckSq,
       clearWrongState: true,
     );
+    if (stuckSq == null && state.hintStep == 0) {
+      _scheduleStuckTimer();
+    }
   }
 
   /// Computes the opponent's refutation of [wrong] (facts + engine reply)
@@ -1037,11 +1229,9 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     final elapsed = DateTime.now().difference(started);
     const minShow = Duration(milliseconds: 450);
     if (elapsed < minShow) await Future<void>.delayed(minShow - elapsed);
+    if (_disposed || !ref.mounted || token != _attemptToken) return;
     final ws = state.wrongState;
-    if (_disposed ||
-        token != _attemptToken ||
-        ws == null ||
-        state.status != PuzzleStatus.wrong) {
+    if (ws == null || state.status != PuzzleStatus.wrong) {
       return;
     }
     final reply = feedback.refutation?.reply;
@@ -1063,26 +1253,20 @@ class PuzzlesController extends Notifier<PuzzlesState> {
   }
 
   Future<void> showSolution() async {
-    if (state.isRushMode || state.status == PuzzleStatus.solved) return;
+    if (state.isRushMode ||
+        state.status == PuzzleStatus.solved ||
+        state.solutionRevealed) {
+      return;
+    }
     if (state.status == PuzzleStatus.wrong) retryAfterWrongMove();
     _helpedBonusPuzzleId = null;
-    var pos = state.position;
-    var cursor = state.moveCursor;
-    Move? last = state.lastMove;
-    while (cursor < state.currentPuzzle.movesUci.length) {
-      final m = Move.parse(state.currentPuzzle.movesUci[cursor]);
-      if (m == null || !pos.isLegal(m)) break;
-      final norm = _norm(pos, m);
-      pos = pos.playUnchecked(norm);
-      last = norm;
-      cursor++;
-    }
+    final token = ++_attemptToken;
+    final targetId = state.currentPuzzle.id;
     final wasMistakeAlreadyRecorded = state.madeMistakeInAttempt;
+    final settings = ref.read(settingsProvider);
+    final sound = ref.read(soundServiceProvider);
+
     state = state.copyWith(
-      position: pos,
-      moveCursor: cursor,
-      status: PuzzleStatus.solved,
-      lastMove: last,
       hintStep: 0,
       madeMistakeInAttempt: true,
       solutionRevealed: true,
@@ -1092,10 +1276,54 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     }
     if (state.isDailyPuzzle) {
       ref.read(dailyPuzzleProgressProvider.notifier).markDone(
-            state.currentPuzzle.id,
+            targetId,
             solvedCleanly: false,
             revealed: true,
           );
+    }
+
+    var pos = state.position;
+    var cursor = state.moveCursor;
+    final moves = state.currentPuzzle.movesUci;
+    if (cursor >= moves.length) {
+      state = state.copyWith(status: PuzzleStatus.solved);
+      return;
+    }
+
+    while (cursor < moves.length) {
+      if (_disposed ||
+          token != _attemptToken ||
+          state.currentPuzzle.id != targetId) {
+        return;
+      }
+      final m = Move.parse(moves[cursor]);
+      if (m == null || !pos.isLegal(m)) {
+        state = state.copyWith(
+          position: pos,
+          moveCursor: cursor,
+          status: PuzzleStatus.solved,
+        );
+        return;
+      }
+      final norm = _norm(pos, m);
+      pos = pos.playUnchecked(norm);
+      cursor++;
+      final isLast = cursor >= moves.length || pos.isCheckmate;
+      sound.play(
+        pos.isCheck ? ChessSoundType.check : ChessSoundType.move,
+        soundEnabled: settings.soundEnabled,
+        hapticsEnabled: settings.hapticsEnabled,
+      );
+      state = state.copyWith(
+        position: pos,
+        moveCursor: cursor,
+        lastMove: norm,
+        status: isLast ? PuzzleStatus.solved : PuzzleStatus.playing,
+      );
+      if (isLast) return;
+      await Future<void>.delayed(
+        Duration(milliseconds: isFlutterTestEnv ? 1 : 520),
+      );
     }
   }
 
@@ -1115,6 +1343,8 @@ class PuzzlesController extends Notifier<PuzzlesState> {
 
     final playedNorm = _norm(state.position, move);
     final nextAfterUser = state.position.playUnchecked(playedNorm);
+    final moveThinkDuration = DateTime.now().difference(_lastMovePromptAt);
+    _lastMovePromptAt = DateTime.now();
     final expectedRaw = Move.parse(
       state.currentPuzzle.movesUci[state.moveCursor],
     );
@@ -1130,6 +1360,11 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     final sound = ref.read(soundServiceProvider);
 
     if (!isCorrect) {
+      ref.read(impulseSessionProvider.notifier).recordMove(
+            thinkTime: moveThinkDuration,
+            wasMistake: true,
+            smartBrakeEnabled: settings.smartBrakeEnabled,
+          );
       sound.play(
         ChessSoundType.wrong,
         soundEnabled: settings.soundEnabled,
@@ -1158,11 +1393,17 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         return;
       }
 
+      cancelAutoAdvance();
+      _cancelStuckTimer();
+      final nextPlyAttempts = state.attemptsOnCurrentPly + 1;
       if (!state.madeMistakeInAttempt) {
         state = state.copyWith(madeMistakeInAttempt: true);
         _recordPuzzleResultOnce(solvedCleanly: false);
       }
-      state = state.copyWith(wrongMoves: state.wrongMoves + 1);
+      state = state.copyWith(
+        wrongMoves: state.wrongMoves + 1,
+        attemptsOnCurrentPly: nextPlyAttempts,
+      );
       if (!settings.puzzleRetryAfterMistake) {
         await showSolution();
         return;
@@ -1194,6 +1435,11 @@ class PuzzlesController extends Notifier<PuzzlesState> {
     }
 
     // Correct move!
+    ref.read(impulseSessionProvider.notifier).recordMove(
+          thinkTime: moveThinkDuration,
+          wasMistake: false,
+          smartBrakeEnabled: settings.smartBrakeEnabled,
+        );
     var nextCursor = state.moveCursor + 1;
     var currentPos = nextAfterUser;
     Move lastMove = playedNorm;
@@ -1263,8 +1509,11 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         moveCursor: nextCursor,
         status: PuzzleStatus.solved,
         hintStep: 0,
+        attemptsOnCurrentPly: 0,
+        clearStuckAssist: true,
         lastMove: lastMove,
       );
+      _cancelStuckTimer();
       if (state.isDailyPuzzle) {
         ref.read(dailyPuzzleProgressProvider.notifier).markDone(
               state.currentPuzzle.id,
@@ -1272,6 +1521,9 @@ class PuzzlesController extends Notifier<PuzzlesState> {
             );
       }
       _maybeSubmitDailyAttempt(clean);
+      if (clean && !state.isDailyPuzzle && !state.isRushMode) {
+        _scheduleAutoAdvance();
+      }
       return;
     }
 
@@ -1281,11 +1533,14 @@ class PuzzlesController extends Notifier<PuzzlesState> {
       soundEnabled: settings.soundEnabled,
       hapticsEnabled: settings.hapticsEnabled,
     );
+    _cancelStuckTimer();
     state = state.copyWith(
       position: currentPos,
       moveCursor: nextCursor,
       status: PuzzleStatus.playing,
       hintStep: 0,
+      attemptsOnCurrentPly: 0,
+      clearStuckAssist: true,
       lastMove: lastMove,
     );
 
@@ -1318,6 +1573,8 @@ class PuzzlesController extends Notifier<PuzzlesState> {
         moveCursor: nextCursor,
         lastMove: lastMove,
       );
+      _lastMovePromptAt = DateTime.now();
+      _scheduleStuckTimer();
     } else {
       // Malformed/illegal opponent reply in dataset — conclude puzzle cleanly.
       state = state.copyWith(
@@ -1403,3 +1660,15 @@ class PuzzlesController extends Notifier<PuzzlesState> {
 
 final puzzlesControllerProvider =
     NotifierProvider<PuzzlesController, PuzzlesState>(PuzzlesController.new);
+
+class _PuzzlesDirectStartNonceNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void trigger() => state++;
+}
+
+final puzzlesDirectStartNonceProvider =
+    NotifierProvider<_PuzzlesDirectStartNonceNotifier, int>(
+  _PuzzlesDirectStartNonceNotifier.new,
+);

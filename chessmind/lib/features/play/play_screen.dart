@@ -24,9 +24,11 @@ import '../../data/openings_data.dart';
 import '../account/auto_blunder_service.dart';
 import '../account/guided_coach_plan.dart';
 import '../review/game_review_service.dart';
+import '../review/story_review_extractor.dart';
 import '../train/ai_coach_sheet.dart';
 import '../train/mistake_flashcards_service.dart';
 import 'play_controller.dart';
+import 'shadow_self_bot_service.dart';
 import '../../core/audio/app_haptics.dart';
 
 class PlayScreen extends ConsumerStatefulWidget {
@@ -47,7 +49,21 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    ref.watch(
+      settingsProvider.select(
+        (st) => (
+          isArabic: st.isArabic,
+          coachEgyptian: st.coachEgyptian,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+          zenMode: st.zenMode,
+          playMode: st.playMode,
+          showEvalBarInPlay: st.showEvalBarInPlay,
+        ),
+      ),
+    );
+    final settings = ref.read(settingsProvider);
     final s = AppStrings.of(settings.isArabic);
     final play = ref.watch(playControllerProvider);
     final ctrl = ref.read(playControllerProvider.notifier);
@@ -263,8 +279,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               onTap: () => ref
                   .read(settingsProvider.notifier)
                   .setPlayMode(settings.isCoachingMode ? 'match' : 'coaching'),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(20),
@@ -298,24 +315,15 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
             ),
           ),
           IconButton(
-            visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            tooltip: isAr ? 'اسأل المدرب' : 'Ask Coach',
-            onPressed: openAiCoach,
-            icon: const Icon(Icons.auto_awesome_outlined),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             tooltip: s.newGame,
             onPressed: () => _openNewGameSheet(context, play, ctrl, s, isAr),
             icon: const Icon(Icons.add_circle_outline_rounded),
           ),
           PopupMenuButton<String>(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             tooltip: isAr ? 'خيارات أخرى' : 'Other options',
             icon: const Icon(Icons.more_horiz_rounded),
             onSelected: (choice) {
@@ -455,7 +463,7 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               reservedHorizontal: isSplit ? (24 + evalReserve) : evalReserve,
               reservedVertical: detectedOpening != null ? 228 : 196,
               maxPhoneSize: 540,
-              maxTabletSize: 680,
+              maxTabletSize: 740,
             );
 
             Widget buildBoardArea([double? fitSize]) {
@@ -586,7 +594,10 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                         ? () {
                             ref
                                 .read(reviewControllerProvider.notifier)
-                                .analyzePgn(play.pgnString());
+                                .analyzePgn(
+                                  play.pgnString(),
+                                  userSide: play.playerSide,
+                                );
                             context.go('/games');
                           }
                         : (play.history.isNotEmpty ? ctrl.resign : null),
@@ -624,7 +635,8 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                             const SizedBox(height: 8),
                             buildCoachCard()!,
                           ],
-                          if (!settings.zenMode) ...[
+                          if (!settings.zenMode &&
+                              (play.history.isEmpty || play.isGameOver)) ...[
                             const SizedBox(height: 8),
                             _PlayModeSwitcher(
                               isAr: isAr,
@@ -726,35 +738,39 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                                 ),
                           ),
                         )
-                      : ListView.builder(
-                          controller: _movesScroll,
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          itemCount: play.history.length,
-                          itemBuilder: (context, idx) {
-                            final rec = play.history[idx];
-                            final selected = play.viewPly == idx + 1;
-                            final moveNum =
-                                idx.isEven ? '${(idx ~/ 2) + 1}. ' : '';
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
-                              ),
-                              child: ChoiceChip(
-                                label: Text(
-                                  '$moveNum${rec.san}',
-                                  style: const TextStyle(fontSize: 12),
+                      : Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: ListView.builder(
+                            controller: _movesScroll,
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            itemCount: play.history.length,
+                            itemBuilder: (context, idx) {
+                              final rec = play.history[idx];
+                              final selected = play.viewPly == idx + 1;
+                              final moveNum =
+                                  idx.isEven ? '${(idx ~/ 2) + 1}. ' : '';
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
                                 ),
-                                selected: selected,
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) => ctrl.jumpToPly(idx + 1),
-                              ),
-                            );
-                          },
+                                child: ChoiceChip(
+                                  label: Text(
+                                    '$moveNum${rec.san}',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  selected: selected,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) => ctrl.jumpToPly(idx + 1),
+                                ),
+                              );
+                            },
+                          ),
                         ),
                 ),
                 const SizedBox(height: 6),
-                if (!settings.zenMode)
+                if (!settings.zenMode &&
+                    (play.history.isEmpty || play.isGameOver))
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
                     child: _PlayModeSwitcher(
@@ -769,39 +785,43 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
                     child: buildCoachCard()!,
                   ),
-                // Top Player Bar
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: buildTopStrip(),
-                ),
-                const SizedBox(height: 6),
-                // Board + optional slim Eval Bar
-                // Fit the board to the space actually left (coach card, opening
-                // pill and move strip vary in height); an oversized board would
-                // be clipped while pieces keep the bigger grid.
+                // Player strips hug the board cleanly without wide tablet voids.
                 Expanded(
                   child: LayoutBuilder(
-                    builder: (context, area) => Center(
-                      child: buildBoardArea(
-                        math.max(
-                          120.0,
+                    builder: (context, area) {
+                      const stripReserve = 104.0;
+                      final fitSize = math.max(
+                        120.0,
+                        math.min(
+                          boardSizeRaw,
                           math.min(
-                            boardSizeRaw,
-                            math.min(
-                              area.maxHeight,
-                              area.maxWidth - evalReserve,
-                            ),
+                            area.maxHeight - stripReserve,
+                            area.maxWidth - evalReserve,
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
+                              child: buildTopStrip(),
+                            ),
+                            const SizedBox(height: 6),
+                            buildBoardArea(fitSize),
+                            const SizedBox(height: 6),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
+                              child: buildBottomStrip(),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                ),
-                const SizedBox(height: 6),
-                // Bottom Player Bar
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: buildBottomStrip(),
                 ),
                 const SizedBox(height: 6),
                 // Action toolbar
@@ -972,6 +992,41 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
   ) {
     final autoCoach = ref.read(settingsProvider).autoCoachEnabled;
     final isAr = ref.read(settingsProvider).isArabic;
+    final report = play.instantReport;
+    final userAcc = report == null
+        ? null
+        : (play.playerSide == Side.white
+                ? report.whiteAccuracy
+                : report.blackAccuracy)
+            .round();
+    GameHighlight? keyHighlight;
+    AnalyzedMove? bestMove;
+    if (report != null) {
+      for (final h in report.highlights) {
+        if (h.kind == GameHighlightKind.decisiveBlunder ||
+            h.kind == GameHighlightKind.turningPoint) {
+          keyHighlight = h;
+          break;
+        }
+      }
+      keyHighlight ??= report.highlights.isNotEmpty ? report.highlights.first : null;
+      for (final m in report.moves) {
+        if (m.moverSide != play.playerSide) continue;
+        if (m.classification == MoveClassification.brilliant ||
+            m.classification == MoveClassification.great ||
+            m.classification == MoveClassification.best) {
+          bestMove = m;
+          if (m.classification != MoveClassification.best) break;
+        }
+      }
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final stripBg = isDark
+        ? AppColors.darkSurfaceElevated
+        : AppColors.lightSurfaceElevated;
+    final stripBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final pgn = play.pgnString();
+
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -984,10 +1039,155 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('${s.movesLabel}: ${play.history.length}'),
-            if (autoCoach) ...[
+            if (report != null && userAcc != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const ValueKey('post_game_instant_summary_strip'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: stripBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: stripBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            isAr ? 'الدقة: $userAcc%' : 'Accuracy: $userAcc%',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                        if (bestMove != null)
+                          Text(
+                            isAr
+                                ? 'أفضل نقلة: \u2066${bestMove.san}\u2069'
+                                : 'Best: ${bestMove.san}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.emeraldText(isDark),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (keyHighlight != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '${keyHighlight.title(isAr)}: ${keyHighlight.subtitle(isAr)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(ctx).hintColor,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              ref
+                                  .read(reviewControllerProvider.notifier)
+                                  .analyzePgn(
+                                    pgn,
+                                    initialPly: keyHighlight!.ply,
+                                    userSide: play.playerSide,
+                                  );
+                              context.go('/games');
+                            },
+                            icon: const Icon(Icons.replay_rounded, size: 16),
+                            label: Text(
+                              isAr ? 'أعد لعب هذه اللحظة' : 'Replay Turning Point',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          TextButton.icon(
+                            key: const ValueKey('review_story_mode_btn'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              minimumSize: const Size(0, 48),
+                            ),
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              ref
+                                  .read(reviewStoryAutoStartProvider.notifier)
+                                  .request();
+                              ref
+                                  .read(reviewControllerProvider.notifier)
+                                  .analyzePgn(
+                                    pgn,
+                                    userSide: play.playerSide,
+                                  );
+                              context.go('/games');
+                            },
+                            icon: const Icon(Icons.auto_stories_rounded, size: 16),
+                            label: Text(
+                              isAr ? 'سيرة المباراة (30 ث)' : '30s Story Review',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          key: const ValueKey('review_story_mode_btn'),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            minimumSize: const Size(0, 48),
+                          ),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            ref
+                                .read(reviewStoryAutoStartProvider.notifier)
+                                .request();
+                            ref
+                                .read(reviewControllerProvider.notifier)
+                                .analyzePgn(
+                                  pgn,
+                                  userSide: play.playerSide,
+                                );
+                            context.go('/games');
+                          },
+                          icon: const Icon(Icons.auto_stories_rounded, size: 16),
+                          label: Text(
+                            isAr ? 'سيرة المباراة (30 ث)' : '30s Story Review',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ] else if (autoCoach) ...[
               const SizedBox(height: 8),
               Text(
                 isAr
@@ -1015,14 +1215,16 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
               Navigator.of(ctx).pop();
               ref
                   .read(reviewControllerProvider.notifier)
-                  .analyzePgn(play.pgnString());
+                  .analyzePgn(pgn, userSide: play.playerSide);
               context.go('/games');
             },
             icon: const Icon(Icons.analytics_outlined),
             label: Text(
-              autoCoach
-                  ? (isAr ? 'ابدأ المراجعة الآن' : 'Start Auto Review')
-                  : s.reviewGame,
+              report != null
+                  ? (isAr ? 'عرض التحليل الكامل' : 'View Full Review')
+                  : (autoCoach
+                      ? (isAr ? 'ابدأ المراجعة الآن' : 'Start Auto Review')
+                      : s.reviewGame),
             ),
           ),
         ],
@@ -1047,12 +1249,25 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
 
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: SingleChildScrollView(
+        builder: (ctx, setSheetState) => SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
+            ),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                4,
+                20,
+                24 + MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1145,15 +1360,29 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                   ),
                   const SizedBox(height: 8),
                   SizedBox(
-                    height: 120,
+                    height: (136.0 *
+                            MediaQuery.textScalerOf(ctx).scale(1.0))
+                        .clamp(136.0, 210.0),
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      itemCount: kBotLevels.length,
+                      itemCount: kBotLevels.length + 1,
                       separatorBuilder: (_, _) => const SizedBox(width: 8),
                       itemBuilder: (_, idx) {
-                        final bot = kBotLevels[idx];
+                        final isShadow = idx == 0;
+                        final bot = isShadow ? kShadowSelfBot : kBotLevels[idx - 1];
                         final selected = bot.id == selectedBot.id;
+                        final isDarkSheet =
+                            Theme.of(ctx).brightness == Brightness.dark;
+                        final shadowBg = isDarkSheet
+                            ? AppColors.darkSurfaceElevated
+                            : AppColors.lightSurfaceElevated;
+                        final shadowBorder = isDarkSheet
+                            ? AppColors.darkBorder
+                            : AppColors.lightBorder;
                         return InkWell(
+                          key: isShadow
+                              ? const ValueKey('bot_shadow_self_card')
+                              : null,
                           borderRadius: BorderRadius.circular(14),
                           onTap: () => setSheetState(() => selectedBot = bot),
                           child: Container(
@@ -1166,11 +1395,15 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                                       .colorScheme
                                       .primary
                                       .withValues(alpha: 0.14)
-                                  : Theme.of(ctx).colorScheme.surface,
+                                  : (isShadow
+                                      ? shadowBg
+                                      : Theme.of(ctx).colorScheme.surface),
                               border: Border.all(
                                 color: selected
                                     ? Theme.of(ctx).colorScheme.primary
-                                    : Theme.of(ctx).dividerColor,
+                                    : (isShadow
+                                        ? shadowBorder
+                                        : Theme.of(ctx).dividerColor),
                                 width: selected ? 1.8 : 1,
                               ),
                             ),
@@ -1183,15 +1416,24 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: AppColors.amber.withValues(alpha: 0.18),
+                                    color: isShadow
+                                        ? Theme.of(ctx)
+                                            .colorScheme
+                                            .primary
+                                            .withValues(alpha: 0.12)
+                                        : AppColors.amber.withValues(alpha: 0.18),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    'Elo ${bot.elo}',
-                                    style: const TextStyle(
+                                    isShadow
+                                        ? (isAr ? 'مخصّص لك' : 'Shadow')
+                                        : 'Elo ${bot.elo}',
+                                    style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.amber,
+                                      color: isShadow
+                                          ? Theme.of(ctx).colorScheme.primary
+                                          : AppColors.amber,
                                     ),
                                   ),
                                 ),
@@ -1223,26 +1465,30 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
                 const SizedBox(height: 16),
                 Text(s.timeControl, style: Theme.of(ctx).textTheme.labelLarge),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: TimeControlOption.values.map((opt) {
-                    final iconData = switch (opt.category) {
-                      'bullet' => Icons.flash_on_rounded,
-                      'blitz' => Icons.bolt_rounded,
-                      'rapid' => Icons.schedule_rounded,
-                      _ => Icons.all_inclusive_rounded,
-                    };
-                    final title = opt == TimeControlOption.unlimited
-                        ? s.unlimited
-                        : '${opt.categoryLabel(isAr).split(' ').first} ${opt.labelEn}';
-                    return ChoiceChip(
-                      avatar: Icon(iconData, size: 15),
-                      label: Text(title),
-                      selected: tc == opt,
-                      onSelected: (_) => setSheetState(() => tc = opt),
-                    );
-                  }).toList(),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: TimeControlOption.values.map((opt) {
+                      final iconData = switch (opt.category) {
+                        'bullet' => Icons.flash_on_rounded,
+                        'blitz' => Icons.bolt_rounded,
+                        'rapid' => Icons.schedule_rounded,
+                        _ => Icons.all_inclusive_rounded,
+                      };
+                      final label = opt == TimeControlOption.unlimited
+                          ? s.unlimited
+                          : '${opt.categoryLabel(isAr).split(' ').first} ${AppStrings.bidiLtr(opt.labelEn)}';
+                      return Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 8),
+                        child: ChoiceChip(
+                          avatar: Icon(iconData, size: 15),
+                          label: Text(label),
+                          selected: tc == opt,
+                          onSelected: (_) => setSheetState(() => tc = opt),
+                        ),
+                      );
+                    }).toList(),
+                  ),
                 ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
@@ -1294,7 +1540,9 @@ class _PlayScreenState extends ConsumerState<PlayScreen> {
           ),
         ),
       ),
-    );
+    ),
+  ),
+);
   }
 }
 
@@ -1488,6 +1736,12 @@ class _LiveCoachBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(
+      settingsProvider.select(
+        (st) => (locale: st.locale, coachEgyptian: st.coachEgyptian),
+      ),
+    );
+    final coachSettings = ref.read(settingsProvider);
     final isBad = feedback.classification == 'blunder' ||
         feedback.classification == 'mistake' ||
         feedback.classification == 'inaccuracy';
@@ -1508,16 +1762,15 @@ class _LiveCoachBanner extends ConsumerWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              feedback.messageFor(ref.watch(settingsProvider)),
+              feedback.messageFor(coachSettings),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
           ),
           IconButton(
-            visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             tooltip: isAr ? 'استماع للشرح' : 'Listen',
             onPressed: () {
               ref.read(voiceCoachProvider).speak(
@@ -1528,12 +1781,11 @@ class _LiveCoachBanner extends ConsumerWidget {
             icon: Icon(Icons.volume_up_rounded, size: 18, color: accent),
           ),
           if (onToggleWhy != null) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             TextButton(
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                minimumSize: const Size(48, 48),
               ),
               onPressed: onToggleWhy,
               child: Text(
@@ -1732,27 +1984,31 @@ class _OpeningPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final muted = Theme.of(context).hintColor;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.sky.withValues(alpha: 0.14),
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.sky.withValues(alpha: 0.35)),
+        border: Border.all(
+          color: Theme.of(context).dividerColor.withValues(alpha: 0.7),
+          width: 0.8,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.menu_book_rounded, size: 14, color: AppColors.sky),
+          Icon(Icons.menu_book_rounded, size: 13.5, color: muted),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              '${opening.eco} • ${opening.name(isAr)}',
+              opening.name(isAr),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.sky,
+                fontWeight: FontWeight.w600,
+                color: muted,
               ),
             ),
           ),

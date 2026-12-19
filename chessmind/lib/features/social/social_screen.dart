@@ -292,9 +292,44 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
               if (social.errorMessage != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  child: LotusFeedbackBanner(
-                    isSuccess: false,
-                    text: social.errorMessage!,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.coral.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.coral.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.cloud_off_rounded,
+                          size: 18,
+                          color: AppColors.coral,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isAr
+                                ? 'تعذّر الاتصال بخادم المجتمع حالياً. تحقق من الاتصال وحاول مجدداً.'
+                                : 'Could not reach the community server. Check your connection and retry.',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.coral,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: social.isLoading ? null : ctrl.loadAll,
+                          child: Text(isAr ? 'إعادة المحاولة' : 'Retry'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               Expanded(
@@ -640,9 +675,29 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Text(
-                  isAr ? 'لا توجد نتائج مصنفة بعد.' : 'No ranked players yet.',
-                  style: TextStyle(color: muted),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      social.errorMessage != null
+                          ? (isAr
+                              ? 'تعذّر تحميل المتصدرين بسبب عدم الاتصال بالسيرفر.'
+                              : 'Could not load leaderboards while offline.')
+                          : (isAr
+                              ? 'لا توجد نتائج مصنفة بعد.'
+                              : 'No ranked players yet.'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: muted),
+                    ),
+                    if (social.errorMessage != null) ...[
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: social.isLoading ? null : ctrl.loadAll,
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: Text(isAr ? 'إعادة المحاولة' : 'Retry'),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -813,11 +868,29 @@ class _SocialScreenState extends ConsumerState<SocialScreen> {
         const SizedBox(height: 14),
         if (social.clubs.isEmpty)
           LotusElevatedCard(
-            child: Text(
-              isAr
-                  ? 'لا توجد أندية عامة بعد — كن أول من ينشئ نادياً!'
-                  : 'No clubs yet — be the first to start one!',
-              style: TextStyle(color: muted),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  social.errorMessage != null
+                      ? (isAr
+                          ? 'تعذّر تحميل الأندية بسبب عدم الاتصال بالسيرفر.'
+                          : 'Could not load clubs while offline.')
+                      : (isAr
+                          ? 'لا توجد أندية عامة بعد — كن أول من ينشئ نادياً!'
+                          : 'No clubs yet — be the first to start one!'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: muted),
+                ),
+                if (social.errorMessage != null) ...[
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: social.isLoading ? null : ctrl.loadAll,
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: Text(isAr ? 'إعادة المحاولة' : 'Retry'),
+                  ),
+                ],
+              ],
             ),
           )
         else

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/chessmind_api_client.dart';
 import '../../core/storage/app_storage.dart';
@@ -113,7 +114,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             : await svc.fetchChessComGames(verified.username, maxGames: 50);
       } catch (_) {
         gamesImportWarning = isAr
-            ? 'تم ربط الحساب (${verified.username}) لكن تعذّر سحب المباريات الآن (حد المعدل أو الشبكة) — سنحاول المزامنة لاحقاً.'
+            ? 'تم ربط الحساب (${verified.username}) لكن تعذّر سحب المباريات الآن (ضعف الاتصال المؤقت) — سنحاول المزامنة لاحقاً.'
             : 'Linked ${verified.username}, but recent games could not be fetched right now (rate limit or network) — we will sync later.';
       }
 
@@ -130,6 +131,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             maxCards: 6,
             maxGamesToScan: math.min(savedBatch.length, 10),
           );
+          if (!mounted) return;
           statsCtrl.upsertMistakeCardsBatch(cards);
           final digest = AutoBlunderExtractor.buildStudyDigest(
             analyzedGames: savedBatch,
@@ -538,33 +540,35 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
           ),
         ],
-        const SizedBox(height: 120),
+        const SizedBox(height: 28),
         FilledButton(
           key: const ValueKey('onboarding_primary'),
-          onPressed: _busy
+          onPressed: (_busy || !hasTypedHandle)
               ? null
-              : () {
-                  if (hasTypedHandle) {
-                    _linkOnlineHandle(isAr);
-                  } else {
-                    setState(() {
-                      _statusMessage = null;
-                      _isError = false;
-                      _step = 3;
-                    });
-                  }
-                },
+              : () => _linkOnlineHandle(isAr),
           child: _busy
               ? const SizedBox(
                   width: 18,
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text(
-                  hasTypedHandle
-                      ? (isAr ? 'متابعة' : 'Continue')
-                      : (isAr ? 'لا أملك حساباً' : 'I don\u2019t have an account'),
-                ),
+              : Text(isAr ? 'متابعة' : 'Continue'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton(
+          key: const ValueKey('onboarding_skip_no_account'),
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                    _statusMessage = null;
+                    _isError = false;
+                    _step = 3;
+                  }),
+          child: Text(
+            isAr
+                ? 'تخطي والبدء بدون ربط حساب'
+                : 'Skip & start without linking',
+          ),
         ),
         const SizedBox(height: 10),
         Center(
@@ -724,19 +728,49 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           child: Column(
             children: [
               if (profile != null) ...[
-                CircleAvatar(
-                  radius: 26,
-                  backgroundColor: isDark
-                      ? AppColors.darkSurfaceElevated
-                      : AppColors.lightSurfaceElevated,
-                  backgroundImage: (profile.avatarUrl != null &&
-                          profile.avatarUrl!.isNotEmpty)
-                      ? NetworkImage(profile.avatarUrl!)
-                      : null,
-                  child: (profile.avatarUrl == null ||
-                          profile.avatarUrl!.isEmpty)
-                      ? const Icon(Icons.person_rounded, size: 26)
-                      : null,
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isDark
+                        ? AppColors.darkSurfaceElevated
+                        : AppColors.lightSurfaceElevated,
+                    border: Border.all(
+                      color: AppColors.emerald.withValues(alpha: 0.35),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: ClipOval(
+                    child: (profile.avatarUrl != null &&
+                            profile.avatarUrl!.isNotEmpty)
+                        ? Image.network(
+                            profile.avatarUrl!,
+                            width: 56,
+                            height: 56,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Icon(
+                              Icons.person_rounded,
+                              size: 28,
+                              color: AppColors.emerald,
+                            ),
+                            loadingBuilder: (_, child, progress) =>
+                                progress == null
+                                    ? child
+                                    : const Center(
+                                        child: Icon(
+                                          Icons.person_rounded,
+                                          size: 26,
+                                          color: AppColors.emerald,
+                                        ),
+                                      ),
+                          )
+                        : const Icon(
+                            Icons.person_rounded,
+                            size: 28,
+                            color: AppColors.emerald,
+                          ),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -941,6 +975,50 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
         ),
         const SizedBox(height: 20),
+        if (_statusMessage != null && _statusMessage!.trim().isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: (_isError ? AppColors.coral : AppColors.amber)
+                  .withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: (_isError ? AppColors.coral : AppColors.amber)
+                    .withValues(alpha: 0.35),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _statusMessage!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: _isError ? AppColors.coral : null,
+                  ),
+                ),
+                if (profile != null &&
+                    _importedGamesCount == 0 &&
+                    (summary?.totalGames ?? 0) == 0) ...[
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    key: const ValueKey('onboarding_retry_games_import'),
+                    onPressed: _busy ? null : () => _linkOnlineHandle(isAr),
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: Text(
+                      isAr
+                          ? 'إعادة محاولة سحب المباريات'
+                          : 'Retry Fetching Games',
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         FilledButton.icon(
           onPressed: _busy ? null : _continueAsGuest,
           icon: _busy
@@ -967,22 +1045,23 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           const SizedBox(height: 6),
         ],
-        TextButton(
-          onPressed: _busy
-              ? null
-              : () => setState(() {
-                    _statusMessage = null;
-                    _isLoginTab = false;
-                    _stepBeforeAuth = 1;
-                    _step = 2;
-                  }),
-          child: Text(
-            isAr
-                ? 'أو احفظ تقدمك عبر الأجهزة ببريد إلكتروني (اختياري)'
-                : 'Or save progress across devices with Email (optional)',
-            style: TextStyle(fontSize: 12.5, color: muted),
+        if (!settings.isRegisteredAccount)
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                      _statusMessage = null;
+                      _isLoginTab = false;
+                      _stepBeforeAuth = 1;
+                      _step = 2;
+                    }),
+            child: Text(
+              isAr
+                  ? 'أو احفظ تقدمك عبر الأجهزة ببريد إلكتروني (اختياري)'
+                  : 'Or save progress across devices with Email (optional)',
+              style: TextStyle(fontSize: 12.5, color: muted),
+            ),
           ),
-        ),
       ],
     );
   }
@@ -1157,7 +1236,10 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
   final _passCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _recoveryCtrl = TextEditingController();
-  bool _busy = false;
+  bool _syncing = false;
+  bool _loggingOut = false;
+  bool _submitting = false;
+  bool get _busy => _syncing || _loggingOut || _submitting;
   String? _error;
 
   @override
@@ -1172,10 +1254,10 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
   static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
   Future<void> _syncNow(bool isAr) async {
-    setState(() => _busy = true);
+    setState(() => _syncing = true);
     final res = await ref.read(userStatsProvider.notifier).syncNow();
     if (!mounted) return;
-    setState(() => _busy = false);
+    setState(() => _syncing = false);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -1218,7 +1300,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
+    setState(() => _loggingOut = true);
     final ok = await ref.read(userStatsProvider.notifier).deleteAccountAndData();
     if (!mounted) return;
     if (ok) {
@@ -1226,7 +1308,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
       // account identity that lives in settings (name, linked usernames).
       ref.read(settingsProvider.notifier).clearAccountIdentity();
     }
-    setState(() => _busy = false);
+    setState(() => _loggingOut = false);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -1280,7 +1362,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
     }
 
     setState(() {
-      _busy = true;
+      _submitting = true;
       _error = null;
     });
     final statsCtrl = ref.read(userStatsProvider.notifier);
@@ -1305,7 +1387,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
     }
 
     if (!mounted) return;
-    setState(() => _busy = false);
+    setState(() => _submitting = false);
 
     if (!res.success || res.data == null) {
       setState(
@@ -1435,7 +1517,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                 FilledButton.icon(
                   key: const ValueKey('account_sync_now'),
                   onPressed: _busy ? null : () => _syncNow(isAr),
-                  icon: _busy
+                  icon: _syncing
                       ? const SizedBox(
                           width: 16,
                           height: 16,
@@ -1453,12 +1535,12 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                   onPressed: _busy
                       ? null
                       : () async {
-                          setState(() => _busy = true);
+                          setState(() => _loggingOut = true);
                           await ref
                               .read(userStatsProvider.notifier)
                               .logoutAccount();
                           if (!mounted) return;
-                          setState(() => _busy = false);
+                          setState(() => _loggingOut = false);
                           ScaffoldMessenger.of(this.context).showSnackBar(
                             SnackBar(
                               content: Text(
@@ -1469,8 +1551,35 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                             ),
                           );
                         },
-                  icon: const Icon(Icons.logout_rounded),
+                  icon: _loggingOut
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.logout_rounded),
                   label: Text(isAr ? 'تسجيل الخروج' : 'Sign Out'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('account_switch_user'),
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          setState(() => _loggingOut = true);
+                          await ref
+                              .read(userStatsProvider.notifier)
+                              .logoutAccount(clearLocalData: true);
+                          if (!mounted) return;
+                          setState(() => _loggingOut = false);
+                          this.context.go('/onboarding');
+                        },
+                  icon: const Icon(Icons.switch_account_outlined, size: 19),
+                  label: Text(
+                    isAr
+                        ? 'تبديل المستخدم (حساب جديد على هذا الجهاز)'
+                        : 'Switch User (Fresh Device Profile)',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextButton.icon(
@@ -1554,7 +1663,7 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                       const SizedBox(height: 16),
                       FilledButton.icon(
                         onPressed: _busy ? null : () => _submit(isAr),
-                        icon: _busy
+                        icon: _submitting
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
@@ -1594,6 +1703,20 @@ class _AccountAuthScreenState extends ConsumerState<AccountAuthScreen> {
                         ),
                       ),
                       ],
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: () => launchUrl(
+                          Uri.parse('https://chess.digitbox.tech/privacy'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        child: Text(
+                          isAr ? 'سياسة الخصوصية وحذف الحساب' : 'Privacy Policy & Account Deletion',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).hintColor,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),

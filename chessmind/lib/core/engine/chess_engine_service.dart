@@ -6,6 +6,7 @@ import 'package:dartchess/dartchess.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../config/app_edition.dart';
 import '../native/chessmind_rust_bridge.dart';
 import '../network/chessmind_api_client.dart';
 import '../platform/platform_compat.dart';
@@ -343,6 +344,15 @@ extension ChessEnginePriorityExt on ChessEngineService {
         priority: priority,
       );
     }
+    if (self is HybridChessEngineService) {
+      return self.evaluatePrioritized(
+        fen,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: priority,
+      );
+    }
     return evaluate(
       fen,
       depth: depth,
@@ -361,6 +371,16 @@ extension ChessEnginePriorityExt on ChessEngineService {
   }) {
     final self = this;
     if (self is StockfishEngineService) {
+      return self.evaluateMultiPvPrioritized(
+        fen,
+        multiPv: multiPv,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: priority,
+      );
+    }
+    if (self is HybridChessEngineService) {
       return self.evaluateMultiPvPrioritized(
         fen,
         multiPv: multiPv,
@@ -449,9 +469,17 @@ String? _selectHumanBoltzmannMove(
   return filtered.last.uci;
 }
 
-/// Pure Dart Alpha-Beta + MVV-LVA + Quiescence engine (Isolate-backed fallback & test engine).
+/// Pure Dart Alpha-Beta + Transposition Table + Iterative Deepening + Killers
+/// + MVV-LVA + Quiescence engine (32-bit safe for Native, JS & Wasm).
 class LocalDartEngineService implements ChessEngineService {
   static const int _maxCacheEntries = 512;
+  static const int _ttSize = 32768; // 2^15
+  static const int _ttMask = _ttSize - 1;
+  static const int _ttExact = 0;
+  static const int _ttLower = 1;
+  static const int _ttUpper = 2;
+  static const int _maxKillerPlies = 16;
+
   final LinkedHashMap<String, EngineEvaluation> _evalCache =
       LinkedHashMap<String, EngineEvaluation>();
   final LinkedHashMap<String, List<EnginePvLine>> _multiPvCache =
@@ -488,14 +516,21 @@ class LocalDartEngineService implements ChessEngineService {
       _evalCache[key] = cached;
       return cached;
     }
-    final cappedDepth = depth.clamp(1, 4);
+    final cappedDepth = depth.clamp(1, 6);
     final result = kIsWeb
-        ? _searchBest(fen, cappedDepth, randomFactor: 0, isChess960: isChess960)
+        ? _searchBest(
+            fen,
+            cappedDepth,
+            randomFactor: 0,
+            moveTimeMs: moveTimeMs,
+            isChess960: isChess960,
+          )
         : await runCompute(
             () => _searchBest(
               fen,
               cappedDepth,
               randomFactor: 0,
+              moveTimeMs: moveTimeMs,
               isChess960: isChess960,
             ),
           );
@@ -518,14 +553,21 @@ class LocalDartEngineService implements ChessEngineService {
       _multiPvCache[key] = cached;
       return cached;
     }
-    final cappedDepth = depth.clamp(1, 4);
+    final cappedDepth = depth.clamp(1, 6);
     final result = kIsWeb
-        ? _searchMultiPv(fen, cappedDepth, clampedMultiPv, isChess960: isChess960)
+        ? _searchMultiPv(
+            fen,
+            cappedDepth,
+            clampedMultiPv,
+            moveTimeMs: moveTimeMs,
+            isChess960: isChess960,
+          )
         : await runCompute(
             () => _searchMultiPv(
               fen,
               cappedDepth,
               clampedMultiPv,
+              moveTimeMs: moveTimeMs,
               isChess960: isChess960,
             ),
           );
@@ -539,19 +581,25 @@ class LocalDartEngineService implements ChessEngineService {
     BotLevel bot, {
     bool isChess960 = false,
   }) async {
-    final searchDepth = (bot.elo >= 1600) ? 3 : (bot.elo >= 1000 ? 2 : 1);
+    final searchDepth = (bot.elo >= 1600) ? 4 : (bot.elo >= 1000 ? 3 : 2);
     if (bot.elo < 2000) {
       final lines = await evaluateMultiPv(
         fen,
         multiPv: 4,
         depth: searchDepth,
+        moveTimeMs: bot.moveTimeMs.clamp(25, 90),
         isChess960: isChess960,
       );
       if (lines.isEmpty) return null;
       final Position pos = Chess.fromSetup(Setup.parseFen(fen));
       return _selectHumanBoltzmannMove(lines, pos.turn, bot);
     }
-    final eval = await evaluate(fen, depth: searchDepth, isChess960: isChess960);
+    final eval = await evaluate(
+      fen,
+      depth: searchDepth,
+      moveTimeMs: bot.moveTimeMs.clamp(40, 120),
+      isChess960: isChess960,
+    );
     return eval.bestMoveUci;
   }
 
@@ -564,10 +612,26 @@ class LocalDartEngineService implements ChessEngineService {
     _multiPvCache.clear();
   }
 
+  /// Fast 32-bit FNV-1a hash on fen4 (strictly 32-bit safe for JS/Wasm).
+  static int _hashFen4(String fen) {
+    final parts = fen.split(' ');
+    final limit = parts.length >= 4
+        ? parts[0].length + parts[1].length + parts[2].length + parts[3].length + 3
+        : fen.length;
+    final end = limit < fen.length ? limit : fen.length;
+    var h = 0x811c9dc5;
+    for (var i = 0; i < end; i++) {
+      h = (h ^ fen.codeUnitAt(i)) & 0xffffffff;
+      h = (h * 0x01000193) & 0xffffffff;
+    }
+    return h;
+  }
+
   static List<EnginePvLine> _searchMultiPv(
     String fen,
     int depth,
     int multiPv, {
+    int? moveTimeMs,
     bool isChess960 = false,
   }) {
     final Position pos = Chess.fromSetup(Setup.parseFen(fen));
@@ -580,20 +644,40 @@ class LocalDartEngineService implements ChessEngineService {
       return const [];
     }
 
+    final ctx = _LocalSearchContext(
+      deadlineMs: moveTimeMs != null && moveTimeMs > 0 ? moveTimeMs : null,
+    );
     final whiteTurn = pos.turn == Side.white;
-    final scored = <({Move move, int sideScore})>[];
-    for (final move in moves) {
-      final Position next = pos.playUnchecked(move);
-      final sideScore = -_negamax(next, depth - 1, -100000, 100000, 1);
-      scored.add((move: move, sideScore: sideScore));
+    var completedDepth = 0;
+    var lastScored = <({Move move, int sideScore})>[];
+    var ordering = List<Move>.of(moves);
+
+    for (var d = 1; d <= depth; d++) {
+      ctx.allowAbort = d > 3;
+      if (d > 3 && ctx.isTimeUp()) break;
+      final iterScored = <({Move move, int sideScore})>[];
+      var aborted = false;
+      for (final move in ordering) {
+        final next = pos.playUnchecked(move);
+        final sideScore = -_negamax(next, d - 1, -100000, 100000, 1, ctx);
+        if (d > 3 && ctx.aborted) {
+          aborted = true;
+          break;
+        }
+        iterScored.add((move: move, sideScore: sideScore));
+      }
+      if (aborted) break;
+      iterScored.sort((a, b) => b.sideScore.compareTo(a.sideScore));
+      lastScored = iterScored;
+      ordering = iterScored.map((e) => e.move).toList(growable: false);
+      completedDepth = d;
     }
 
-    // Sort descending from side-to-move's perspective, then normalize to White.
-    scored.sort((a, b) => b.sideScore.compareTo(a.sideScore));
-    final count = math.min(multiPv, scored.length);
+    if (lastScored.isEmpty) return const [];
+    final count = math.min(multiPv, lastScored.length);
     final lines = <EnginePvLine>[];
     for (var i = 0; i < count; i++) {
-      final entry = scored[i];
+      final entry = lastScored[i];
       final whiteScore = whiteTurn ? entry.sideScore : -entry.sideScore;
       int? mateIn;
       int? cp = whiteScore;
@@ -617,7 +701,7 @@ class LocalDartEngineService implements ChessEngineService {
           centipawns: cp,
           mateIn: mateIn,
           pv: [outUci],
-          depth: depth,
+          depth: completedDepth,
         ),
       );
     }
@@ -628,6 +712,7 @@ class LocalDartEngineService implements ChessEngineService {
     String fen,
     int depth, {
     required int randomFactor,
+    int? moveTimeMs,
     bool isChess960 = false,
   }) {
     final pos = Chess.fromSetup(Setup.parseFen(fen));
@@ -642,42 +727,60 @@ class LocalDartEngineService implements ChessEngineService {
       return EngineEvaluation(centipawns: 0, depth: depth);
     }
 
-    final moves = _orderedMoves(pos);
-    if (moves.isEmpty) {
+    final baseMoves = _orderedMoves(pos);
+    if (baseMoves.isEmpty) {
       return EngineEvaluation(centipawns: 0, depth: depth);
     }
 
+    final ctx = _LocalSearchContext(
+      deadlineMs: moveTimeMs != null && moveTimeMs > 0 ? moveTimeMs : null,
+    );
     final rng = math.Random();
     final whiteTurn = pos.turn == Side.white;
-    var bestMove = moves.first;
-    var bestWhiteCp = whiteTurn ? -999999 : 999999;
-
-    // Score from side-to-move perspective via negamax, then normalize to White.
-    var alpha = -100000;
-    const beta = 100000;
+    var bestMove = baseMoves.first;
     var bestSideScore = -100000;
+    var completedDepth = 0;
+    var ordering = List<Move>.of(baseMoves);
 
-    final scored = <({Move move, int score})>[];
-    for (final move in moves) {
-      final next = pos.playUnchecked(move);
-      final score = -_negamax(next, depth - 1, -beta, -alpha, 1);
-      final jitter = randomFactor > 0 ? rng.nextInt(randomFactor) - (randomFactor ~/ 2) : 0;
-      final adjusted = score + jitter;
-      scored.add((move: move, score: adjusted));
-      if (adjusted > bestSideScore) {
-        bestSideScore = adjusted;
-        bestMove = move;
+    for (var d = 1; d <= depth; d++) {
+      ctx.allowAbort = d > 3;
+      if (d > 3 && ctx.isTimeUp()) break;
+      var alpha = -100000;
+      const beta = 100000;
+      var iterBestScore = -100000;
+      var iterBestMove = ordering.first;
+      final iterScored = <({Move move, int score})>[];
+      var aborted = false;
+
+      for (final move in ordering) {
+        final next = pos.playUnchecked(move);
+        final score = -_negamax(next, d - 1, -beta, -alpha, 1, ctx);
+        if (d > 3 && ctx.aborted) {
+          aborted = true;
+          break;
+        }
+        final jitter = randomFactor > 0
+            ? rng.nextInt(randomFactor) - (randomFactor ~/ 2)
+            : 0;
+        final adjusted = score + jitter;
+        iterScored.add((move: move, score: adjusted));
+        if (adjusted > iterBestScore) {
+          iterBestScore = adjusted;
+          iterBestMove = move;
+        }
+        if (score > alpha) {
+          alpha = score;
+        }
       }
-      if (score > alpha) {
-        alpha = score;
-      }
+      if (aborted) break;
+      iterScored.sort((a, b) => b.score.compareTo(a.score));
+      bestMove = iterBestMove;
+      bestSideScore = iterBestScore;
+      ordering = iterScored.map((e) => e.move).toList(growable: false);
+      completedDepth = d;
     }
 
-    // Pure best score without jitter for evaluation output
-    scored.sort((a, b) => b.score.compareTo(a.score));
-    bestMove = scored.first.move;
-    bestWhiteCp = whiteTurn ? bestSideScore : -bestSideScore;
-
+    final bestWhiteCp = whiteTurn ? bestSideScore : -bestSideScore;
     int? mateIn;
     int? cp = bestWhiteCp;
     if (bestWhiteCp.abs() > 25000) {
@@ -700,11 +803,19 @@ class LocalDartEngineService implements ChessEngineService {
       mateIn: mateIn,
       bestMoveUci: outUci,
       pv: [outUci],
-      depth: depth,
+      depth: completedDepth,
     );
   }
 
-  static int _negamax(Position pos, int depth, int alpha, int beta, int ply) {
+  static int _negamax(
+    Position pos,
+    int depth,
+    int alpha,
+    int beta,
+    int ply,
+    _LocalSearchContext ctx,
+  ) {
+    if (ctx.tick()) return 0;
     if (pos.isCheckmate) {
       return -30000 + ply;
     }
@@ -712,38 +823,96 @@ class LocalDartEngineService implements ChessEngineService {
       return 0;
     }
     if (depth <= 0) {
-      return _quiescence(pos, alpha, beta, 0);
+      return _quiescence(pos, alpha, beta, 0, ctx);
     }
 
-    final moves = _orderedMoves(pos);
+    final origAlpha = alpha;
+    final hash = _hashFen4(pos.fen);
+    final slot = hash & _ttMask;
+    final ttHit = ctx.ttHash[slot] == hash;
+    final ttBestUci = ttHit ? ctx.ttMove[slot] : null;
+    if (ttHit && ctx.ttDepth[slot] >= depth) {
+      final ttScore = ctx.ttScore[slot];
+      final flag = ctx.ttFlag[slot];
+      if (flag == _ttExact) {
+        return ttScore;
+      } else if (flag == _ttLower) {
+        if (ttScore > alpha) alpha = ttScore;
+      } else if (flag == _ttUpper) {
+        if (ttScore < beta) beta = ttScore;
+      }
+      if (alpha >= beta) return ttScore;
+    }
+
+    final killers = ply < _maxKillerPlies ? ctx.killers[ply] : null;
+    final moves = _orderedMoves(
+      pos,
+      ttBestUci: ttBestUci,
+      killer1: killers?[0],
+      killer2: killers?[1],
+    );
     var best = -100000;
+    String? bestUci;
     for (final move in moves) {
       final next = pos.playUnchecked(move);
-      final score = -_negamax(next, depth - 1, -beta, -alpha, ply + 1);
-      if (score > best) best = score;
+      final score = -_negamax(next, depth - 1, -beta, -alpha, ply + 1, ctx);
+      if (ctx.aborted) return 0;
+      if (score > best) {
+        best = score;
+        bestUci = move.uci;
+      }
       if (best > alpha) alpha = best;
-      if (alpha >= beta) break;
+      if (alpha >= beta) {
+        if (ply < _maxKillerPlies && move is NormalMove) {
+          final isCapture = pos.board.pieceAt(move.to) != null;
+          if (!isCapture) {
+            final row = ctx.killers[ply];
+            if (row[0] != move.uci) {
+              row[1] = row[0];
+              row[0] = move.uci;
+            }
+          }
+        }
+        break;
+      }
     }
+
+    ctx.ttHash[slot] = hash;
+    ctx.ttDepth[slot] = depth;
+    ctx.ttScore[slot] = best;
+    ctx.ttMove[slot] = bestUci;
+    ctx.ttFlag[slot] = best <= origAlpha
+        ? _ttUpper
+        : (best >= beta ? _ttLower : _ttExact);
     return best;
   }
 
-  static int _quiescence(Position pos, int alpha, int beta, int qDepth) {
+  static int _quiescence(
+    Position pos,
+    int alpha,
+    int beta,
+    int qDepth,
+    _LocalSearchContext ctx,
+  ) {
+    if (ctx.tick()) return 0;
     if (pos.isCheckmate) {
       return -30000 + 50 + qDepth;
     }
     if (pos.isGameOver) {
       return 0;
     }
-    final standPat = _staticEvaluateSide(pos);
-    if (standPat >= beta) return standPat;
+    final inCheck = pos.isCheck;
+    final standPat = inCheck ? -100000 : _staticEvaluateSide(pos);
+    if (!inCheck && standPat >= beta) return standPat;
     var best = standPat;
-    if (best > alpha) alpha = best;
-    if (qDepth >= 2) return best;
+    if (!inCheck && best > alpha) alpha = best;
+    if (qDepth >= 2) return inCheck ? _staticEvaluateSide(pos) : best;
 
-    final captures = _orderedMoves(pos, capturesOnly: true);
-    for (final move in captures) {
+    final moves = _orderedMoves(pos, capturesOnly: !inCheck);
+    for (final move in moves) {
       final next = pos.playUnchecked(move);
-      final score = -_quiescence(next, -beta, -alpha, qDepth + 1);
+      final score = -_quiescence(next, -beta, -alpha, qDepth + 1, ctx);
+      if (ctx.aborted) return 0;
       if (score >= beta) return score;
       if (score > best) best = score;
       if (score > alpha) alpha = score;
@@ -751,7 +920,13 @@ class LocalDartEngineService implements ChessEngineService {
     return best;
   }
 
-  static List<Move> _orderedMoves(Position pos, {bool capturesOnly = false}) {
+  static List<Move> _orderedMoves(
+    Position pos, {
+    bool capturesOnly = false,
+    String? ttBestUci,
+    String? killer1,
+    String? killer2,
+  }) {
     final scored = <({Move move, int priority})>[];
     for (final entry in pos.legalMoves.entries) {
       final from = entry.key;
@@ -769,18 +944,31 @@ class LocalDartEngineService implements ChessEngineService {
         final isPawnPromo =
             attacker == Role.pawn && (to.rank == Rank.eighth || to.rank == Rank.first);
         if (isPawnPromo) {
-          scored.add((
-            move: NormalMove(from: from, to: to, promotion: Role.queen),
-            priority: priority + 900,
-          ));
+          final qMove = NormalMove(from: from, to: to, promotion: Role.queen);
+          final qUci = qMove.uci;
+          final bonus = qUci == ttBestUci
+              ? 10000
+              : (qUci == killer1 ? 900 : (qUci == killer2 ? 800 : 0));
+          scored.add((move: qMove, priority: priority + 900 + bonus));
           if (!capturesOnly) {
-            scored.add((
-              move: NormalMove(from: from, to: to, promotion: Role.knight),
-              priority: priority + 300,
-            ));
+            final nMove = NormalMove(from: from, to: to, promotion: Role.knight);
+            final nUci = nMove.uci;
+            final nBonus = nUci == ttBestUci ? 10000 : 0;
+            scored.add((move: nMove, priority: priority + 300 + nBonus));
           }
         } else {
-          scored.add((move: NormalMove(from: from, to: to), priority: priority));
+          final nMove = NormalMove(from: from, to: to);
+          final uci = nMove.uci;
+          if (uci == ttBestUci) {
+            priority += 10000;
+          } else if (victim == null) {
+            if (uci == killer1) {
+              priority += 900;
+            } else if (uci == killer2) {
+              priority += 800;
+            }
+          }
+          scored.add((move: nMove, priority: priority));
         }
       }
     }
@@ -841,6 +1029,49 @@ class LocalDartEngineService implements ChessEngineService {
   }
 }
 
+class _LocalSearchContext {
+  _LocalSearchContext({required this.deadlineMs})
+      : _stopwatch = deadlineMs != null ? (Stopwatch()..start()) : null;
+
+  final int? deadlineMs;
+  final Stopwatch? _stopwatch;
+  int nodes = 0;
+  bool allowAbort = true;
+  bool aborted = false;
+
+  final List<int> ttHash = List<int>.filled(LocalDartEngineService._ttSize, 0);
+  final List<int> ttDepth = List<int>.filled(LocalDartEngineService._ttSize, -1);
+  final List<int> ttScore = List<int>.filled(LocalDartEngineService._ttSize, 0);
+  final List<int> ttFlag = List<int>.filled(LocalDartEngineService._ttSize, 0);
+  final List<String?> ttMove =
+      List<String?>.filled(LocalDartEngineService._ttSize, null);
+  final List<List<String?>> killers = List<List<String?>>.generate(
+    LocalDartEngineService._maxKillerPlies,
+    (_) => List<String?>.filled(2, null),
+  );
+
+  bool isTimeUp() {
+    final sw = _stopwatch;
+    final limit = deadlineMs;
+    if (sw == null || limit == null) return false;
+    return sw.elapsedMilliseconds >= limit;
+  }
+
+  bool tick() {
+    if (!allowAbort) {
+      nodes++;
+      return false;
+    }
+    if (aborted) return true;
+    nodes++;
+    if ((nodes & 255) == 0 && isTimeUp()) {
+      aborted = true;
+      return true;
+    }
+    return false;
+  }
+}
+
 /// Native Stockfish 19 NNUE engine via `multistockfish` with automatic recovery
 /// and automatic fallback to `LocalDartEngineService`.
 class StockfishEngineService implements ChessEngineService {
@@ -880,9 +1111,10 @@ class StockfishEngineService implements ChessEngineService {
   @override
   String get engineDisplayName {
     if (_useFallback) return _fallback.engineDisplayName;
-    return _isFullBigNnue
-        ? 'Stockfish 19 Full NNUE'
-        : 'Stockfish 19 NNUE (Light)';
+    if (_isFullBigNnue || (_stockfish == null && AppEditionConfig.bundleBigNnue)) {
+      return 'Stockfish 19 Full NNUE';
+    }
+    return 'Stockfish 19 NNUE (Light)';
   }
 
   @override
@@ -1804,6 +2036,21 @@ class HybridChessEngineService implements ChessEngineService {
     int depth = 13,
     int? moveTimeMs,
     bool isChess960 = false,
+  }) =>
+      evaluatePrioritized(
+        fen,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: EnginePriority.normal,
+      );
+
+  Future<EngineEvaluation> evaluatePrioritized(
+    String fen, {
+    int depth = 13,
+    int? moveTimeMs,
+    bool isChess960 = false,
+    EnginePriority priority = EnginePriority.normal,
   }) async {
     // 1) Native Rust O(1) persistent position cache (<0.02ms, zero Dart GC!)
     if (!isChess960) {
@@ -1846,11 +2093,12 @@ class HybridChessEngineService implements ChessEngineService {
       }
     }
     // 3) Full-speed local native Stockfish NNUE + Rust cache write
-    final localRes = await _local.evaluate(
+    final localRes = await _local.evaluatePrioritized(
       fen,
       depth: depth.clamp(1, 16),
       moveTimeMs: moveTimeMs?.clamp(50, 3500),
       isChess960: isChess960,
+      priority: priority,
     );
     if (!isChess960 && localRes.bestMoveUci != null) {
       ChessMindRustBridge.instance.putCachedEval(
@@ -1872,6 +2120,23 @@ class HybridChessEngineService implements ChessEngineService {
     int depth = 12,
     int? moveTimeMs,
     bool isChess960 = false,
+  }) =>
+      evaluateMultiPvPrioritized(
+        fen,
+        multiPv: multiPv,
+        depth: depth,
+        moveTimeMs: moveTimeMs,
+        isChess960: isChess960,
+        priority: EnginePriority.normal,
+      );
+
+  Future<List<EnginePvLine>> evaluateMultiPvPrioritized(
+    String fen, {
+    int multiPv = 3,
+    int depth = 12,
+    int? moveTimeMs,
+    bool isChess960 = false,
+    EnginePriority priority = EnginePriority.normal,
   }) async {
     if (_canUseRemote && !isChess960) {
       final res = await _apiClient.analyzePosition(
@@ -1894,12 +2159,13 @@ class HybridChessEngineService implements ChessEngineService {
             .toList(growable: false);
       }
     }
-    return _local.evaluateMultiPv(
+    return _local.evaluateMultiPvPrioritized(
       fen,
       multiPv: multiPv,
       depth: depth,
       moveTimeMs: moveTimeMs,
       isChess960: isChess960,
+      priority: priority,
     );
   }
 

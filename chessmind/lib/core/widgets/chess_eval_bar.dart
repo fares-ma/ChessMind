@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+import '../motion/app_motion.dart';
+
 class ChessEvalBar extends StatelessWidget {
   const ChessEvalBar({
     super.key,
@@ -67,7 +69,9 @@ class ChessEvalBar extends StatelessWidget {
               Align(
                 alignment: Alignment.bottomCenter,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
+                  duration: AppMotion.reduce(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
                   width: width,
                   height: (height * bottomShare).clamp(0.0, height),

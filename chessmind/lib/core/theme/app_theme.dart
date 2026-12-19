@@ -13,9 +13,9 @@ enum AppAccentTheme {
   lotusOrange(
     'برتقالي دافئ',
     'Warm Orange',
-    Color(0xFFFF6A00),
-    Color(0xFF4BBA3A),
-    Color(0xFFFF5500),
+    Color(0xFFC2410C),
+    Color(0xFF2E7D32),
+    Color(0xFF9A3412),
     Colors.white,
   ),
   lotusMonochrome(
@@ -39,8 +39,8 @@ enum AppAccentTheme {
     'Royal Emerald',
     Color(0xFF10B981),
     Color(0xFF38BDF8),
-    Color(0xFF0F8A65),
-    Colors.white,
+    Color(0xFF0B6E4F),
+    Color(0xFF041C14),
   ),
   lotusViolet(
     'بنفسجي',
@@ -185,9 +185,9 @@ class AppColors {
   static const lightTextMuted = Color(0xFF5B6472);
 
   // Brand & Section Tokens (Royal Slate & Emerald identity)
-  static const lotusOrange = Color(0xFFFF6A00);
-  static const lotusOrangeLight = Color(0xFFFF8500);
-  static const lotusOrangeDeep = Color(0xFFFF4E00);
+  static const lotusOrange = Color(0xFFC2410C);
+  static const lotusOrangeLight = Color(0xFFC2410C);
+  static const lotusOrangeDeep = Color(0xFF9A3412);
   static const lotusExplanationBarLight = Color(0xFFEAEDF2);
   static const lotusExplanationBarDark = Color(0xFF161D26);
 
@@ -203,7 +203,7 @@ class AppColors {
   // Semantic Chess Signals
   static const iosBlue = Color(0xFF0A84FF);
   static const emerald = Color(0xFF0F8A65);
-  static const emeraldNeon = Color(0xFF10B981);
+  static const emeraldNeon = Color(0xFF0F8A65);
   static const emeraldDark = Color(0xFF0B6E50);
   static const gold = Color(0xFFD4D4D8);
   static const amber = Color(0xFFF59E0B);
@@ -212,6 +212,16 @@ class AppColors {
   static const orange = Color(0xFFF97316);
   static const teal = Color(0xFF14B8A6);
   static const violet = Color(0xFF8B5CF6);
+
+  /// WCAG AA (>= 4.5:1) foreground text tokens on Light/Dark card surfaces.
+  static Color amberText(bool isDark) =>
+      isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+  static Color skyText(bool isDark) =>
+      isDark ? const Color(0xFF38BDF8) : const Color(0xFF0369A1);
+  static Color emeraldText(bool isDark) =>
+      isDark ? const Color(0xFF34D399) : const Color(0xFF047857);
+  static Color coralText(bool isDark) =>
+      isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C);
 
   /// WCAG relative-luminance contrast ratio between two opaque colours.
   static double contrast(Color a, Color b) {
@@ -339,14 +349,6 @@ enum BoardThemeOption {
   final String wireName;
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
-
-  /// Curated 3 signature themes exposed in Settings (preserving all enum
-  /// indices and legacy wire names for existing sync compatibility).
-  static const List<AppAccentTheme> curated = [
-    AppAccentTheme.lotusAtelier,
-    AppAccentTheme.graphite,
-    AppAccentTheme.lotusOrange,
-  ];
 
   /// Parses a synced `board_theme` value (wire name, enum name or legacy alias).
   static BoardThemeOption? fromWire(String? raw) {
@@ -476,14 +478,6 @@ enum PieceSetOption {
   PieceAssets get assets => pieceSet.assets;
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
-
-  /// Curated 3 signature themes exposed in Settings (preserving all enum
-  /// indices and legacy wire names for existing sync compatibility).
-  static const List<AppAccentTheme> curated = [
-    AppAccentTheme.lotusAtelier,
-    AppAccentTheme.graphite,
-    AppAccentTheme.lotusOrange,
-  ];
 }
 
 /// 7 selectable launcher & in-app ChessMind icon colors.
@@ -553,14 +547,6 @@ enum AppIconOption {
   final String androidAlias;
 
   String label(bool isArabic) => isArabic ? labelAr : labelEn;
-
-  /// Curated 3 signature themes exposed in Settings (preserving all enum
-  /// indices and legacy wire names for existing sync compatibility).
-  static const List<AppAccentTheme> curated = [
-    AppAccentTheme.lotusAtelier,
-    AppAccentTheme.graphite,
-    AppAccentTheme.lotusOrange,
-  ];
 }
 
 class AppTheme {
@@ -853,7 +839,7 @@ class AppTheme {
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.darkBorder, width: 0.7),
+          borderSide: const BorderSide(color: Color(0xFF485260), width: 0.9),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -890,7 +876,7 @@ class AppTheme {
   }
 
   static ThemeData light({
-    AppAccentTheme accent = AppAccentTheme.appleObsidian,
+    AppAccentTheme accent = AppAccentTheme.lotusAtelier,
     bool isArabic = false,
   }) {
     final primaryFont = isArabic ? 'Cairo' : 'Inter';
@@ -1083,7 +1069,7 @@ class AppTheme {
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.lightBorder, width: 0.7),
+          borderSide: const BorderSide(color: Color(0xFF8C959F), width: 0.9),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),

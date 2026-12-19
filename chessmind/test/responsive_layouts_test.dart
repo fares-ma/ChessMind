@@ -229,7 +229,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('10-inch Tablet Portrait (800x1280) shows NavigationRail and zero overflow', (
+    testWidgets('10-inch Tablet Portrait (800x1280) shows FloatingGlassNavBar (no rail) and zero overflow', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(800, 1280);
@@ -240,16 +240,16 @@ void main() {
       await tester.pumpWidget(buildApp(prefs));
       await tester.pump(const Duration(milliseconds: 250));
 
-      final navRail = find.byType(NavigationRail);
-      expect(navRail, findsOneWidget);
-      expect(find.byType(FloatingGlassNavBar), findsNothing);
+      final navBar = find.byType(FloatingGlassNavBar);
+      expect(navBar, findsOneWidget);
+      expect(find.byType(NavigationRail), findsNothing);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.descendant(of: navRail, matching: find.text('العب')));
+      await tester.tap(find.descendant(of: navBar, matching: find.text('العب')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.descendant(of: navRail, matching: find.text('مباريات')));
+      await tester.tap(find.descendant(of: navBar, matching: find.text('مباريات')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });

@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,21 +11,17 @@ import '../../features/account/coach_report_screen.dart';
 import '../../features/auth/onboarding_and_auth_screen.dart';
 import '../../features/boss_battles/boss_catalog.dart';
 import '../../features/boss_battles/engine/boss_models.dart';
+import '../../features/boss_battles/nemesis_boss_generator.dart';
 import '../../features/boss_battles/screens/boss_battle_screen.dart';
 import '../../features/boss_battles/screens/boss_map_screen.dart';
-import '../../features/courses/courses_screen.dart';
-import '../../features/endgames/endgames_screen.dart';
 import '../../features/multiplayer/multiplayer_screen.dart';
-import '../../features/openings/opening_tree_screen.dart';
 import '../../features/openings/openings_screen.dart';
 import '../../features/play/play_screen.dart';
-import '../../features/profile/profile_screen.dart';
 import '../../features/puzzles/puzzles_screen.dart';
 import '../../features/review/post_game_screen.dart';
 import '../../features/review/puzzle_theme_link.dart';
 import '../../features/review/review_screen.dart';
 import '../../features/settings/app_diagnostics_screen.dart';
-import '../../features/settings/settings_screen.dart';
 import '../../features/social/social_screen.dart';
 import '../../features/train/board_vision_and_rank_screen.dart';
 import '../../features/train/flash_positions_screen.dart';
@@ -34,6 +31,7 @@ import '../../features/train/playout_and_position_lab_screen.dart';
 import '../../features/train/train_home_screen.dart';
 import '../motion/app_motion.dart';
 import '../storage/app_storage.dart';
+import 'shell_nav_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/celebration_watcher.dart';
@@ -88,8 +86,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/account',
-        pageBuilder: (_, state) =>
-            AppMotion.sheetPage(state: state, child: const AccountHubScreen()),
+        pageBuilder: (_, state) => AppMotion.sheetPage(
+          state: state,
+          child: const AccountHubScreen(initialTab: 1),
+        ),
       ),
       GoRoute(
         path: '/coach-report',
@@ -132,10 +132,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/opening-tree',
-        pageBuilder: (_, state) => AppMotion.drillPage(
-          state: state,
-          child: const OpeningTreeScreen(),
-        ),
+        redirect: (_, _) => '/openings',
       ),
       // 4-Tab Morphing Navigation Shell:
       // 0: تعلّم (Learn) | 1: ألغاز (Puzzles) | 2: العب (Play) | 3: مباريات (Games)
@@ -154,7 +151,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/train',
-                builder: (_, _) => const TrainHomeScreen(),
+                builder: (_, state) {
+                  final tab = switch (state.uri.queryParameters['tab']) {
+                    'courses' || 'foundations' => 0,
+                    'openings' => 1,
+                    'endgames' => 2,
+                    _ => null,
+                  };
+                  return TrainHomeScreen(initialTab: tab);
+                },
               ),
             ],
           ),
@@ -190,16 +195,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/profile',
-        pageBuilder: (_, state) =>
-            AppMotion.sheetPage(state: state, child: const ProfileScreen()),
+        pageBuilder: (_, state) => AppMotion.sheetPage(
+          state: state,
+          child: const AccountHubScreen(initialTab: 0),
+        ),
       ),
       GoRoute(
         path: '/settings',
-        pageBuilder: (_, state) =>
-            AppMotion.sheetPage(state: state, child: const SettingsScreen()),
+        pageBuilder: (_, state) => AppMotion.sheetPage(
+          state: state,
+          child: const AccountHubScreen(initialTab: 1),
+        ),
       ),
       GoRoute(
         path: '/diagnostics',
+        redirect: (_, _) => kDebugMode ? null : '/train',
         pageBuilder: (_, state) => AppMotion.sheetPage(
           state: state,
           child: const AppDiagnosticsScreen(),
@@ -207,18 +217,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/courses',
-        pageBuilder: (_, state) =>
-            AppMotion.drillPage(state: state, child: const CoursesScreen()),
+        redirect: (_, _) => '/train?tab=courses',
       ),
       GoRoute(
         path: '/openings',
-        pageBuilder: (_, state) =>
-            AppMotion.drillPage(state: state, child: const OpeningsScreen()),
+        pageBuilder: (_, state) => AppMotion.drillPage(
+          state: state,
+          child: const OpeningsScreen(autoStartWhenIdle: true),
+        ),
       ),
       GoRoute(
         path: '/endgames',
-        pageBuilder: (_, state) =>
-            AppMotion.drillPage(state: state, child: const EndgamesScreen()),
+        redirect: (_, _) => '/train?tab=endgames',
       ),
       GoRoute(
         path: '/placement',
@@ -309,7 +319,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final unlocked =
               (ref.read(sharedPreferencesProvider).getBool(kBossFreePlayKey) ??
                       false) ||
-                  ref.read(userStatsProvider).isBossStageUnlocked(stageId.wire);
+                  ref.read(userStatsProvider).isBossStageUnlocked(stageId.wire) ||
+                  (state.uri.queryParameters['nemesis'] == '1' &&
+                      stageId ==
+                          NemesisBossGenerator.generate(
+                            stats: ref.read(userStatsProvider),
+                          ).stage.id);
           if (!meta.isPlayableInCurrentBuild || !unlocked) {
             return '/boss-battles';
           }
@@ -337,14 +352,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/auth/lichess',
         redirect: (_, state) {
           final done = ref.read(settingsProvider).hasCompletedOnboarding;
-          return done ? '/account-auth' : '/onboarding';
+          final q = state.uri.query;
+          final base = done ? '/account-auth' : '/onboarding';
+          return q.isEmpty ? base : '$base?$q';
         },
       ),
       GoRoute(
         path: '/lichess',
         redirect: (_, state) {
           final done = ref.read(settingsProvider).hasCompletedOnboarding;
-          return done ? '/account-auth' : '/onboarding';
+          final q = state.uri.query;
+          final base = done ? '/account-auth' : '/onboarding';
+          return q.isEmpty ? base : '$base?$q';
         },
       ),
     ],
@@ -356,7 +375,8 @@ class _MainShell extends ConsumerWidget {
 
   final StatefulNavigationShell navigationShell;
 
-  void _onSelectBranch(int idx) {
+  void _onSelectBranch(WidgetRef ref, int idx) {
+    ref.read(shellNavBranchMapProvider.notifier).clearBranch(idx);
     navigationShell.goBranch(
       idx,
       initialLocation: idx == navigationShell.currentIndex,
@@ -396,8 +416,10 @@ class _MainShell extends ConsumerWidget {
       }
     });
 
-    final width = MediaQuery.sizeOf(context).width;
-    final useSlimRail = width >= 720;
+    final screenSize = MediaQuery.sizeOf(context);
+    final useSlimRail =
+        screenSize.width >= 960 && screenSize.width > screenSize.height;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     final navItems = [
       FloatingNavTabItem(
@@ -422,12 +444,17 @@ class _MainShell extends ConsumerWidget {
       ),
     ];
 
+    final hideNav = ref.watch(
+      shellNavBranchMapProvider.select(
+        (map) => map[navigationShell.currentIndex] ?? false,
+      ),
+    );
     Widget? bottomBar;
-    if (!useSlimRail) {
+    if (!useSlimRail && !hideNav) {
       bottomBar = FloatingGlassNavBar(
         items: navItems,
         selectedIndex: navigationShell.currentIndex,
-        onSelected: _onSelectBranch,
+        onSelected: (idx) => _onSelectBranch(ref, idx),
         reduceMotion: shellUi.reduceVisualEffects,
       );
     }
@@ -435,16 +462,17 @@ class _MainShell extends ConsumerWidget {
     return Scaffold(
       body: Row(
         children: [
-          if (useSlimRail) ...[
+          if (useSlimRail && !hideNav) ...[
             SafeArea(
-              right: false,
+              left: !isRtl,
+              right: isRtl,
               child: NavigationRail(
                 minWidth: 76,
                 selectedIndex: navigationShell.currentIndex,
                 extended: false,
                 labelType: NavigationRailLabelType.all,
                 groupAlignment: -0.6,
-                onDestinationSelected: _onSelectBranch,
+                onDestinationSelected: (idx) => _onSelectBranch(ref, idx),
                 leading: const Padding(
                   padding: EdgeInsets.only(top: 12, bottom: 18),
                   child: ChessMindBrandLogo(size: 34),

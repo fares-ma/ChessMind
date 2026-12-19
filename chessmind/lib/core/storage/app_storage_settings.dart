@@ -44,6 +44,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   static const _kColorBlind = 'settings_color_blind_mode';
   static const _kAutoCoach = 'settings_auto_coach_enabled';
   static const _kCloudAiCoach = 'settings_cloud_ai_coach_enabled';
+  static const _kSmartBrake = 'settings_smart_brake';
   static const _kDeviceId = 'sync_device_id';
 
   static const String epochFallbackIso = '1970-01-01T00:00:00Z';
@@ -128,9 +129,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
       soundEnabled: prefs.getBool(_kSound) ?? true,
       hapticsEnabled: prefs.getBool(_kHaptics) ?? true,
       showCoordinates: prefs.getBool(_kCoords) ?? true,
-      showEvalBarInPlay: prefs.getBool(_kEvalBar) ?? true,
-      voiceCoachEnabled: prefs.getBool(_kVoiceCoach) ?? true,
-      voiceAutoRead: prefs.getBool(_kVoiceAutoRead) ?? true, // lesson narration on by default
+      showEvalBarInPlay: prefs.getBool(_kEvalBar) ?? false,
+      voiceCoachEnabled: prefs.getBool(_kVoiceCoach) ?? false,
+      voiceAutoRead: prefs.getBool(_kVoiceAutoRead) ?? false,
       coachEgyptian: prefs.getBool(_kCoachEgyptian) ?? false,
       lichessUsername: prefs.getString(_kLichessUser) ?? '',
       chessComUsername: prefs.getString(_kChessComUser) ?? '',
@@ -152,7 +153,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
       accountType: prefs.getString(_kAccountType) ?? 'guest',
       accountEmail: prefs.getString(_kAccountEmail) ?? '',
       displayName: prefs.getString(_kDisplayName) ?? '',
-      playMode: prefs.getString(_kPlayMode) ?? 'coaching',
+      playMode: prefs.getString(_kPlayMode) ?? 'match',
       reduceVisualEffects: prefs.getBool(_kReduceEffects) ?? false,
       puzzleRetryAfterMistake: prefs.getBool(_kPuzzleRetry) ?? true,
       showPossibleMoves: prefs.getBool(_kShowPossibleMoves) ?? true,
@@ -161,6 +162,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
       colorBlindMode: prefs.getBool(_kColorBlind) ?? false,
       autoCoachEnabled: prefs.getBool(_kAutoCoach) ?? true,
       cloudAiCoachEnabled: prefs.getBool(_kCloudAiCoach) ?? true,
+      smartBrakeEnabled: prefs.getBool(_kSmartBrake) ?? true,
     );
   }
 
@@ -242,6 +244,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
     state = state.copyWith(lichessUsername: trimmed);
     _prefs.setString(_kLichessUser, trimmed);
     _touchSettings();
+    if (trimmed.isEmpty &&
+        state.chessComUsername.trim().isEmpty &&
+        !ref.read(userStatsProvider).placementCompleted) {
+      ref.read(userStatsProvider.notifier).clearPlacementCalibration();
+    }
   }
 
   void setChessComUsername(String username) {
@@ -249,6 +256,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
     state = state.copyWith(chessComUsername: trimmed);
     _prefs.setString(_kChessComUser, trimmed);
     _touchSettings();
+    if (trimmed.isEmpty &&
+        state.lichessUsername.trim().isEmpty &&
+        !ref.read(userStatsProvider).placementCompleted) {
+      ref.read(userStatsProvider.notifier).clearPlacementCalibration();
+    }
   }
 
   void setCloudEvalEnabled(bool val) {
@@ -399,6 +411,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
     _touchSettings();
   }
 
+  void setSmartBrakeEnabled(bool val) {
+    state = state.copyWith(smartBrakeEnabled: val);
+    _prefs.setBool(_kSmartBrake, val);
+    _touchSettings();
+  }
+
   void setPlayMode(String mode) {
     final clean = mode == 'match' ? 'match' : 'coaching';
     state = state.copyWith(playMode: clean);
@@ -428,6 +446,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
     _prefs.setString(_kChessComUser, '');
     _secrets.remove(SecureSecretsStore.kLichessToken);
     _prefs.remove(_kLichessToken);
+    _touchSettings();
+  }
+
+  void clearAccountIdentityAndOnboarding() {
+    clearAccountIdentity();
+    state = state.copyWith(hasCompletedOnboarding: false);
+    _prefs.setBool(_kOnboardingDone, false);
     _touchSettings();
   }
 
@@ -480,6 +505,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
           apiKey: '',
           deviceSecret: _secrets.getOrCreateDeviceSecret(),
         );
+    final stats = ref.read(userStatsProvider);
+    if (!stats.placementCompleted &&
+        state.lichessUsername.trim().isEmpty &&
+        state.chessComUsername.trim().isEmpty) {
+      ref.read(userStatsProvider.notifier).clearPlacementCalibration();
+    }
   }
 
   /// Applies portable settings merged by `/v1/sync`, strictly preserving local

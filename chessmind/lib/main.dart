@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/config/app_edition.dart';
 import 'core/l10n/app_strings.dart';
 import 'core/native/chessmind_rust_bridge.dart';
 import 'core/network/chessmind_api_client.dart';
@@ -147,7 +148,7 @@ class _ChessMindAppState extends ConsumerState<ChessMindApp>
     // Tier 2 (2500ms after first frame): network checks & background sync.
     _warmupTier2Timer = Timer(const Duration(milliseconds: 2500), () {
       if (!mounted) return;
-      if (!kIsWeb && !isIosPlatform) {
+      if (!kIsWeb && !isIosPlatform && AppEditionConfig.enableApkSelfUpdate) {
         ref.read(availableUpdateProvider.notifier).checkSilentlyIfDue().ignore();
       }
       ref

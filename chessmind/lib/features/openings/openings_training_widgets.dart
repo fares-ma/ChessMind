@@ -615,7 +615,7 @@ class _CrushingLinesSheetState extends ConsumerState<_CrushingLinesSheet> {
                           label: Text(
                             inRep
                                 ? (isAr ? 'تدرّب عليه' : 'Practice')
-                                : (isAr ? 'تعلّم وأضف للترسانة' : 'Learn & add'),
+                                : (isAr ? 'تعلّم وأضف لافتتاحياتي' : 'Learn & add'),
                           ),
                         ),
                       ),
@@ -683,7 +683,7 @@ class _RepertoireFromGamesSheetState
       SnackBar(
         content: Text(
           isAr
-              ? 'أُضيف إلى ترسانتك — ستتعلمه في جلسة "اكتشف الجديد".'
+              ? 'أُضيف إلى افتتاحياتك — ستتعلمه في جلسة "اكتشف الجديد".'
               : 'Added to your repertoire — you will learn it in a "Discover new" session.',
         ),
       ),
@@ -791,8 +791,8 @@ class _RepertoireFromGamesSheetState
         icon: Icon(added ? Icons.check_rounded : Icons.add_rounded, size: 18),
         label: Text(
           added
-              ? (isAr ? 'في ترسانتك' : 'In repertoire')
-              : (isAr ? 'أضف للترسانة' : 'Add to repertoire'),
+              ? (isAr ? 'في افتتاحياتك' : 'In repertoire')
+              : (isAr ? 'أضف لافتتاحياتي' : 'Add to repertoire'),
         ),
       );
     }
@@ -804,7 +804,7 @@ class _RepertoireFromGamesSheetState
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              isAr ? 'ترسانتي من مبارياتي' : 'My repertoire from my games',
+              isAr ? 'افتتاحياتي من مبارياتي' : 'My repertoire from my games',
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
             ),
           ),
@@ -813,7 +813,7 @@ class _RepertoireFromGamesSheetState
       const SizedBox(height: 6),
       Text(
         isAr
-            ? 'نحلل مبارياتك المستوردة: ماذا تلعب فعلاً، أين تخسر أكثر، وأين تخرج عن ترسانتك. أضف أي خط بلمسة واحدة.'
+            ? 'نحلل مبارياتك المستوردة: ماذا تلعب فعلاً، أين تخسر أكثر، وأين تخرج عن افتتاحياتك. أضف أي خط بلمسة واحدة.'
             : 'We analyse your imported games: what you actually play, where you lose most, and where you leave your repertoire. Add any line with one tap.',
         style: TextStyle(fontSize: 12.5, color: hint, height: 1.4),
       ),
@@ -914,7 +914,7 @@ class _RepertoireFromGamesSheetState
               action: sys.lineUci.isEmpty || sys.covered
                   ? Text(
                       sys.covered
-                          ? (isAr ? 'مغطى في ترسانتك' : 'Covered by your repertoire')
+                          ? (isAr ? 'مغطى في افتتاحياتك' : 'Covered by your repertoire')
                           : '',
                       style: const TextStyle(
                         fontSize: 11.5,
@@ -945,7 +945,7 @@ class _RepertoireFromGamesSheetState
       if (report.deviations.isNotEmpty) {
         children.add(
           section(
-            isAr ? 'خرجت عن ترسانتك' : 'You left your repertoire',
+            isAr ? 'خرجت عن افتتاحياتك' : 'You left your repertoire',
             Icons.call_split_rounded,
             AppColors.amber,
           ),
@@ -1006,7 +1006,7 @@ class _RepertoireFromGamesSheetState
       if (report.gaps.isNotEmpty) {
         children.add(
           section(
-            isAr ? 'ثغرات في ترسانتك' : 'Gaps in your repertoire',
+            isAr ? 'ثغرات في افتتاحياتك' : 'Gaps in your repertoire',
             Icons.help_outline_rounded,
             AppColors.sky,
           ),
@@ -1066,7 +1066,7 @@ class _RepertoireFromGamesSheetState
               moves: _formatSanLine(sys.lineSan),
               action: sys.covered
                   ? Text(
-                      isAr ? 'مغطى في ترسانتك' : 'Covered by your repertoire',
+                      isAr ? 'مغطى في افتتاحياتك' : 'Covered by your repertoire',
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: AppColors.emerald,

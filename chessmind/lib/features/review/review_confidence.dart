@@ -56,6 +56,7 @@ class ReviewConfidence {
   /// Classifications that carry a verdict which can be wrong.
   static bool isJudgement(MoveClassification cls) =>
       cls == MoveClassification.brilliant ||
+      cls == MoveClassification.great ||
       cls == MoveClassification.inaccuracy ||
       cls == MoveClassification.mistake ||
       cls == MoveClassification.blunder;
@@ -100,12 +101,14 @@ class ReviewConfidence {
     bool playedIsSecondBest = false,
     int? secondBestGapCp,
     bool mateProven = false,
+    int minReliableDepth = kMinReliableDepth,
   }) {
     if (!isJudgement(classification)) return VerdictConfidence.confident;
-    if (depth < kMinReliableDepth && !mateProven) {
+    if (depth < minReliableDepth && !mateProven) {
       return VerdictConfidence.uncertain;
     }
-    if (classification == MoveClassification.brilliant) {
+    if (classification == MoveClassification.brilliant ||
+        classification == MoveClassification.great) {
       return VerdictConfidence.confident;
     }
     final loss = math.max(0, cpLoss);

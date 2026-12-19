@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../motion/app_motion.dart';
 import '../theme/app_theme.dart';
 
 /// Which moment is being celebrated (drives art, colours and copy).
@@ -56,7 +57,7 @@ class _LotusStarBurstState extends State<LotusStarBurst>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduce = AppMotion.reduce(context);
     if (widget.enabled && !reduce) {
       if (_ctrl.status == AnimationStatus.dismissed) _ctrl.forward();
     } else {
@@ -72,7 +73,7 @@ class _LotusStarBurstState extends State<LotusStarBurst>
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduce = AppMotion.reduce(context);
     final animate = widget.enabled && !reduce;
     return SizedBox(
       width: widget.size,
@@ -99,7 +100,7 @@ class _LotusStarBurstState extends State<LotusStarBurst>
               scale: animate
                   ? CurvedAnimation(
                       parent: _ctrl,
-                      curve: const Interval(0.0, 0.45, curve: Curves.elasticOut),
+                      curve: const Interval(0.0, 0.45, curve: Curves.easeOutCubic),
                     )
                   : const AlwaysStoppedAnimation<double>(1.0),
               child: widget.child,
@@ -145,8 +146,8 @@ class _GlowRaysPainter extends CustomPainter {
     final glow = Paint()
       ..shader = RadialGradient(
         colors: [
-          color.withValues(alpha: 0.55 * alpha),
-          color.withValues(alpha: 0.18 * alpha),
+          color.withValues(alpha: 0.14 * alpha),
+          color.withValues(alpha: 0.04 * alpha),
           color.withValues(alpha: 0),
         ],
         stops: const [0.0, 0.45, 1.0],
@@ -155,7 +156,7 @@ class _GlowRaysPainter extends CustomPainter {
 
     const rays = 12;
     final rayPaint = Paint()
-      ..color = color.withValues(alpha: 0.22 * alpha)
+      ..color = color.withValues(alpha: 0.08 * alpha)
       ..style = PaintingStyle.fill;
     final rot = t * math.pi / 5;
     for (var i = 0; i < rays; i++) {
@@ -227,7 +228,7 @@ class _StarsPainter extends CustomPainter {
     for (final (dx, dy, scale, delay) in _stars) {
       final local = ((t - delay) / 0.42).clamp(0.0, 1.0);
       if (local <= 0) continue;
-      final pop = Curves.elasticOut.transform(local);
+      final pop = Curves.easeOutCubic.transform(local);
       final radius = r * scale * pop;
       final center = c + Offset(dx * r, dy * r);
       final spin = (1 - local) * -0.6;
@@ -337,9 +338,11 @@ class _LotusCelebrationToastState extends State<LotusCelebrationToast>
     final accent = LotusCelebrationToast.accentFor(widget.kind);
     final total = _ctrl.duration!.inMilliseconds;
     final edge = _inOut.inMilliseconds / total;
+    final reduce =
+        AppMotion.reduce(context, settingReduce: widget.reduceEffects);
     final enter = CurvedAnimation(
       parent: _ctrl,
-      curve: Interval(0, edge, curve: Curves.easeOutBack),
+      curve: Interval(0, edge, curve: Curves.easeOutCubic),
     );
     final exit = CurvedAnimation(
       parent: _ctrl,
@@ -360,13 +363,16 @@ class _LotusCelebrationToastState extends State<LotusCelebrationToast>
       padding: const EdgeInsetsDirectional.fromSTEB(10, 10, 18, 10),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurfaceElevated : Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: accent.withValues(alpha: 0.55), width: 1.2),
-        boxShadow: [
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          width: 1.0,
+        ),
+        boxShadow: const [
           BoxShadow(
-            color: accent.withValues(alpha: isDark ? 0.25 : 0.30),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
+            color: Color(0x18000000),
+            blurRadius: 12,
+            offset: Offset(0, 4),
           ),
         ],
       ),
@@ -377,7 +383,7 @@ class _LotusCelebrationToastState extends State<LotusCelebrationToast>
             size: 64,
             color: const Color(0xFFFFC73F),
             glowColor: accent,
-            enabled: !widget.reduceEffects,
+            enabled: !reduce,
             duration: const Duration(milliseconds: 1400),
             child: SizedBox(width: 40, height: 40, child: badge),
           ),
@@ -416,7 +422,7 @@ class _LotusCelebrationToastState extends State<LotusCelebrationToast>
         final inV = enter.value;
         final outV = exit.value;
         final opacity = (inV.clamp(0.0, 1.0) * (1 - outV)).clamp(0.0, 1.0);
-        final dy = (1 - inV) * -24 + outV * -16;
+        final dy = (1 - inV) * 24 + outV * 16;
         return Opacity(
           opacity: opacity,
           child: Transform.translate(offset: Offset(0, dy), child: child),
@@ -475,13 +481,13 @@ class LotusCelebrations {
     late final OverlayEntry entry;
     entry = OverlayEntry(
       builder: (ctx) {
-        final top = MediaQuery.paddingOf(ctx).top + 12;
+        final bottom = MediaQuery.paddingOf(ctx).bottom + 24;
         return Positioned(
-          top: top,
-          left: 12,
-          right: 12,
+          bottom: bottom,
+          left: 16,
+          right: 16,
           child: Align(
-            alignment: Alignment.topCenter,
+            alignment: Alignment.bottomCenter,
             child: LotusCelebrationToast(
               kind: kind,
               title: title,

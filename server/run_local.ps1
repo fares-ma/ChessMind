@@ -124,6 +124,7 @@ $env:CHESSMIND_APK_PATH = (Join-Path $DataDir "ChessMind-latest.apk")
 $env:CHESSMIND_APK_LITE_PATH = (Join-Path $DataDir "ChessMind-lite-latest.apk")
 $env:CHESSMIND_NNUE_PATH = (Join-Path $DataDir "nn-1a298aa575a0.nnue")
 $env:CHESSMIND_TRUSTED_PROXIES = "127.0.0.1,::1"
+if (-not $env:CHESSMIND_ALLOW_LOCALHOST_CORS) { $env:CHESSMIND_ALLOW_LOCALHOST_CORS = "true" }
 if (-not $env:MAX_CONCURRENT_ANALYSES) { $env:MAX_CONCURRENT_ANALYSES = "2" }
 if (-not $env:STOCKFISH_HASH_MB) { $env:STOCKFISH_HASH_MB = "64" }
 

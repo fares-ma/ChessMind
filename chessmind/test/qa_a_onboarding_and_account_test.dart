@@ -151,9 +151,9 @@ void main() {
   }
 
   Future<void> openStartChoices(WidgetTester tester) async {
-    final primary = find.byKey(const ValueKey('onboarding_primary'));
-    await tester.ensureVisible(primary);
-    await tester.tap(primary);
+    final skip = find.byKey(const ValueKey('onboarding_skip_no_account'));
+    await tester.ensureVisible(skip);
+    await tester.tap(skip);
     await tester.pumpAndSettle();
   }
 

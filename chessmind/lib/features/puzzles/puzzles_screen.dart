@@ -4,25 +4,30 @@ import 'package:chessground/chessground.dart';
 import 'package:dartchess/dartchess.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/coach/coach_phrases.dart';
 import '../../core/coach/graded_hints.dart';
+import '../../core/coach/impulse_detector_service.dart';
+import '../../core/coach/inline_what_if_controller.dart';
+import '../../core/engine/chess_engine_service.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/motion/app_motion.dart';
+import '../../core/router/shell_nav_state.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/chess_board_wrapper.dart';
 import '../../core/widgets/lotus_components.dart';
+import '../../core/widgets/mini_chess_board.dart';
 import '../../data/puzzle_theme_catalog.dart';
 import '../../data/puzzles_data.dart';
 import '../../data/puzzles_database_loader.dart';
-import '../social/friend_puzzles.dart';
+import '../profile/ranks_and_badges.dart';
+import '../train/playout_and_position_lab_screen.dart';
 import 'daily_puzzle_service.dart';
 import 'puzzle_progress_store.dart';
 import 'puzzles_controller.dart';
 import 'weakness_radar_screen.dart';
-
-const String _allBracketsKey = '__all__';
 
 /// Title shown for [puzzle]: the motif name is hidden until solved in mixed,
 /// daily and Weakness Radar sessions (it would spoil the tactic).
@@ -48,10 +53,84 @@ class PuzzlesScreen extends ConsumerStatefulWidget {
 }
 
 class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
-  bool _showAdvancedFilters = false;
-
-  /// Embedded (Learn tab) puzzles open on a calm Lotus-style home first.
+  /// Embedded / shell puzzles open on a calm Lotus-style home first.
   bool _started = false;
+  bool _reportedHidden = false;
+  int _lastDirectStartNonce = 0;
+  WhatIfState? _whatIf;
+  int _whatIfToken = 0;
+  String? _whatIfAnchorPuzzleKey;
+
+  @override
+  void initState() {
+    super.initState();
+    final nonce = ref.read(puzzlesDirectStartNonceProvider);
+    if (nonce > 0) {
+      _lastDirectStartNonce = nonce;
+      _started = true;
+    }
+  }
+
+  void _resetWhatIf() {
+    _whatIfToken++;
+    _whatIf = null;
+    _whatIfAnchorPuzzleKey = null;
+  }
+
+  Future<void> _onWhatIfMove(PuzzlesState pState, Move move) async {
+    final anchorPos = _whatIf?.active == true
+        ? _whatIf!.currentPosition
+        : pState.position;
+    if (!anchorPos.isLegal(move)) return;
+    final anchorFen = _whatIf?.active == true
+        ? _whatIf!.anchorFen
+        : pState.position.fen;
+    final prevBranch = _whatIf?.active == true
+        ? _whatIf!.branchMoves
+        : const <Move>[];
+    final token = ++_whatIfToken;
+    final played = anchorPos.playUnchecked(move);
+    setState(() {
+      _whatIfAnchorPuzzleKey =
+          '${pState.currentPuzzle.id}_${pState.moveCursor}_${pState.status.name}';
+      _whatIf = WhatIfState(
+        active: true,
+        anchorFen: anchorFen,
+        currentPosition: played,
+        branchMoves: [...prevBranch, move],
+        lastMove: move,
+        thinking: true,
+      );
+    });
+    final res = await InlineWhatIfService.evaluateUserBranch(
+      currentPos: anchorPos,
+      anchorFen: anchorFen,
+      previousBranch: prevBranch,
+      userMove: move,
+      engine: ref.read(chessEngineProvider),
+    );
+    if (!mounted || token != _whatIfToken) return;
+    setState(() => _whatIf = res);
+  }
+  ShellNavHiddenNotifier? _shellNavNotifier;
+
+  void _syncShellNavVisibility(bool shouldHide) {
+    if (!widget.inShell || _reportedHidden == shouldHide) return;
+    _reportedHidden = shouldHide;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _shellNavNotifier?.setHidden(shouldHide, branch: 1);
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_reportedHidden) {
+      final notifier = _shellNavNotifier;
+      Future.microtask(() => notifier?.setHidden(false, branch: 1));
+    }
+    super.dispose();
+  }
 
   void _startSession(String? themeId) {
     ref.read(puzzlesControllerProvider.notifier).selectTheme(themeId);
@@ -60,16 +139,46 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
+    ref.listen<int>(puzzlesDirectStartNonceProvider, (prev, next) {
+      if (next > _lastDirectStartNonce && mounted) {
+        setState(() {
+          _lastDirectStartNonce = next;
+          _started = true;
+        });
+      }
+    });
+    ref.watch(
+      settingsProvider.select(
+        (st) => (
+          locale: st.locale,
+          coachEgyptian: st.coachEgyptian,
+          boardTheme: st.boardTheme,
+          pieceSet: st.pieceSet,
+          showCoordinates: st.showCoordinates,
+        ),
+      ),
+    );
+    final settings = ref.read(settingsProvider);
     final s = AppStrings.of(settings.isArabic);
     final isAr = settings.isArabic;
-    final stats = ref.watch(userStatsProvider);
+    ref.watch(
+      userStatsProvider.select(
+        (st) => (
+          puzzleElo: st.puzzleElo,
+          xp: st.xp,
+          placementEstimatedElo: st.placementEstimatedElo,
+          solvedCount: st.puzzlesSolvedIds.length,
+          puzzleRushBest: st.puzzleRushBest,
+          effectiveForgivingStreak: st.effectiveForgivingStreak,
+        ),
+      ),
+    );
+    final stats = ref.read(userStatsProvider);
     final pState = ref.watch(puzzlesControllerProvider);
     final ctrl = ref.read(puzzlesControllerProvider.notifier);
 
     final puzzle = pState.currentPuzzle;
     final alreadySolved = stats.puzzlesSolvedIds.contains(puzzle.id);
-    final showFilters = _showAdvancedFilters || pState.isRushMode;
 
     final body = LayoutBuilder(
       builder: (context, constraints) {
@@ -111,27 +220,6 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                           isAr: isAr,
                         ),
                         const SizedBox(height: 8),
-                      ],
-                      if (showFilters) ...[
-                        _buildModeAndFiltersBar(
-                          context,
-                          s: s,
-                          pState: pState,
-                          ctrl: ctrl,
-                          horizontalPadding: EdgeInsets.zero,
-                        ),
-                        const SizedBox(height: 6),
-                      ],
-                      if (!pState.isRushMode) ...[
-                        if (showFilters) ...[
-                          _buildThemeBar(
-                            s: s,
-                            pState: pState,
-                            ctrl: ctrl,
-                            padding: EdgeInsets.zero,
-                          ),
-                          const SizedBox(height: 10),
-                        ],
                         _PuzzleHeaderCard(
                           puzzle: puzzle,
                           pState: pState,
@@ -151,7 +239,26 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                         ],
                         if (pState.status == PuzzleStatus.solved) ...[
                           const SizedBox(height: 8),
-                          _buildSolvedBanner(pState, settings),
+                          if (_whatIf?.active == true) ...[
+                            if (_whatIf!.verdict(isAr) != null)
+                              Text(
+                                _whatIf!.verdict(isAr)!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            const SizedBox(height: 6),
+                            WhatIfReturnPill(
+                              isArabic: isAr,
+                              compact: true,
+                              onPressed: () => setState(_resetWhatIf),
+                            ),
+                          ] else
+                            _buildSolvedBanner(pState, settings),
                         ],
                         if (pState.isWeaknessSession) ...[
                           const SizedBox(height: 8),
@@ -161,8 +268,6 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                             onExit: ctrl.exitWeaknessSession,
                           ),
                         ],
-                        if (pState.status == PuzzleStatus.solved)
-                          MotifTeachingCard(puzzle: puzzle, isAr: isAr),
                         const SizedBox(height: 12),
                         _buildActionControls(
                           s: s,
@@ -204,14 +309,6 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                       isAr: isAr,
                     ),
                   ),
-                if (showFilters)
-                  _buildModeAndFiltersBar(
-                    context,
-                    s: s,
-                    pState: pState,
-                    ctrl: ctrl,
-                    horizontalPadding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                  ),
                 if (pState.isWeaknessSession)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -221,15 +318,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                       onExit: ctrl.exitWeaknessSession,
                     ),
                   ),
-                if (!pState.isRushMode && showFilters) ...[
-                  _buildThemeBar(
-                    s: s,
-                    pState: pState,
-                    ctrl: ctrl,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  const SizedBox(height: 6),
-                ] else if (pState.isRushMode)
+                if (pState.isRushMode)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
                     child: _buildRushCards(
@@ -242,42 +331,59 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                   ),
                 Expanded(
                   child: LayoutBuilder(
-                    builder: (context, boardConstraints) {
+                    builder: (context, inner) {
+                      final viewport = MediaQuery.sizeOf(context);
+                      final isPortrait = viewport.height >= viewport.width;
+                      final maxCap = isPortrait
+                          ? inner.maxWidth
+                          : (inner.maxWidth >= 600 ? 740.0 : 520.0);
+                      // Reserve constant room for the cue strip + action bar so the
+                      // board never shifts vertically between short and multi-line cues.
+                      final cueReserve = pState.isRushMode ? 0.0 : 148.0;
                       final rawSize = math.min(
-                        boardConstraints.maxWidth,
-                        boardConstraints.maxHeight,
+                        inner.maxWidth,
+                        inner.maxHeight - cueReserve,
                       );
                       final boardSize = rawSize <= 140
                           ? math.max(100.0, rawSize)
-                          : rawSize.clamp(140.0, 560.0);
-                      return Align(
-                        alignment: Alignment.bottomCenter,
-                        child: _buildBoard(
-                          settings: settings,
-                          pState: pState,
-                          ctrl: ctrl,
-                          boardSize: boardSize,
-                          edgeToEdge: true,
-                        ),
+                          : rawSize.clamp(140.0, maxCap).toDouble();
+
+                      return Column(
+                        children: [
+                          _buildBoard(
+                            settings: settings,
+                            pState: pState,
+                            ctrl: ctrl,
+                            boardSize: boardSize,
+                            edgeToEdge: boardSize >= inner.maxWidth - 2,
+                          ),
+                          if (!pState.isRushMode) ...[
+                            LotusFixedCueSlot(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.translucent,
+                                onTap: ctrl.cancelAutoAdvance,
+                                child: _buildBoardCueStrip(
+                                  puzzle: puzzle,
+                                  pState: pState,
+                                  isAr: isAr,
+                                  settings: settings,
+                                  ctrl: ctrl,
+                                ),
+                              ),
+                            ),
+                            const Spacer(),
+                            _buildActionControls(
+                              s: s,
+                              pState: pState,
+                              ctrl: ctrl,
+                              padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                            ),
+                          ],
+                        ],
                       );
                     },
                   ),
                 ),
-                if (!pState.isRushMode) ...[
-                  _buildBoardCueStrip(
-                    puzzle: puzzle,
-                    pState: pState,
-                    isAr: isAr,
-                    settings: settings,
-                    ctrl: ctrl,
-                  ),
-                  _buildActionControls(
-                    s: s,
-                    pState: pState,
-                    ctrl: ctrl,
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                  ),
-                ],
               ],
             ),
           ),
@@ -286,7 +392,9 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     );
 
     if (widget.inShell) {
+      _shellNavNotifier = ref.read(shellNavHiddenProvider.notifier);
       final inSpecialSession = pState.isRushMode || pState.isWeaknessSession;
+      _syncShellNavVisibility(_started || inSpecialSession);
       if (!_started && !inSpecialSession) {
         return Scaffold(
           appBar: AppBar(
@@ -295,10 +403,51 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
             ),
             actions: [
+              Semantics(
+                button: true,
+                label: isAr
+                    ? 'سلسلة الأيام: ${stats.effectiveForgivingStreak}'
+                    : 'Day streak: ${stats.effectiveForgivingStreak}',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () => context.push('/profile'),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.local_fire_department_rounded,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${stats.effectiveForgivingStreak}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               IconButton(
-                tooltip: isAr ? 'نقاط ضعفي' : 'My weak spots',
-                onPressed: () => openWeaknessRadar(context),
-                icon: const Icon(Icons.radar_rounded),
+                tooltip: isAr ? 'الحساب والإعدادات' : 'Account & Settings',
+                onPressed: () => context.push('/account'),
+                icon: const Icon(Icons.person_outline_rounded),
               ),
             ],
           ),
@@ -308,46 +457,50 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
               rating: stats.puzzleElo,
               solved: stats.puzzlesSolvedIds.length,
               onStart: _startSession,
+              onStartDaily: () async {
+                final bundle = await ref.read(dailyPuzzleProvider.future);
+                if (!mounted) return;
+                ctrl.openCustomPuzzle(bundle.puzzle, isDaily: true);
+                setState(() => _started = true);
+              },
+              onStartRush: () {
+                ctrl.toggleRushMode();
+                setState(() => _started = true);
+              },
             ),
           ),
         );
       }
-      return Scaffold(
-        appBar: AppBar(
-          leadingWidth: inSpecialSession ? null : 150,
-          leading: inSpecialSession
-              ? null
-              : Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (pState.isRushMode) {
+            ctrl.stopPuzzleRush();
+          } else if (pState.isWeaknessSession) {
+            ctrl.exitWeaknessSession();
+          }
+          setState(() => _started = false);
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            leading: inSpecialSession
+                ? null
+                : IconButton(
                     key: const ValueKey('puzzles_back_home'),
+                    tooltip: isAr ? 'رجوع' : 'Back',
                     onPressed: () => setState(() => _started = false),
-                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                    label: Text(
-                      isAr ? 'أنواع الألغاز' : 'Puzzle types',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    icon: const Icon(Icons.arrow_back_rounded),
                   ),
-                ),
-          title: inSpecialSession
-              ? Text(
-                  s.navPuzzles,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20),
-                )
-              : null,
-          actions: [
-            IconButton(
-              tooltip: isAr ? 'فلاتر' : 'Filters',
-              onPressed: () =>
-                  setState(() => _showAdvancedFilters = !_showAdvancedFilters),
-              icon: Icon(
-                _showAdvancedFilters ? Icons.close_rounded : Icons.tune_rounded,
-              ),
-            ),
-          ],
+            title: inSpecialSession
+                ? Text(
+                    s.navPuzzles,
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20),
+                  )
+                : null,
+          ),
+          body: SafeArea(child: body),
         ),
-        body: SafeArea(child: body),
       );
     }
 
@@ -361,20 +514,32 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
           onStart: _startSession,
         );
       }
-      return Column(
-        children: [
-          if (!inSpecialSession)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                key: const ValueKey('puzzles_back_home'),
-                onPressed: () => setState(() => _started = false),
-                icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                label: Text(isAr ? 'أنواع الألغاز' : 'Puzzle types'),
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (pState.isRushMode) {
+            ctrl.stopPuzzleRush();
+          } else if (pState.isWeaknessSession) {
+            ctrl.exitWeaknessSession();
+          }
+          setState(() => _started = false);
+        },
+        child: Column(
+          children: [
+            if (!inSpecialSession)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: const ValueKey('puzzles_back_home'),
+                  onPressed: () => setState(() => _started = false),
+                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                  label: Text(isAr ? 'أنواع الألغاز' : 'Puzzle types'),
+                ),
               ),
-            ),
-          Expanded(child: body),
-        ],
+            Expanded(child: body),
+          ],
+        ),
       );
     }
 
@@ -384,16 +549,6 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
           s.navPuzzles,
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
         ),
-        actions: [
-          IconButton(
-            tooltip: isAr ? 'فلاتر' : 'Filters',
-            onPressed: () =>
-                setState(() => _showAdvancedFilters = !_showAdvancedFilters),
-            icon: Icon(
-              _showAdvancedFilters ? Icons.close_rounded : Icons.tune_rounded,
-            ),
-          ),
-        ],
       ),
       body: SafeArea(child: body),
     );
@@ -414,13 +569,15 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     final selectedIdx = pState.selectedBracketId == null
         ? -1
         : kRatingBrackets.indexWhere((b) => b.id == pState.selectedBracketId);
-    final levelNum = selectedIdx >= 0 ? selectedIdx + 1 : 0;
-    final levelTitle = levelNum == 0
-        ? (isAr ? 'كل المستويات' : 'All Levels')
-        : (isAr ? 'المستوى $levelNum' : 'Level $levelNum');
     final rangeLabel = selectedIdx >= 0
         ? kRatingBrackets[selectedIdx].label
-        : '${puzzle.rating} • ${pState.puzzleIndex + 1}/${pState.filteredPuzzles.length}';
+        : (isAr ? 'مختلط' : 'Mixed');
+    final activeRank = rankForXp(
+      effectiveRankXp(
+        xp: stats.xp,
+        calibratedElo: stats.placementEstimatedElo,
+      ),
+    );
 
     void stepLevel(int delta) {
       if (delta < 0) {
@@ -440,157 +597,94 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
       }
     }
 
+    // Lotus minimal puzzle HUD: rank shield + rating | - range + stepper only.
+    // Keep stepper IconButtons outside FittedBox so tap targets stay >= 48x48dp.
     return Row(
       children: [
-        Text(
-          '${stats.puzzleElo}',
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontSize: 28,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.6,
-          ),
-        ),
-        if ((pState.ratingDelta ?? 0) != 0) ...[
-          const SizedBox(width: 6),
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Text(
-              pState.ratingDelta! > 0
-                  ? '+${pState.ratingDelta}'
-                  : '${pState.ratingDelta}',
-              semanticsLabel: isAr
-                  ? 'تغيّر التقييم ${pState.ratingDelta}'
-                  : 'Rating change ${pState.ratingDelta}',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: pState.ratingDelta! > 0
-                    ? AppColors.emerald
-                    : AppColors.coral,
-              ),
-            ),
-          ),
-        ],
-        if (stats.puzzleStreak > 0) ...[
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(12),
-            ),
+        RankShieldEmblem(rank: activeRank, size: 30),
+        const SizedBox(width: 6),
+        Flexible(
+          flex: 2,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.local_fire_department_rounded,
-                  size: 14,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 3),
                 Text(
-                  '${stats.puzzleStreak}',
-                  style: TextStyle(
-                    fontSize: 12,
+                  '${stats.puzzleElo}',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontSize: 24,
                     fontWeight: FontWeight.w800,
-                    color: theme.colorScheme.primary,
+                    letterSpacing: -0.5,
                   ),
                 ),
+                if ((pState.ratingDelta ?? 0) != 0) ...[
+                  const SizedBox(width: 6),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(
+                      pState.ratingDelta! > 0
+                          ? '+${pState.ratingDelta}'
+                          : '${pState.ratingDelta}',
+                      semanticsLabel: isAr
+                          ? 'تغيّر التقييم ${pState.ratingDelta}'
+                          : 'Rating change ${pState.ratingDelta}',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: pState.ratingDelta! > 0
+                            ? AppColors.emeraldText(
+                                Theme.of(context).brightness == Brightness.dark,
+                              )
+                            : AppColors.coralText(
+                                Theme.of(context).brightness == Brightness.dark,
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-        ],
-        const SizedBox(width: 8),
-        Expanded(
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerEnd,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    onPressed: () => stepLevel(-1),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 32, minHeight: 32),
-                    icon: const Icon(Icons.remove_rounded, size: 20),
-                  ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        levelTitle,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14.5,
-                        ),
-                      ),
-                      Text(
-                        rangeLabel,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: muted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                  IconButton(
-                    onPressed: selectedIdx + 1 >= kRatingBrackets.length
-                        ? null
-                        : () => stepLevel(1),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 32, minHeight: 32),
-                    icon: const Icon(Icons.add_rounded, size: 20),
-                  ),
-                  IconButton(
-                    tooltip: isAr ? 'رادار نقاط الضعف' : 'Weakness Radar',
-                    onPressed: () => openWeaknessRadar(context),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 32, minHeight: 32),
-                    icon: const Icon(Icons.radar_rounded, size: 19),
-                  ),
-                  if (widget.embedded)
-                    IconButton(
-                      tooltip: isAr ? 'فلاتر' : 'Filters',
-                      onPressed: () => setState(
-                        () => _showAdvancedFilters = !_showAdvancedFilters,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 32, minHeight: 32),
-                      icon: Icon(
-                        _showAdvancedFilters
-                            ? Icons.close_rounded
-                            : Icons.tune_rounded,
-                        size: 19,
-                      ),
-                    ),
-                  if (!pState.isRushMode)
-                    PopupMenuButton<String>(
-                      key: const ValueKey('puzzle_more_menu'),
-                      icon: const Icon(Icons.more_horiz_rounded, size: 19),
-                      padding: EdgeInsets.zero,
-                      onSelected: (_) =>
-                          showSendPuzzleToFriendSheet(context, ref, puzzle),
-                      itemBuilder: (_) => [
-                        PopupMenuItem<String>(
-                          value: 'send',
-                          child: Text(isAr ? 'أرسله لصديق' : 'Send to friend'),
-                        ),
-                      ],
-                    ),
-                ],
+        ),
+        const SizedBox(width: 4),
+        Flexible(
+          flex: 3,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              IconButton(
+                tooltip: isAr ? 'تقليل المستوى' : 'Decrease rating band',
+                onPressed: () => stepLevel(-1),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.remove_rounded, size: 19),
               ),
-            ),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    rangeLabel,
+                    maxLines: 1,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: muted,
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: isAr ? 'رفع المستوى' : 'Increase rating band',
+                onPressed: selectedIdx + 1 >= kRatingBrackets.length
+                    ? null
+                    : () => stepLevel(1),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.add_rounded, size: 19),
+              ),
+            ],
           ),
         ),
       ],
@@ -609,9 +703,22 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
   }
 
   Widget _buildSolvedBanner(PuzzlesState pState, AppSettings settings) {
-    return LotusFeedbackBanner(
-      isSuccess: !pState.solutionRevealed,
-      text: _solvedText(pState, settings),
+    final banner = pState.solutionRevealed
+        ? LotusExplanationBar(text: _solvedText(pState, settings))
+        : LotusFeedbackBanner(
+            isSuccess: true,
+            text: _solvedText(pState, settings),
+          );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        banner,
+        MotifTeachingCard(
+          puzzle: pState.currentPuzzle,
+          isAr: settings.isArabic,
+          compact: true,
+        ),
+      ],
     );
   }
 
@@ -620,9 +727,18 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
   /// lives in the existing action row (the hint button's slot).
   String _wrongText(PuzzlesState pState, AppSettings settings) {
     final fb = pState.wrongState?.feedback;
-    return fb == null
+    final base = fb == null
         ? CoachPhrases.notQuite.of(settings)
         : fb.line.of(settings);
+    final puzzle = pState.currentPuzzle;
+    final themeId = primaryCatalogTheme([...puzzle.effectiveTags, puzzle.theme]);
+    final info = themeId == null ? null : kPuzzleThemeById[themeId];
+    if (info == null) return base;
+    final isAr = settings.isArabic;
+    final cue = isAr
+        ? ' • الفكرة: ${info.title(true)}'
+        : ' • Look for: ${info.title(false)}';
+    return '$base$cue';
   }
 
   Widget _buildWrongPanel(PuzzlesState pState, AppSettings settings) {
@@ -641,16 +757,36 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     required AppSettings settings,
     required PuzzlesController ctrl,
   }) {
-    if (pState.status == PuzzleStatus.solved) {
-      final ds = pState.dailyStats;
-      if (ds == null) {
+    final impulse = ref.watch(impulseSessionProvider);
+    if (pState.status == PuzzleStatus.solved || pState.solutionRevealed) {
+      if (_whatIf?.active == true) {
+        final verdict = _whatIf!.verdict(isAr) ??
+            (isAr ? 'جاري تحليل النقلة...' : 'Evaluating branch...');
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildSolvedBanner(pState, settings),
-            MotifTeachingCard(puzzle: puzzle, isAr: isAr),
+            Text(
+              verdict,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            WhatIfReturnPill(
+              isArabic: isAr,
+              compact: true,
+              onPressed: () => setState(_resetWhatIf),
+            ),
           ],
         );
+      }
+      final ds = pState.dailyStats;
+      if (ds == null) {
+        return _buildSolvedBanner(pState, settings);
       }
       final pctTxt = ds.fasterThanPercent != null
           ? (isAr
@@ -683,10 +819,37 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
       );
     }
     if (pState.status == PuzzleStatus.wrong) {
+      final showBrake = impulse.isBrakeActive && settings.smartBrakeEnabled;
       if (pState.wrongState != null) {
+        if (!showBrake) {
+          return LotusExplanationBar(
+            key: const ValueKey('puzzle_wrong_line'),
+            text: _wrongText(pState, settings),
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LotusExplanationBar(
+              key: const ValueKey('smart_brake_cue'),
+              text: isAr
+                  ? 'تأنَّ 3 ثوانٍ — افحص ردود الخصم'
+                  : 'Pause 3 seconds — check opponent replies',
+            ),
+            const SizedBox(height: 6),
+            LotusExplanationBar(
+              key: const ValueKey('puzzle_wrong_line'),
+              text: _wrongText(pState, settings),
+            ),
+          ],
+        );
+      }
+      if (showBrake) {
         return LotusExplanationBar(
-          key: const ValueKey('puzzle_wrong_line'),
-          text: _wrongText(pState, settings),
+          key: const ValueKey('smart_brake_cue'),
+          text: isAr
+              ? 'تأنَّ 3 ثوانٍ — افحص ردود الخصم'
+              : 'Pause 3 seconds — check opponent replies',
         );
       }
       return Padding(
@@ -733,9 +896,7 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
             : "Today's puzzle is done ✓ — replay it for practice • $turnLabel",
       );
     }
-    final cue = pState.hintStep > 0
-        ? _hintText(pState, settings)
-        : '${visiblePuzzleTitle(puzzle, pState, isAr)} • $turnLabel';
+    final cue = pState.hintStep > 0 ? _hintText(pState, settings) : turnLabel;
     return LotusExplanationBar(text: cue);
   }
 
@@ -746,409 +907,80 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     required double boardSize,
     bool edgeToEdge = false,
   }) {
+    final puzzleKey =
+        '${pState.currentPuzzle.id}_${pState.moveCursor}_${pState.status.name}';
+    if (_whatIf != null && _whatIfAnchorPuzzleKey != puzzleKey) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _whatIfAnchorPuzzleKey != puzzleKey) {
+          setState(_resetWhatIf);
+        }
+      });
+    }
+    final canWhatIf = !pState.isRushMode &&
+        (pState.status == PuzzleStatus.solved || pState.solutionRevealed);
+    final activeWhatIf = canWhatIf && _whatIf?.active == true ? _whatIf : null;
+    final boardPos = activeWhatIf?.currentPosition ?? pState.position;
     final canMoveOnBoard = pState.isRushMode
         ? (pState.rushActive && !pState.rushGameOver)
-        : (pState.status != PuzzleStatus.solved && pState.wrongState == null);
-
-    return ChessBoardWrapper(
-      size: boardSize,
-      edgeToEdge: edgeToEdge,
-      orientation: pState.playerSide,
-      boardTheme: settings.boardTheme,
-      pieceSet: settings.pieceSet,
-      showCoordinates: settings.showCoordinates,
-      shapes: pState.isRushMode ? const {} : pState.shapes,
-      annotations: pState.annotations,
-      onMove: (move, {viaDragAndDrop}) => ctrl.onUserMove(move),
-      gameData: GameData(
-        fen: pState.position.fen,
-        playerSide: !canMoveOnBoard
-            ? PlayerSide.none
-            : (pState.playerSide == Side.white
-                  ? PlayerSide.white
-                  : PlayerSide.black),
-        sideToMove: pState.position.turn,
-        validMoves: makeLegalMoves(pState.position),
-        lastMove: pState.lastMove,
-        kingSquareInCheck: pState.position.isCheck
-            ? pState.position.board.kingOf(pState.position.turn)
-            : null,
-      ),
-    );
-  }
-
-  Widget _buildModeAndFiltersBar(
-    BuildContext context, {
-    required AppStrings s,
-    required PuzzlesState pState,
-    required PuzzlesController ctrl,
-    required EdgeInsetsGeometry horizontalPadding,
-  }) {
-    final activeBracket = pState.selectedBracketId == null
-        ? null
-        : kRatingBrackets
-              .where((b) => b.id == pState.selectedBracketId)
-              .firstOrNull;
-    final dailyDone =
-        ref.watch(dailyPuzzleProgressProvider).isDoneOn(DateTime.now());
-    final isArLabel = ref.read(settingsProvider).isArabic;
-
-    return Padding(
-      padding: horizontalPadding,
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-            FilterChip(
-              avatar: const Icon(Icons.tune_rounded, size: 16),
-              label: Text(
-                s.nearMyElo,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
+        : (canWhatIf ||
+            (pState.status != PuzzleStatus.solved && pState.wrongState == null));
+    final canTouchRetry = !pState.isRushMode &&
+        pState.status == PuzzleStatus.wrong &&
+        pState.wrongState != null &&
+        !pState.wrongState!.isPending;
+    final shapes = activeWhatIf != null
+        ? <Shape>{
+            if (activeWhatIf.engineReplyMove is NormalMove)
+              Arrow(
+                color: AppColors.emerald.withValues(alpha: 0.78),
+                orig: (activeWhatIf.engineReplyMove! as NormalMove).from,
+                dest: (activeWhatIf.engineReplyMove! as NormalMove).to,
               ),
-              selected: pState.nearMyElo && !pState.isRushMode,
-              visualDensity: VisualDensity.compact,
-              onSelected: (_) => ctrl.toggleNearMyElo(),
-            ),
-            const SizedBox(width: 6),
-            FilterChip(
-              avatar: Icon(
-                Icons.bolt_rounded,
-                size: 17,
-                color: pState.isRushMode
-                    ? AppColors.amber
-                    : Theme.of(context).iconTheme.color,
-              ),
-              label: Text(
-                s.puzzleRush,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              selected: pState.isRushMode,
-              selectedColor: AppColors.amber.withValues(alpha: 0.2),
-              checkmarkColor: AppColors.amber,
-              visualDensity: VisualDensity.compact,
-              onSelected: (_) => ctrl.toggleRushMode(),
-            ),
-            const SizedBox(width: 6),
-            ActionChip(
-              avatar: Icon(
-                dailyDone ? Icons.check_circle_rounded : Icons.today_rounded,
-                size: 16,
-                color: pState.isDailyPuzzle || dailyDone
-                    ? AppColors.emerald
-                    : null,
-              ),
-              label: Text(
-                ref.read(settingsProvider).isArabic
-                    ? (dailyDone ? 'لغز اليوم ✓' : 'لغز اليوم')
-                    : (dailyDone ? 'Daily ✓' : 'Daily'),
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              visualDensity: VisualDensity.compact,
-              onPressed: () async {
-                final bundle = await ref.read(dailyPuzzleProvider.future);
-                if (!context.mounted) return;
-                ctrl.openCustomPuzzle(bundle.puzzle, isDaily: true);
-              },
-            ),
-            ActionChip(
-              avatar: const Icon(
-                Icons.radar_rounded,
-                size: 16,
-                color: AppColors.coral,
-              ),
-              label: Text(
-                isArLabel ? 'رادار نقاط الضعف' : 'Weakness Radar',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              visualDensity: VisualDensity.compact,
-              onPressed: () => openWeaknessRadar(context),
-            ),
-            if (!pState.isRushMode) ...[
-              const SizedBox(width: 6),
-              PopupMenuButton<String>(
-                tooltip: s.ratingBracket,
-                onSelected: (value) {
-                  ctrl.selectRatingBracket(
-                    value == _allBracketsKey ? null : value,
-                  );
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem<String>(
-                    value: _allBracketsKey,
-                    child: Row(
-                      children: [
-                        Icon(
-                          pState.selectedBracketId == null
-                              ? Icons.check_rounded
-                              : Icons.all_inclusive_rounded,
-                          size: 16,
-                          color: pState.selectedBracketId == null
-                              ? AppColors.emerald
-                              : null,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(s.allRatings),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuDivider(),
-                  ...kRatingBrackets.map(
-                    (b) => PopupMenuItem<String>(
-                      value: b.id,
-                      child: Row(
-                        children: [
-                          Icon(
-                            pState.selectedBracketId == b.id
-                                ? Icons.check_rounded
-                                : Icons.leaderboard_outlined,
-                            size: 16,
-                            color: pState.selectedBracketId == b.id
-                                ? AppColors.emerald
-                                : null,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(b.label),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: activeBracket != null
-                        ? AppColors.emerald.withValues(alpha: 0.16)
-                        : Theme.of(context).colorScheme.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: activeBracket != null
-                          ? AppColors.emerald
-                          : Theme.of(context).dividerColor,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.leaderboard_rounded,
-                        size: 15,
-                        color: activeBracket != null
-                            ? AppColors.emerald
-                            : Theme.of(context).hintColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        activeBracket?.label ?? s.ratingBracket,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: activeBracket != null
-                              ? AppColors.emerald
-                              : null,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.arrow_drop_down_rounded, size: 17),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.sky.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.extension_rounded,
-                      size: 13.5,
-                      color: AppColors.sky,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${pState.filteredPuzzles.length}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.sky,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
-  }
-
-  Widget _buildThemeBar({
-    required AppStrings s,
-    required PuzzlesState pState,
-    required PuzzlesController ctrl,
-    required EdgeInsetsGeometry padding,
-  }) {
-    return SizedBox(
-      height: 38,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: padding,
-        children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 6),
-            child: ChoiceChip(
-              label: Text(s.allThemes),
-              selected: pState.selectedTheme == null,
-              visualDensity: VisualDensity.compact,
-              onSelected: (_) => ctrl.selectTheme(null),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 6),
-            child: ActionChip(
-              avatar: const Icon(Icons.category_rounded, size: 16),
-              label: Text(s.isArabic ? 'تصفّح المواضيع ▾' : 'Browse themes ▾'),
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _showThemeBrowser(context, pState, ctrl, s.isArabic),
-            ),
-          ),
-          ...kPuzzleThemeCatalog.map(
-            (info) => Padding(
-              padding: const EdgeInsetsDirectional.only(end: 6),
-              child: ChoiceChip(
-                label: Text(info.title(s.isArabic)),
-                selected: pState.selectedTheme == info.id,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => ctrl.selectTheme(info.id),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Grouped theme browser (Tactics / Mates / Endgames / Phases) with the
-  /// Lotus per-band puzzle counts for the active rating bracket.
-  void _showThemeBrowser(
-    BuildContext context,
-    PuzzlesState pState,
-    PuzzlesController ctrl,
-    bool isAr,
-  ) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => Consumer(
-        builder: (ctx, ref, _) {
-          final manifest =
-              ref.watch(lotusPuzzleManifestProvider).value ??
-                  LotusPuzzleManifest.empty;
-          final themeStats = ref.watch(puzzleThemeStatsProvider);
-          final bracket = pState.selectedBracketId;
-          String countLabel(PuzzleThemeInfo info) {
-            if (!info.lotus) return '';
-            final n = bracket == null
-                ? (manifest.themes[info.id] ?? 0)
-                : manifest.countInBand(info.id, bracket);
-            return n > 0 ? ' · $n' : '';
           }
+        : (pState.isRushMode ? const <Shape>{} : pState.shapes);
 
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.8,
-              ),
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                children: [
-                  Text(
-                    isAr ? 'مواضيع الألغاز' : 'Puzzle themes',
-                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    bracket == null
-                        ? (isAr
-                            ? 'كل المستويات — اختر مستوى من شريط التقييم للتصفية.'
-                            : 'All levels — pick a rating level to filter.')
-                        : (isAr
-                            ? 'المستوى ${bracket.replaceAll('_', '–')}'
-                            : 'Level ${bracket.replaceAll('_', '–')}'),
-                    style: TextStyle(color: Theme.of(ctx).hintColor),
-                  ),
-                  const SizedBox(height: 8),
-                  ChoiceChip(
-                    label: Text(isAr ? 'مختلط (كل المواضيع)' : 'Mixed (all themes)'),
-                    selected: pState.selectedTheme == null,
-                    onSelected: (_) {
-                      ctrl.selectTheme(null);
-                      Navigator.of(ctx).pop();
-                    },
-                  ),
-                  for (final group in PuzzleThemeGroup.values) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 14, bottom: 6),
-                      child: Text(
-                        puzzleThemeGroupLabel(group, isAr),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final info in kPuzzleThemeCatalog
-                            .where((t) => t.group == group))
-                          ChoiceChip(
-                            avatar: (themeStats[info.id]?.attempts ?? 0) > 0
-                                ? Text(
-                                    '${(themeStats[info.id]!.rate * 100).round()}%',
-                                    style: const TextStyle(fontSize: 10),
-                                  )
-                                : null,
-                            label: Text('${info.title(isAr)}${countLabel(info)}'),
-                            selected: pState.selectedTheme == info.id,
-                            onSelected: (_) {
-                              ctrl.selectTheme(info.id);
-                              Navigator.of(ctx).pop();
-                            },
-                          ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        ctrl.cancelAutoAdvance();
+        if (canTouchRetry) {
+          ctrl.retryAfterWrongMove();
+        }
+      },
+      child: ChessBoardWrapper(
+        size: boardSize,
+        edgeToEdge: edgeToEdge,
+        orientation: pState.playerSide,
+        boardTheme: settings.boardTheme,
+        pieceSet: settings.pieceSet,
+        showCoordinates: settings.showCoordinates,
+        shapes: shapes,
+        annotations:
+            (pState.solutionRevealed || activeWhatIf != null) ? const {} : pState.annotations,
+        onMove: (move, {viaDragAndDrop}) {
+          if (canWhatIf) {
+            ctrl.cancelAutoAdvance();
+            _onWhatIfMove(pState, move);
+          } else {
+            ctrl.onUserMove(move);
+          }
         },
+        gameData: GameData(
+          fen: boardPos.fen,
+          playerSide: !canMoveOnBoard
+              ? PlayerSide.none
+              : (canWhatIf
+                  ? PlayerSide.both
+                  : (pState.playerSide == Side.white
+                      ? PlayerSide.white
+                      : PlayerSide.black)),
+          sideToMove: boardPos.turn,
+          validMoves: makeLegalMoves(boardPos),
+          lastMove: activeWhatIf?.lastMove ?? pState.lastMove,
+          kingSquareInCheck: boardPos.isCheck
+              ? boardPos.board.kingOf(boardPos.turn)
+              : null,
+        ),
       ),
     );
   }
@@ -1220,43 +1052,40 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
     // While a wrong move is explained, the same button becomes "Try again".
     final explainingWrong =
         pState.status == PuzzleStatus.wrong && pState.wrongState != null;
+    // Lotus minimal puzzle controls: only Hint/Retry + Show solution/Next
+    // (plus a quiet analyze icon after completion).
     return Padding(
       padding: padding,
       child: Row(
         children: [
-          IconButton.outlined(
-            onPressed: ctrl.previousPuzzle,
-            icon: Icon(
-              Icons.chevron_left_rounded, // auto-mirrors in RTL
-            ),
-          ),
-          const SizedBox(width: 6),
           Expanded(
             child: OutlinedButton.icon(
-              key: const ValueKey('puzzle_hint_button'),
-              onPressed: finished
-                  ? ctrl.retryPuzzle
-                  : (explainingWrong
-                      ? ctrl.retryAfterWrongMove
+              key: ValueKey(
+                explainingWrong
+                    ? 'puzzle_retry_wrong_button'
+                    : 'puzzle_hint_button',
+              ),
+              onPressed: explainingWrong
+                  ? ctrl.retryAfterWrongMove
+                  : (finished
+                      ? ctrl.retryPuzzle
                       : (hintsLeft ? ctrl.showHint : null)),
               icon: Icon(
-                finished || explainingWrong
+                (finished || explainingWrong)
                     ? Icons.refresh_rounded
                     : Icons.lightbulb_outline_rounded,
                 size: 18,
               ),
               label: Text(
-                finished
-                    ? s.retry
-                    : (explainingWrong
-                        ? CoachPhrases.tryAgain.of(settings)
-                        : s.hint),
+                explainingWrong
+                    ? CoachPhrases.tryAgain.of(settings)
+                    : (finished ? s.retry : s.hint),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 8),
           Expanded(
             child: finished
                 ? FilledButton.icon(
@@ -1278,13 +1107,23 @@ class _PuzzlesScreenState extends ConsumerState<PuzzlesScreen> {
                     ),
                   ),
           ),
-          const SizedBox(width: 6),
-          IconButton.outlined(
-            onPressed: ctrl.nextPuzzle,
-            icon: Icon(
-              Icons.chevron_right_rounded, // auto-mirrors in RTL
+          if (finished) ...[
+            const SizedBox(width: 6),
+            IconButton(
+              key: const ValueKey('puzzle_analyze_after_done'),
+              tooltip: s.isArabic ? 'تحليل الموقف' : 'Analyze position',
+              onPressed: () {
+                Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PositionAnalyzerScreen(
+                      initialFen: pState.position.fen,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.search_rounded),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -1619,11 +1458,11 @@ class _RushHudCard extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               IconButton(
+                tooltip: s.isArabic ? 'إغلاق السباق' : 'Close rush',
                 onPressed: onStop,
-                visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                icon: const Icon(Icons.close_rounded, size: 18),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.close_rounded, size: 20),
               ),
             ],
           ),
@@ -1762,31 +1601,48 @@ class _RushGameOverCard extends StatelessWidget {
 
 /// Short motif teaching card shown after a puzzle is solved (AR+EN).
 class MotifTeachingCard extends StatelessWidget {
-  const MotifTeachingCard({super.key, required this.puzzle, required this.isAr});
+  const MotifTeachingCard({
+    super.key,
+    required this.puzzle,
+    required this.isAr,
+    this.compact = false,
+  });
 
   final ChessPuzzle puzzle;
   final bool isAr;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final id = primaryCatalogTheme([...puzzle.effectiveTags, puzzle.theme]);
     final info = id == null ? null : kPuzzleThemeById[id];
     if (info == null) return const SizedBox.shrink();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark
+        ? AppColors.darkSurfaceElevated
+        : AppColors.lightSurfaceElevated;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final fg = isDark ? AppColors.darkText : AppColors.lightText;
+    final accent = isDark ? AppColors.sky : const Color(0xFF0369A1);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      key: const ValueKey('puzzle_motif_teaching_card'),
+      padding: EdgeInsets.fromLTRB(12, compact ? 4 : 6, 12, 0),
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 10 : 12,
+          vertical: compact ? 5 : 8,
+        ),
         decoration: BoxDecoration(
-          color: AppColors.sky.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.sky.withValues(alpha: 0.4)),
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: border),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.school_rounded, size: 18, color: AppColors.sky),
-            const SizedBox(width: 8),
+            Icon(Icons.school_rounded, size: compact ? 15 : 18, color: accent),
+            const SizedBox(width: 6),
             Expanded(
               child: Text.rich(
                 TextSpan(
@@ -1795,14 +1651,17 @@ class MotifTeachingCard extends StatelessWidget {
                       text: isAr
                           ? 'الفكرة: ${info.title(true)} — '
                           : 'Motif: ${info.title(false)} — ',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                      style: TextStyle(fontWeight: FontWeight.w700, color: fg),
                     ),
-                    TextSpan(text: info.teach(isAr)),
+                    TextSpan(
+                      text: info.teach(isAr),
+                      style: TextStyle(color: fg.withValues(alpha: 0.86)),
+                    ),
                   ],
                 ),
-                maxLines: 3,
+                maxLines: compact ? 2 : 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5, height: 1.3),
+                style: TextStyle(fontSize: compact ? 11.5 : 12.5, height: 1.25),
               ),
             ),
           ],
@@ -1859,29 +1718,177 @@ class _WeaknessSessionBanner extends StatelessWidget {
 }
 
 
-/// Lotus-style puzzles home: rating + solved, the puzzle types, one button.
-class _PuzzlesHome extends StatelessWidget {
+typedef PuzzleMotifDiagram = ({
+  String fen,
+  int minFile,
+  int maxFile,
+  int minRank,
+  int maxRank,
+  List<MiniBoardArrow> arrows,
+});
+
+const Map<String, PuzzleMotifDiagram> kPuzzleMotifDiagrams = {
+  'fork': (
+    fen: '4r1k1/5q2/3N4/8/8/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.d6, to: Square.e8, color: Color(0xFF1F9D55)),
+      MiniBoardArrow(from: Square.d6, to: Square.f7, color: Color(0xFF1F9D55)),
+    ],
+  ),
+  'pin': (
+    fen: '6k1/5q2/8/3B4/8/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.d5, to: Square.g8, color: Color(0xFF1F9D55)),
+    ],
+  ),
+  'skewer': (
+    fen: '4q3/8/4k3/8/4R3/8/8/K7 b - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.e4, to: Square.e8, color: Color(0xFF1F9D55)),
+    ],
+  ),
+  'discoveredAttack': (
+    fen: '4k1q1/8/4B3/8/4R3/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.e6, to: Square.g8, color: Color(0xFF1F9D55)),
+      MiniBoardArrow(from: Square.e4, to: Square.e8, color: Color(0xFFEF4444)),
+    ],
+  ),
+  'doubleCheck': (
+    fen: '4r1k1/8/5N2/3Q4/8/8/8/K7 b - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.f6, to: Square.g8, color: Color(0xFF1F9D55)),
+      MiniBoardArrow(from: Square.d5, to: Square.g8, color: Color(0xFF1F9D55)),
+    ],
+  ),
+  'xRayAttack': (
+    fen: '4r1k1/5p2/8/4R3/4Q3/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.e4, to: Square.e8, color: Color(0xFF1F9D55)),
+    ],
+  ),
+  'deflection': (
+    fen: '4r1k1/5ppp/8/3R4/3Q4/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.d5, to: Square.e5, color: Color(0xFF1F9D55)),
+      MiniBoardArrow(from: Square.e8, to: Square.e5, color: Color(0xFFEF4444)),
+    ],
+  ),
+  'capturingDefender': (
+    fen: '6k1/5pp1/4n3/3BR1q1/8/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.d5, to: Square.e6, color: Color(0xFF1F9D55)),
+      MiniBoardArrow(from: Square.e5, to: Square.g5, color: Color(0xFFEF4444)),
+    ],
+  ),
+  'intermezzo': (
+    fen: '6k1/5ppp/4q3/3R4/4Q3/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.d5, to: Square.d8, color: Color(0xFF1F9D55)),
+    ],
+  ),
+  'clearance': (
+    fen: '5rk1/5pp1/8/4R3/3Q4/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.e5, to: Square.h5, color: Color(0xFF1F9D55)),
+      MiniBoardArrow(from: Square.d4, to: Square.g7, color: Color(0xFFEF4444)),
+    ],
+  ),
+  'sacrifice': (
+    fen: '5r1k/6pp/4Q2N/8/8/8/8/K7 w - - 0 1',
+    minFile: 3,
+    maxFile: 7,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.e6, to: Square.g8, color: Color(0xFF1F9D55)),
+    ],
+  ),
+  'trappedPiece': (
+    fen: '6k1/p1p5/1b6/8/PPP5/8/8/6K1 w - - 0 1',
+    minFile: 0,
+    maxFile: 4,
+    minRank: 3,
+    maxRank: 7,
+    arrows: [
+      MiniBoardArrow(from: Square.c4, to: Square.c5, color: Color(0xFF1F9D55)),
+    ],
+  ),
+};
+
+/// Lotus-style puzzles home: rating + solved + daily goal + visual motif diagrams.
+class _PuzzlesHome extends ConsumerWidget {
   const _PuzzlesHome({
     required this.isAr,
     required this.rating,
     required this.solved,
     required this.onStart,
+    this.onStartDaily,
+    this.onStartRush,
   });
 
   final bool isAr;
   final int rating;
   final int solved;
   final ValueChanged<String?> onStart;
+  final VoidCallback? onStartDaily;
+  final VoidCallback? onStartRush;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final boardTheme = ref.watch(settingsProvider.select((s) => s.boardTheme));
     final themes = kPuzzleThemeCatalog
         .where((t) => t.group == PuzzleThemeGroup.tactics)
         .take(12)
         .toList();
+    final solvedToday = ref.watch(
+      userStatsProvider.select((s) => s.puzzlesSolvedToday),
+    );
+    final dailyGoalTarget = 5;
+    final dailyGoalProgress = math.min(solvedToday, dailyGoalTarget);
 
     Widget stat(String label, String value) => Expanded(
           child: LotusElevatedCard(
@@ -1904,96 +1911,243 @@ class _PuzzlesHome extends StatelessWidget {
           ),
         );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 4, 18, 16),
+    final dailyGoalCard = LotusElevatedCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      radius: 18,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  stat(isAr ? 'تصنيف الألغاز' : 'Puzzle rating', '$rating'),
-                  const SizedBox(width: 10),
-                  stat(isAr ? 'ألغاز محلولة' : 'Solved', '$solved'),
-                ],
+              Icon(
+                Icons.flag_rounded,
+                size: 16,
+                color: theme.colorScheme.primary,
               ),
-              const SizedBox(height: 22),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      isAr ? 'أنواع الألغاز' : 'Puzzle types',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => openWeaknessRadar(context),
-                    child: Text(isAr ? 'نقاط ضعفي' : 'My weak spots'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              GridView(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  mainAxisExtent: 64,
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isAr ? 'الهدف اليومي' : 'Daily goal',
+                  style: TextStyle(fontSize: 12.5, color: muted),
                 ),
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  for (var i = 0; i < themes.length; i++)
-                    StaggeredEntrance(
-                      index: i,
-                      child: TactilePress(
-                        pressedScale: 0.96,
-                        child: LotusElevatedCard(
-                          key: ValueKey('puzzle_type_${themes[i].id}'),
-                          onTap: () => onStart(themes[i].id),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                          radius: 16,
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: Text(
-                              themes[i].title(isAr),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+              ),
+              Text(
+                '$dailyGoalProgress/$dailyGoalTarget',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: theme.colorScheme.primary,
+                ),
               ),
             ],
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
-          child: TactilePress(
-            child: FilledButton(
-              key: const ValueKey('puzzles_start'),
-              onPressed: () => onStart(null),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-              ),
-              child: Text(isAr ? 'ابدأ حل الألغاز' : 'Start solving'),
+          const SizedBox(height: 6),
+          Text(
+            isAr ? 'حل $dailyGoalTarget ألغاز' : 'Solve $dailyGoalTarget puzzles',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: dailyGoalProgress / dailyGoalTarget,
+              minHeight: 5,
             ),
           ),
-        ),
-      ],
+        ],
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isTablet = constraints.maxWidth >= 600;
+        final cols = isTablet ? 4 : 2;
+        final gridPad = 36.0 + (cols - 1) * 10.0;
+        final cardW = ((constraints.maxWidth - gridPad) / cols).clamp(110.0, 220.0);
+        final miniSize = (cardW - 20).clamp(84.0, 172.0);
+        final textScale = MediaQuery.textScalerOf(context).scale(12.5);
+        final titleAllowance = (textScale * 2.95) + 28.0;
+        final extent = miniSize + titleAllowance;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (isTablet)
+                            Row(
+                              children: [
+                                stat(
+                                  isAr ? 'تصنيف الألغاز' : 'Puzzle rating',
+                                  '$rating',
+                                ),
+                                const SizedBox(width: 10),
+                                stat(isAr ? 'ألغاز محلولة' : 'Solved', '$solved'),
+                                const SizedBox(width: 10),
+                                Expanded(child: dailyGoalCard),
+                              ],
+                            )
+                          else ...[
+                            Row(
+                              children: [
+                                stat(
+                                  isAr ? 'تصنيف الألغاز' : 'Puzzle rating',
+                                  '$rating',
+                                ),
+                                const SizedBox(width: 10),
+                                stat(isAr ? 'ألغاز محلولة' : 'Solved', '$solved'),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            dailyGoalCard,
+                          ],
+                          const SizedBox(height: 18),
+                          Text(
+                            isAr ? 'أنواع الألغاز' : 'Puzzle types',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    sliver: SliverGrid.builder(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: cols,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        mainAxisExtent: extent,
+                      ),
+                      itemCount: themes.length,
+                      itemBuilder: (context, i) {
+                        final t = themes[i];
+                        final diag = kPuzzleMotifDiagrams[t.id];
+                        return StaggeredEntrance(
+                          index: i,
+                          child: TactilePress(
+                            pressedScale: 0.96,
+                            child: LotusElevatedCard(
+                              key: ValueKey('puzzle_type_${t.id}'),
+                              onTap: () => onStart(t.id),
+                              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                              radius: 16,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Text(
+                                    t.title(isAr),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Expanded(
+                                    child: Center(
+                                      child: diag == null
+                                          ? MiniChessBoard(
+                                              fen: Chess.initial.fen,
+                                              size: miniSize,
+                                              boardTheme: boardTheme,
+                                            )
+                                          : MiniChessBoard(
+                                              fen: diag.fen,
+                                              size: miniSize,
+                                              boardTheme: boardTheme,
+                                              minFile: diag.minFile,
+                                              maxFile: diag.maxFile,
+                                              minRank: diag.minRank,
+                                              maxRank: diag.maxRank,
+                                              arrows: diag.arrows,
+                                            ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  if (onStartDaily != null || onStartRush != null)
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: Row(
+                          children: [
+                            if (onStartDaily != null)
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'puzzles_home_daily_card',
+                                  ),
+                                  onPressed: onStartDaily,
+                                  icon: const Icon(Icons.today_rounded, size: 18),
+                                  label: Text(
+                                    isAr ? 'لغز اليوم' : 'Daily puzzle',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            if (onStartDaily != null && onStartRush != null)
+                              const SizedBox(width: 10),
+                            if (onStartRush != null)
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  key: const ValueKey('puzzles_home_rush_card'),
+                                  onPressed: onStartRush,
+                                  icon: const Icon(Icons.bolt_rounded, size: 18),
+                                  label: Text(
+                                    isAr ? 'تحدي السرعة' : 'Puzzle Rush',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SliverPadding(
+                    padding: EdgeInsets.only(bottom: 16),
+                    sliver: SliverToBoxAdapter(child: SizedBox(height: 12)),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
+              child: TactilePress(
+                child: FilledButton(
+                  key: const ValueKey('puzzles_start'),
+                  onPressed: () => onStart(null),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  child: Text(isAr ? 'ابدأ حل الألغاز' : 'Start solving'),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

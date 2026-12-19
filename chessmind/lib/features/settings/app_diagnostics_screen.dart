@@ -377,7 +377,9 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                             style: TextStyle(fontSize: 12, color: muted),
                           ),
                         ],
-                        if (_updateResult!.hasUpdate && !isIosPlatform) ...[
+                        if (_updateResult!.hasUpdate &&
+                            !isIosPlatform &&
+                            AppEditionConfig.enableApkSelfUpdate) ...[
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
                             onPressed: () {
@@ -461,7 +463,7 @@ class _AppDiagnosticsScreenState extends ConsumerState<AppDiagnosticsScreen> {
                 title: isAr ? 'ذاكرة Rust Native FFI' : 'Rust Native FFI Cache',
                 subtitle: _rustAvailable
                     ? (isAr
-                          ? 'نشط • ${_rustCacheStats['entries'] ?? 0} وضعية • ${_rustCacheStats['hits'] ?? 0} ضربة ناجحة'
+                          ? 'نشط • ${_rustCacheStats['entries'] ?? 0} وضعية • ${_rustCacheStats['hits'] ?? 0} نتيجة محفوظة'
                           : 'Active • ${_rustCacheStats['entries'] ?? 0} entries • ${_rustCacheStats['hits'] ?? 0} hits')
                     : (isAr
                           ? 'غير متاح في هذه البيئة (وضع آمن)'

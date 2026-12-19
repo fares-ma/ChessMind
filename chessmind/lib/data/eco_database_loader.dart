@@ -236,7 +236,8 @@ final List<MapEntry<RegExp, String>> _kCompiledVariationRules =
         .toList(growable: false);
 
 /// Translates an English ECO opening name (e.g.
-/// `'Sicilian Defense: Najdorf Variation'`) into clean Arabic.
+/// `'Sicilian Defense: Najdorf Variation'`) into clean Arabic without
+/// producing broken hybrid strings like `'Caro-Kann Defensive نظام'`.
 String translateOpeningNameToArabic(String nameEn) {
   final trimmed = nameEn.trim();
   if (trimmed.isEmpty) return 'افتتاح شطرنجي';
@@ -279,8 +280,10 @@ String _translateFamily(String family) {
   }
 
   final translated = _translateKeywords(family);
-  if (_containsArabic(translated)) return translated;
-  return 'افتتاح $family';
+  if (_containsArabic(translated) && !_hasMixedUntranslatedEnglish(translated)) {
+    return translated;
+  }
+  return '\u2066$family\u2069';
 }
 
 String _translateKeywords(String input) {
@@ -289,10 +292,29 @@ String _translateKeywords(String input) {
     out = out.replaceAll(rule.key, rule.value);
   }
   out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (!_containsArabic(out)) {
-    return 'تفريع $out';
+  // Never emit awkward half-translated hybrids like "Caro-Kann Defensive نظام"
+  // or "English تفريع" — isolate the original English variation cleanly in LTR.
+  if (!_containsArabic(out) || _hasMixedUntranslatedEnglish(out)) {
+    return '\u2066$input\u2069';
   }
   return out;
+}
+
+/// True when a candidate Arabic translation still contains untranslated
+/// English words (3+ consecutive lowercase/titlecase letters that are not a
+/// chess move like `Bc4`, `Nf6`, `Qxd4`).
+bool _hasMixedUntranslatedEnglish(String s) {
+  final wordRe = RegExp(r'[A-Za-z][A-Za-z-]{2,}');
+  for (final m in wordRe.allMatches(s)) {
+    final tok = m.group(0) ?? '';
+    // Allow chess SAN tokens (e.g. Qxd4, Nf3, O-O)
+    if (RegExp(r'^[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?$').hasMatch(tok)) {
+      continue;
+    }
+    if (tok == 'O-O' || tok == 'O-O-O') continue;
+    return true;
+  }
+  return false;
 }
 
 bool _containsArabic(String s) => RegExp(r'[\u0600-\u06FF]').hasMatch(s);
@@ -560,6 +582,25 @@ String _resolveArabicOpeningName(
       final subAr = arabicDict[sub.toLowerCase()];
       if (famAr != null && subAr != null) return '$famAr: $subAr';
       if (famAr != null) {
+        final subParts = sub.split(',');
+        if (subParts.length > 1) {
+          final translatedParts = <String>[];
+          var allClean = true;
+          for (final rawP in subParts) {
+            final p = rawP.trim();
+            final hit = arabicDict[p.toLowerCase()];
+            if (hit != null && hit.isNotEmpty) {
+              translatedParts.add(hit);
+            } else {
+              allClean = false;
+              translatedParts.add('\u2066$p\u2069');
+            }
+          }
+          if (allClean) {
+            return '$famAr: ${translatedParts.join('، ')}';
+          }
+          return '$famAr: \u2066$sub\u2069';
+        }
         return '$famAr: ${translateOpeningNameToArabic(sub)}';
       }
     }
@@ -607,7 +648,8 @@ EcoDatabase _decodeAndBuild(Uint8List gzBytes, {Uint8List? arabicOpeningsGz}) {
         category: category,
         movesUci: movesUci,
         movesSan: movesSan,
-        ideaAr: 'خط افتتاحي مصنف ($eco): $nameAr عبر النقلات ${movesSan.take(6).join(' ')}.',
+        ideaAr:
+            'خط افتتاحي مصنف (\u2066$eco\u2069): $nameAr عبر النقلات \u2066${movesSan.take(6).join(' ')}\u2069.',
         ideaEn: 'ECO $eco line: $nameEn (${movesSan.take(6).join(' ')}).',
         keyTrapAr: 'راجع تسلسل النقلات بدقة وتجنب الأخطاء التكتيكية المبكرة.',
         keyTrapEn: 'Follow move-order precision and watch for early tactical traps.',

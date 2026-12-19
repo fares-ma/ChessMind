@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,7 +11,7 @@ import '../boss_catalog.dart';
 import '../boss_controller.dart' show bossAdaptiveLossesKey, kBossFreePlayKey;
 import '../characters/boss_character.dart';
 import '../engine/boss_models.dart';
-import '../widgets/boss_piece_art.dart';
+import '../nemesis_boss_generator.dart';
 
 export '../boss_controller.dart' show kBossFreePlayKey;
 
@@ -159,41 +160,161 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Divider(
-                    height: 1,
-                    thickness: 0.75,
-                    color: border.withValues(alpha: 0.6),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.lock_open_rounded,
-                        size: 18,
-                        color: freePlay ? theme.colorScheme.primary : muted,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          isAr
-                              ? 'وضع التجربة الحرة (فتح كل الأبطال)'
-                              : 'Free Play (Unlock all 5 champions)',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
+                  if (kDebugMode) ...[
+                    const SizedBox(height: 12),
+                    Divider(
+                      height: 1,
+                      thickness: 0.75,
+                      color: border.withValues(alpha: 0.6),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.lock_open_rounded,
+                          size: 18,
+                          color: freePlay ? theme.colorScheme.primary : muted,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            isAr
+                                ? 'وضع التجربة الحرة (فتح كل الأبطال)'
+                                : 'Free Play (Unlock all 5 champions)',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      ),
-                      Switch.adaptive(
-                        value: freePlay,
-                        onChanged: _setFreePlay,
-                      ),
-                    ],
-                  ),
+                        Switch.adaptive(
+                          value: freePlay,
+                          onChanged: _setFreePlay,
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
             const SizedBox(height: 16),
+            Builder(
+              builder: (ctx) {
+                final challenge = NemesisBossGenerator.generate(stats: stats);
+                final stage = challenge.stage;
+                final diffLabel = BossCatalog.difficultyName(
+                  challenge.recommendedDifficulty,
+                  isAr,
+                );
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: TactilePress(
+                    pressedScale: 0.98,
+                    child: Material(
+                      key: const ValueKey('nemesis_boss_weekly_card'),
+                      color: isDark
+                          ? AppColors.darkSurface
+                          : AppColors.lightSurface,
+                      borderRadius: BorderRadius.circular(18),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () => _openStageSheet(
+                          context,
+                          stage: stage,
+                          progress: stats.bossProgress[stage.id.wire] ??
+                              BossStageProgress(unlocked: stage.order == 1),
+                          isUnlocked: true,
+                          isWeeklyNemesis: true,
+                          isArabic: isAr,
+                          initialDifficulty: challenge.recommendedDifficulty,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: border,
+                              width: 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: surfaceElevated,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: border,
+                                    width: 1.0,
+                                  ),
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    Icons.shield_rounded,
+                                    color: stage.accentColor,
+                                    size: 26,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isAr
+                                          ? 'تحدي الأسبوع · ${challenge.stage.name(isAr)}'
+                                          : 'Weekly Nemesis · ${challenge.stage.name(false)}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      challenge.reason(isAr),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: muted,
+                                        height: 1.3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: surfaceElevated,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: border,
+                                    width: 0.9,
+                                  ),
+                                ),
+                                child: Text(
+                                  diffLabel,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
             for (var i = 0; i < BossCatalog.stages.length; i++) ...[
               StaggeredEntrance(
                 index: i,
@@ -236,6 +357,7 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
     required BossStageProgress progress,
     required bool isUnlocked,
     required bool isArabic,
+    bool isWeeklyNemesis = false,
     BossDifficulty? initialDifficulty,
   }) {
     if (!stage.isPlayableInCurrentBuild) {
@@ -297,190 +419,212 @@ class _BossMapScreenState extends ConsumerState<BossMapScreen> {
             BossDifficulty.hard => '+350 XP',
           };
 
+          final sheetSurface =
+              isDark ? AppColors.darkSurface : AppColors.lightSurface;
+          final stageAccentFg = AppColors.ensureForegroundContrast(
+            stage.accentColor,
+            sheetSurface,
+          );
           return SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 66,
-                        height: 66,
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          gradient: RadialGradient(
-                            colors: [
-                              stage.accentColor.withValues(alpha: 0.24),
-                              isDark
-                                  ? AppColors.darkSurfaceElevated
-                                  : AppColors.lightSurfaceElevated,
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: stage.accentColor.withValues(alpha: 0.55),
-                            width: 1.1,
-                          ),
-                        ),
-                        child: stage.heroAssetPath != null
-                            ? BossPieceArt(
-                                assetPath: stage.heroAssetPath!,
-                                size: 48,
-                              )
-                            : Icon(
-                                Icons.shield_rounded,
-                                color: stage.accentColor,
-                                size: 32,
-                              ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
                           children: [
-                            Text(
-                              '${stage.order}. ${stage.name(isArabic)}',
-                              style: sheetTheme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w800,
+                            Container(
+                              width: 66,
+                              height: 66,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? AppColors.darkSurfaceElevated
+                                    : AppColors.lightSurfaceElevated,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
+                                  width: 1.0,
+                                ),
+                              ),
+                              child: Center(
+                                child: Icon(
+                                  Icons.shield_rounded,
+                                  color: stageAccentFg,
+                                  size: 32,
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${isArabic ? 'ضد' : 'vs'} ${character.name(isArabic)} · ${stage.archetype(isArabic)}',
-                              style: sheetTheme.textTheme.labelMedium?.copyWith(
-                                color: stage.accentColor,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              character.personality(isArabic),
-                              style: sheetTheme.textTheme.bodySmall?.copyWith(
-                                color: muted,
-                                height: 1.35,
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${stage.order}. ${stage.name(isArabic)}',
+                                    style:
+                                        sheetTheme.textTheme.titleLarge?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${isArabic ? 'ضد' : 'vs'} ${character.name(isArabic)} · ${stage.archetype(isArabic)}',
+                                    style: sheetTheme.textTheme.labelMedium
+                                        ?.copyWith(
+                                      color: stageAccentFg,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    character.personality(isArabic),
+                                    style: sheetTheme.textTheme.bodySmall
+                                        ?.copyWith(
+                                      color: muted,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  _SheetFactRow(
-                    leading: Icon(
-                      Icons.school_outlined,
-                      size: 20,
-                      color: stage.accentColor,
-                    ),
-                    title:
-                        '${isArabic ? 'الدرس' : 'Lesson'}: ${character.tacticInfo.name(isArabic)}',
-                    body: character.tacticInfo.rule(isArabic),
-                  ),
-                  const SizedBox(height: 8),
-                  _SheetFactRow(
-                    leading: Icon(
-                      Icons.auto_awesome_outlined,
-                      size: 20,
-                      color: stage.accentColor,
-                    ),
-                    title: isArabic ? 'قدرات بطلك' : 'Champion Abilities',
-                    body: stage.subtitle(isArabic),
-                  ),
-                  const SizedBox(height: 18),
-                  AnimatedSlidingPillTabs(
-                    labels: isArabic
-                        ? const ['سهل', 'متوسط', 'صعب']
-                        : const ['Easy', 'Medium', 'Hard'],
-                    selectedIndex: selectedIndex,
-                    onChanged: (idx) => setSheetState(
-                      () => selected = BossDifficulty.values[idx],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  LotusElevatedCard(
-                    padding: const EdgeInsets.all(14),
-                    radius: 14,
-                    child: Row(
-                      children: [
-                        Icon(
-                          completed
-                              ? Icons.check_circle_rounded
-                              : Icons.star_outline_rounded,
-                          color: completed
-                              ? AppColors.emerald
-                              : sheetTheme.colorScheme.primary,
-                          size: 20,
+                        const SizedBox(height: 14),
+                        _SheetFactRow(
+                          leading: Icon(
+                            Icons.school_outlined,
+                            size: 20,
+                            color: stageAccentFg,
+                          ),
+                          title:
+                              '${isArabic ? 'الدرس' : 'Lesson'}: ${character.tacticInfo.name(isArabic)}',
+                          body: character.tacticInfo.rule(isArabic),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        const SizedBox(height: 8),
+                        _SheetFactRow(
+                          leading: Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 20,
+                            color: stageAccentFg,
+                          ),
+                          title: isArabic ? 'قدرات بطلك' : 'Champion Abilities',
+                          body: stage.subtitle(isArabic),
+                        ),
+                        const SizedBox(height: 18),
+                        AnimatedSlidingPillTabs(
+                          labels: isArabic
+                              ? const ['سهل', 'متوسط', 'صعب']
+                              : const ['Easy', 'Medium', 'Hard'],
+                          selectedIndex: selectedIndex,
+                          onChanged: (idx) => setSheetState(
+                            () => selected = BossDifficulty.values[idx],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        LotusElevatedCard(
+                          padding: const EdgeInsets.all(14),
+                          radius: 14,
+                          child: Row(
                             children: [
-                              Text(
-                                BossCatalog.difficultyName(selected, isArabic),
-                                style: sheetTheme.textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              Icon(
+                                completed
+                                    ? Icons.check_circle_rounded
+                                    : Icons.star_outline_rounded,
+                                color: completed
+                                    ? AppColors.emeraldText(isDark)
+                                    : sheetTheme.colorScheme.primary,
+                                size: 20,
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      BossCatalog.difficultyName(
+                                          selected, isArabic),
+                                      style: sheetTheme.textTheme.titleSmall
+                                          ?.copyWith(fontWeight: FontWeight.w700),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      BossCatalog.difficultyDesc(
+                                          selected, isArabic),
+                                      style: sheetTheme.textTheme.bodySmall
+                                          ?.copyWith(
+                                        color: muted,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
                               Text(
-                                BossCatalog.difficultyDesc(selected, isArabic),
-                                style: sheetTheme.textTheme.bodySmall?.copyWith(
-                                  color: muted,
-                                  height: 1.35,
+                                completed
+                                    ? (isArabic ? 'مكتمل' : 'Earned')
+                                    : xp,
+                                style: sheetTheme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: completed
+                                      ? AppColors.emeraldText(isDark)
+                                      : sheetTheme.colorScheme.primary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ],
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          completed
-                              ? (isArabic ? 'مكتمل' : 'Earned')
-                              : xp,
-                          style: sheetTheme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: completed
-                                ? AppColors.emerald
-                                : sheetTheme.colorScheme.primary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        if (!(prefs.getBool(kBossFreePlayKey) ?? false) &&
+                            (prefs.getInt(
+                                  bossAdaptiveLossesKey(stage.id, selected),
+                                ) ??
+                                0) >=
+                                2) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            isArabic
+                                ? 'خسرت هنا مرتين متتاليتين، لذلك لن يزيد الزعيم قوته في هذه المعركة.'
+                                : 'You lost here twice in a row, so the boss will not power up this battle.',
+                            style: sheetTheme.textTheme.bodySmall?.copyWith(
+                              color: muted,
+                              height: 1.35,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
-                  if (!(prefs.getBool(kBossFreePlayKey) ?? false) &&
-                      (prefs.getInt(
-                            bossAdaptiveLossesKey(stage.id, selected),
-                          ) ??
-                          0) >=
-                      2) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      isArabic
-                          ? 'خسرت هنا مرتين متتاليتين، لذلك لن يزيد الزعيم قوته في هذه المعركة.'
-                          : 'You lost here twice in a row, so the boss will not power up this battle.',
-                      style: sheetTheme.textTheme.bodySmall?.copyWith(
-                        color: muted,
-                        height: 1.35,
-                      ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 50),
                     ),
-                  ],
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
                     onPressed: () {
                       Navigator.of(ctx).pop();
+                      final nemesisSuffix = isWeeklyNemesis ? '&nemesis=1' : '';
                       context.push(
-                        '/boss-battles/play/${stage.id.wire}?difficulty=${selected.wire}',
+                        '/boss-battles/play/${stage.id.wire}?difficulty=${selected.wire}$nemesisSuffix',
                       );
                     },
                     icon: const Icon(Icons.play_arrow_rounded),
                     label: Text(isArabic ? 'ابدأ المعركة' : 'Start Battle'),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           );
         },
@@ -515,14 +659,10 @@ class _BossStageCard extends StatelessWidget {
     final locked = !isUnlocked || !stage.isPlayableInCurrentBuild;
     final stars = progress.stars;
     final character = BossCharacters.forStage(stage.id);
-    final accent = stage.accentColor;
-    final tags = stage.abilityTags(isArabic);
-    final chipBg = isDark
-        ? accent.withValues(alpha: 0.16)
-        : accent.withValues(alpha: 0.12);
-    final chipText = isDark
-        ? Color.lerp(accent, Colors.white, 0.42)!
-        : Color.lerp(accent, Colors.black, 0.35)!;
+    final accent = AppColors.ensureForegroundContrast(
+      stage.accentColor,
+      baseSurface,
+    );
 
     return Opacity(
       opacity: locked ? 0.60 : 1.0,
@@ -535,35 +675,19 @@ class _BossStageCard extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              gradient: LinearGradient(
-                begin: AlignmentDirectional.topStart,
-                end: AlignmentDirectional.bottomEnd,
-                colors: [
-                  Color.alphaBlend(
-                    accent.withValues(alpha: isDark ? 0.14 : 0.09),
-                    baseSurface,
-                  ),
-                  elevated,
-                ],
-              ),
+              color: baseSurface,
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: accent.withValues(alpha: locked ? 0.25 : 0.48),
-                width: 1.05,
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                width: 1.0,
               ),
               boxShadow: isDark
-                  ? const [
-                      BoxShadow(
-                        color: Color(0x2E000000),
-                        blurRadius: 12,
-                        offset: Offset(0, 4),
-                      ),
-                    ]
+                  ? const []
                   : const [
                       BoxShadow(
-                        color: Color(0x14000000),
-                        blurRadius: 10,
-                        offset: Offset(0, 3),
+                        color: Color(0x0A000000),
+                        blurRadius: 6,
+                        offset: Offset(0, 2),
                       ),
                     ],
             ),
@@ -575,35 +699,21 @@ class _BossStageCard extends StatelessWidget {
                   height: 68,
                   padding: const EdgeInsets.all(7),
                   decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      colors: [
-                        accent.withValues(alpha: isDark ? 0.28 : 0.20),
-                        isDark
-                            ? const Color(0xFF151311)
-                            : const Color(0xFFFAF7F2),
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(18),
+                    color: elevated,
+                    borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: accent.withValues(alpha: 0.55),
-                      width: 1.1,
+                      color:
+                          isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      width: 1.0,
                     ),
                   ),
-                  child: stage.heroAssetPath != null
-                      ? BossPieceArt(
-                          assetPath: stage.heroAssetPath!,
-                          size: 52,
-                          fallback: Icon(
-                            Icons.shield_rounded,
-                            color: accent,
-                            size: 32,
-                          ),
-                        )
-                      : Icon(
-                          Icons.shield_rounded,
-                          color: accent,
-                          size: 32,
-                        ),
+                  child: Center(
+                    child: Icon(
+                      Icons.shield_rounded,
+                      color: accent,
+                      size: 32,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -662,38 +772,6 @@ class _BossStageCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      if (tags.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 5,
-                          children: [
-                            for (final tag in tags)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: chipBg,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: accent.withValues(alpha: 0.35),
-                                    width: 0.75,
-                                  ),
-                                ),
-                                child: Text(
-                                  tag,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: chipText,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
                     ],
                   ),
                 ),

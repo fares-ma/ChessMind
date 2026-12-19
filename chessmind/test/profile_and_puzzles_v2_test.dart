@@ -1,8 +1,9 @@
 import 'package:chessmind/core/storage/app_storage.dart';
 import 'package:chessmind/core/theme/app_theme.dart';
-import 'package:chessmind/data/puzzles_data.dart';
+import 'package:chessmind/data/puzzles_database_loader.dart';
 import 'package:chessmind/features/profile/ranks_and_badges.dart';
 import 'package:chessmind/features/puzzles/puzzles_controller.dart';
+import 'package:chessmind/data/puzzles_data.dart';
 import 'package:chessmind/features/puzzles/puzzles_screen.dart';
 import 'package:chessmind/features/review/game_review_service.dart';
 import 'package:dartchess/dartchess.dart';
@@ -325,18 +326,18 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('puzzles_start')));
       await tester.pumpAndSettle();
 
-      expect(find.text('All Levels'), findsOneWidget);
+      expect(find.text('Mixed'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.add_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Level 1'), findsOneWidget);
+      expect(find.text(kRatingBrackets[0].label), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.add_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Level 2'), findsOneWidget);
+      expect(find.text(kRatingBrackets[1].label), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.remove_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Level 1'), findsOneWidget);
+      expect(find.text(kRatingBrackets[0].label), findsOneWidget);
     });
   });
 }

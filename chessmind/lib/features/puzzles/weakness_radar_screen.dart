@@ -368,38 +368,40 @@ class _ThemeRadar extends StatelessWidget {
         );
     return Semantics(
       label: isAr ? 'رادار نسب النجاح' : 'Success-rate radar',
-      child: RadarChart(
-        RadarChartData(
-          radarShape: RadarShape.polygon,
-          isMinValueAtCenter: true,
-          tickCount: 4,
-          ticksTextStyle: const TextStyle(color: Colors.transparent, fontSize: 8),
-          tickBorderData: BorderSide(color: grid),
-          gridBorderData: BorderSide(color: grid),
-          radarBorderData: BorderSide(color: grid),
-          titlePositionPercentageOffset: 0.12,
-          titleTextStyle: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: theme.textTheme.bodyMedium?.color,
-          ),
-          getTitle: (index, angle) => RadarChartTitle(
-            text:
-                '${puzzleThemeTitle(entries[index].key, isAr)}\n${(entries[index].value.rate * 100).round()}%',
-          ),
-          dataSets: [
-            scale(0),
-            scale(100),
-            RadarDataSet(
-              dataEntries: [
-                for (final e in entries) RadarEntry(value: e.value.rate * 100),
-              ],
-              fillColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.18),
-              borderColor: Theme.of(context).colorScheme.primary,
-              borderWidth: 2,
-              entryRadius: 3,
+      child: RepaintBoundary(
+        child: RadarChart(
+          RadarChartData(
+            radarShape: RadarShape.polygon,
+            isMinValueAtCenter: true,
+            tickCount: 4,
+            ticksTextStyle: const TextStyle(color: Colors.transparent, fontSize: 8),
+            tickBorderData: BorderSide(color: grid),
+            gridBorderData: BorderSide(color: grid),
+            radarBorderData: BorderSide(color: grid),
+            titlePositionPercentageOffset: 0.12,
+            titleTextStyle: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: theme.textTheme.bodyMedium?.color,
             ),
-          ],
+            getTitle: (index, angle) => RadarChartTitle(
+              text:
+                  '${puzzleThemeTitle(entries[index].key, isAr)}\n${(entries[index].value.rate * 100).round()}%',
+            ),
+            dataSets: [
+              scale(0),
+              scale(100),
+              RadarDataSet(
+                dataEntries: [
+                  for (final e in entries) RadarEntry(value: e.value.rate * 100),
+                ],
+                fillColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.18),
+                borderColor: Theme.of(context).colorScheme.primary,
+                borderWidth: 2,
+                entryRadius: 3,
+              ),
+            ],
+          ),
         ),
       ),
     );
